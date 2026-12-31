@@ -14,6 +14,7 @@ import { getBackups, type Snapshot } from '@/lib/backup'
 import { DEFAULT_LOGO } from '@/components/Logo'
 import { fileToLogo } from '@/lib/logo'
 import { isDemo } from '@/lib/demo-mode'
+import { clearOverwritten, overwrittenRows, type OverwrittenRow } from '@/lib/sync'
 import { taxModeOf } from '@/lib/cart'
 import { buildUblXml, certificatePublicKey, signInvoice, verifyPrivateKey, zatcaReady, type ZatcaConfig } from '@/lib/zatca'
 import { clearZatcaKeys, getZatcaKeys, keyFingerprint, setZatcaKeys } from '@/lib/zatca-keys'
@@ -24,6 +25,8 @@ export default function SettingsPage() {
   const { business, businesses, branches, data, user, can, switchBusiness, update, insert, remove, resetDemo, setTheme, persistMany, cloud, setCloud, cloudSignIn, cloudSignUp, cloudSignOut, cloudSync, cloudJoin } = useApp()
   const toast = useToast()
   const [aiKeyDraft, setAiKeyDraft] = useState<string>(business?.aiKey || '')
+  // 390: لو تعديل على الجهاز ده اتغطى بتعديل أحدث من جهاز تاني — لازم يعرف
+  const [overwritten, setOverwritten] = useState<OverwrittenRow[]>([])
   // ZATCA phase 2: the three steps the integration asks for, kept on the business
   const blankZatca: ZatcaConfig = {
     enabled: false,
@@ -177,6 +180,10 @@ export default function SettingsPage() {
     )
   }
 
+  useEffect(() => {
+    setOverwritten(overwrittenRows())
+  }, [cloud.lastSync, cloud.status])
+
   return (
     <div className="space-y-3 max-w-[1100px]">
       <div>
@@ -188,11 +195,33 @@ export default function SettingsPage() {
         {cloud.configured && cloud.email ? (
           <p className={`text-[11.5px] mt-0.5 ${cloud.status === 'ok' ? 'text-mint' : cloud.status === 'error' ? 'text-coral' : 'text-gold-300'}`}>
             {cloud.status === 'ok'
-              ? tx('متزامن — كل تعديلاتك على السيرفر ✓')
+              ? overwritten.length
+                ? tx('اتزامن — بس فيه تعديل من الجهاز ده اتغطى بتعديل أحدث من جهاز تاني')
+                : tx('متزامن — كل تعديلاتك على السيرفر ✓')
               : cloud.status === 'error'
                 ? tx('محفوظ على الجهاز — الرفع فشل، بيحاول تاني لوحده')
                 : tx('محفوظ على الجهاز — مستني الرفع للسيرفر')}
           </p>
+        ) : null}
+        {overwritten.length ? (
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-[11.5px] text-coral">
+            <span>
+              {tx('تعديلك ده اتغطى بتعديل أحدث من جهاز تاني')} ({overwritten.length})
+            </span>
+            <Link href="/audit" className="underline">
+              {tx('شوف سجل العمليات')}
+            </Link>
+            <button
+              type="button"
+              className="underline text-slate-400"
+              onClick={() => {
+                clearOverwritten()
+                setOverwritten([])
+              }}
+            >
+              {tx('فهمت')}
+            </button>
+          </div>
         ) : null}
       </div>
 

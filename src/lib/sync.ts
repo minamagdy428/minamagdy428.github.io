@@ -642,7 +642,47 @@ function isDirty(entity: string, rowId: string): boolean {
   return !!readDirty()[entity]?.[rowId]
 }
 
-function logConflict(tables: Tables, entity: string, rowId: string, winner: 'local' | 'server' = 'server') {
+/**
+ * 390: الجهاز اللي تعديله اتغطى لازم يعرف. بنسجّل آخر التعارضات على الجهاز
+ * (مع القيمتين) عشان شاشة الإعدادات تقول «تعديلك ده اتغطى» بدل «متزامن».
+ */
+const OVERWRITTEN_KEY = 'mkp-sync-overwritten'
+
+export type OverwrittenRow = { at: string; entity: string; rowId: string; localAt: string; serverAt: string; localValue: string; serverValue: string }
+
+export function overwrittenRows(): OverwrittenRow[] {
+  try {
+    return JSON.parse(localStorage.getItem(OVERWRITTEN_KEY) || '[]') as OverwrittenRow[]
+  } catch {
+    return []
+  }
+}
+
+export function clearOverwritten() {
+  try {
+    localStorage.removeItem(OVERWRITTEN_KEY)
+  } catch {
+    /* ignore */
+  }
+}
+
+function noteOverwritten(row: OverwrittenRow) {
+  try {
+    const list = overwrittenRows()
+    list.push(row)
+    localStorage.setItem(OVERWRITTEN_KEY, JSON.stringify(list.slice(-20)))
+  } catch {
+    /* ignore */
+  }
+}
+
+function logConflict(
+  tables: Tables,
+  entity: string,
+  rowId: string,
+  winner: 'local' | 'server' = 'server',
+  detail?: { localValue?: string; serverValue?: string; localAt?: string; serverAt?: string }
+) {
   const log = (tables as unknown as { auditLog?: AuditRow[] }).auditLog
   if (!Array.isArray(log)) return
   const bizId = (tables.businesses && tables.businesses[0]?.id) || ''
@@ -656,7 +696,10 @@ function logConflict(tables: Tables, entity: string, rowId: string, winner: 'loc
     extra:
       winner === 'local'
         ? 'نسخة الجهاز أحدث — المحلي كسب وهيرتفع في الجولة الجاية'
-        : 'نسخة السيرفر أحدث — اتطبقت على الجهاز، والتعديل المحلي الأقدم اتسجل هنا'
+        : 'نسخة السيرفر أحدث — اتطبقت على الجهاز، والتعديل المحلي الأقدم اتسجل هنا' +
+          (detail?.localAt && detail?.serverAt ? ` (الجهاز ${detail.localAt.slice(11, 19)} · السيرفر ${detail.serverAt.slice(11, 19)})` : '') +
+          (detail?.serverValue ? ` · الجديد: ${detail.serverValue.slice(0, 80)}` : '') +
+          (detail?.localValue ? ` · اللي اتغطى: ${detail.localValue.slice(0, 80)}` : '')
   })
 }
 
@@ -693,7 +736,9 @@ function applyRows(
     // و«مفيش بصمة» مبقاش معناه إن السحابة تكسب — ده كان بيضيّع أي تعديل على جهاز
     // نضيف أو بعد مسح التخزين. صف قديم مالوش وقت محلي = السحابة تكسب.
     const localAt = idx >= 0 ? String((list[idx] as { updatedAt?: string }).updatedAt || '') : ''
-    const serverAt = String(r.updated_at || '')
+    // 390: مقارنة **وقت الصف** مش وقت وصوله للسيرفر. ترتيب الوصول كان بيخلي
+    // تعديل أقدم يوصل متأخر فيكسب على الأحدث ويضيّع شغل الجهاز التاني في السكوت.
+    const serverAt = String((r.payload as { updatedAt?: string } | null)?.updatedAt || r.updated_at || '')
     const localNewer = !!localAt && !!serverAt && localAt > serverAt
     const pendingLocal = isDirty(entity, r.row_id)
     const tieLocalWins = !!localAt && !!serverAt && localAt === serverAt && localSig !== signature({ ...(r.payload || {}), id: r.row_id })
@@ -725,9 +770,12 @@ function applyRows(
       logConflict(next, entity, r.row_id, 'local')
       continue
     }
-    if (locallyChanged && localAt && serverAt && serverAt > localAt) {
-      // السيرفر أحدث فعلًا: بيتطبق، وبنسجّل إن تعديل محلي أقدم اتحفظ في السجل
-      logConflict(next, entity, r.row_id, 'server')
+    if (locallyChanged && serverAt && (!localAt || serverAt > localAt)) {
+      // السيرفر أحدث فعلًا: بيتطبق، والتعديل المحلي الأقدم بيتسجل بالقيمتين
+      const localValue = idx >= 0 ? signature(list[idx]) : ''
+      const serverValue = r.payload ? signature(r.payload as Record<string, unknown>) : ''
+      logConflict(next, entity, r.row_id, 'server', { localValue, serverValue, localAt, serverAt })
+      noteOverwritten({ at: new Date().toISOString(), entity, rowId: r.row_id, localAt, serverAt, localValue, serverValue })
     }
     if (r.deleted) {
       if (idx >= 0) {

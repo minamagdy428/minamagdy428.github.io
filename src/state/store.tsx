@@ -2615,6 +2615,42 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
   }
 
   // أمان: علّم حساب الباسورد الافتراضي القديم قبل أي هاش، عشان شاشة التغيير الإجبارية
+  /**
+   * 430: تنضيف الأرقام المكررة اللي اتعملت قبل الإصلاح — الأقدم بيحتفظ برقمه
+   * والأحدث (بنفس الرقم) بيتاخد رقم جديد بعد أقصى رقم، والحركة تتسجل في السجل.
+   */
+  const dedupeDone = useRef(false)
+  useEffect(() => {
+    if (dedupeDone.current || !data.sales.length || !business) return
+    dedupeDone.current = true
+    const live = dataRef.current
+    const seen = new Set<number>()
+    let max = live.sales.reduce((a, s) => Math.max(a, Number(s.number) || 0), 0)
+    const ordered = [...live.sales].sort((a, b) => +new Date(a.at) - +new Date(b.at))
+    const fixed = new Map<string, number>()
+    for (const s of ordered) {
+      const n = Number(s.number) || 0
+      if (!seen.has(n)) {
+        seen.add(n)
+        continue
+      }
+      max += 1
+      seen.add(max)
+      fixed.set(s.id, max)
+    }
+    if (!fixed.size) return
+    audit('تصحيح ترقيم فاتورة', [...fixed.keys()].length + ' فاتورة', 'رقم مكرر — اتعاد ترقيمه')
+    persist({
+      ...live,
+      sales: live.sales.map((s) => (fixed.has(s.id) ? { ...s, number: fixed.get(s.id) as number } : s))
+    })
+    try {
+      localStorage.setItem(saleCounterKey(), String(max))
+    } catch {
+      /* ignore */
+    }
+  }, [data.sales.length, business?.id])
+
   const legacyFlagDone = useRef(false)
   useEffect(() => {
     if (legacyFlagDone.current || !data.users.length) return
@@ -2698,12 +2734,31 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
 
   // ---- sales ----
   /** Each branch keeps its own invoice sequence, starting from its own number. */
+  /**
+   * 430: رقم الفاتورة مايتكررش. قبل كده الرقم كان `max(numbers)+1` محليًا،
+   * فتبويبين (أو جهازين) بياخدوا نفس الرقم. دلوقتي فيه **عدّاد تصاعدي** في
+   * التخزين (بيشاركه كل تبويبات المتصفح) + أقصى رقم موجود، واللي أكبر هو الأساس.
+   */
+  const saleCounterKey = () => `mkp.lastSale.${business?.id || 'none'}`
   const nextSaleNumber = (branchId?: string) => {
     const live = dataRef.current
     const bid = branchId || branch?.id
     const start = Math.max(1, Number(live.branches.find((b) => b.id === bid)?.invoiceStart) || 1001)
-    const nums = live.sales.filter((s) => s.businessId === business?.id).map((s) => s.number)
-    return (nums.length ? Math.max(...nums, start - 1) : start - 1) + 1
+    const nums = live.sales.filter((s) => s.businessId === business?.id).map((s) => Number(s.number) || 0)
+    const maxLocal = nums.length ? Math.max(...nums, start - 1) : start - 1
+    let counter = 0
+    try {
+      counter = Number(localStorage.getItem(saleCounterKey())) || 0
+    } catch {
+      counter = 0
+    }
+    const next = Math.max(maxLocal, counter) + 1
+    try {
+      localStorage.setItem(saleCounterKey(), String(next))
+    } catch {
+      /* تخزين مقفول: بيمشي على max المحلي */
+    }
+    return next
   }
 
   const computeTotals = (lines: CartLine[], discountType: CheckoutInput['discountType'], discountValue: number, tip: number) => {
@@ -2750,11 +2805,27 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     }
     // T8: الفاتورة المعلّقة بتحتفظ برقمها — الاستئناف والدفع مابيعملوش رقم جديد
     const held = input.resumeId ? data.sales.find((x) => x.id === input.resumeId && (x.status === 'held' || x.status === 'partial')) : undefined
+    // 430: لو الرقم محجوز لفاتورة تانية (تبويب/جهاز تاني) بنزوّد لحد أول رقم فاضي
+    const mintSaleNumber = () => {
+      const taken = new Set(dataRef.current.sales.map((s) => Number(s.number) || 0))
+      let n = nextSaleNumber(branch?.id)
+      let guard = 0
+      while (taken.has(n) && guard < 1000) {
+        n += 1
+        guard += 1
+      }
+      try {
+        localStorage.setItem(saleCounterKey(), String(n))
+      } catch {
+        /* ignore */
+      }
+      return n
+    }
     const sale: Sale = {
       id: held?.id || uid('sale'),
       businessId: business.id,
       branchId: input.branchId || branch?.id,
-      number: held?.number ?? nextSaleNumber(branch?.id),
+      number: held?.number ?? mintSaleNumber(),
       at: new Date().toISOString(),
       lines: input.lines,
       subtotal,

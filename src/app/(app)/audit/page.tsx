@@ -4,7 +4,7 @@ import { useApp } from '@/state/store'
 import { useT } from '@/i18n/useT'
 import { Card, Empty, SectionTitle } from '@/components/ui'
 import { Icon } from '@/components/icons'
-import { csvDownload, dateKey } from '@/lib/utils'
+import { csvDownload, dateKeyIn } from '@/lib/utils'
 import { fetchAuditRows, fetchAuditWho, getCloudCfg } from '@/lib/sync'
 import { printReport } from '@/lib/print'
 
@@ -15,6 +15,9 @@ const fmtDate = (v: string) => v.split('-').reverse().join('/')
 export default function AuditPage() {
   const { tx } = useT()
   const { user, can, data, business } = useApp()
+  // 429: «النهاردة» بتوقيت النشاط — الجهاز ممكن يكون UTC والسجل مختوم بتوقيت المحل
+  const tz = (business as { timezone?: string } | undefined)?.timezone
+  const todayKey = dateKeyIn(new Date(), tz)
   const [list, setList] = useState<Entry[]>([])
   const [q, setQ] = useState('')
   const [kind, setKind] = useState('all')
@@ -115,7 +118,7 @@ export default function AuditPage() {
     .filter((e) => who === 'all' || e.who === who)
     .filter((e) => {
       // 415: اليوم بيتقارن بالتوقيت المحلي — الصف 31/12 22:47 UTC هو 01/01 محليًا
-      const day = dateKey(new Date(e.at))
+      const day = dateKeyIn(new Date(e.at), tz)
       if (from && day < from) return false
       if (to && day > to) return false
       return true
@@ -133,7 +136,7 @@ export default function AuditPage() {
             {' · '}
             {from || to
               ? `${tx('في الفترة:')} ${filtered.length}`
-              : `${tx('النهاردة:')} ${list.filter((e) => dateKey(new Date(e.at)) === dateKey(new Date())).length}`}
+              : `${tx('النهاردة:')} ${list.filter((e) => dateKeyIn(new Date(e.at), tz) === todayKey).length}`}
           </p>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap items-stretch lg:items-center gap-2">
@@ -142,9 +145,9 @@ export default function AuditPage() {
             <input className="input ps-9 w-full lg:w-[220px]" placeholder={tx('بحث في السجل')} value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
           <button
-            className={`chip ${from && from === to && from === new Date().toISOString().slice(0, 10) ? 'chip-on' : ''}`}
+            className={`chip ${from && from === to && from === todayKey ? 'chip-on' : ''}`}
             onClick={() => {
-              const today = new Date().toISOString().slice(0, 10)
+              const today = todayKey
               if (from === today && to === today) {
                 setFrom('')
                 setTo('')

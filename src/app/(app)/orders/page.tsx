@@ -450,7 +450,7 @@ export default function OrdersPage() {
               {tx('فاتورة')} <b>#{ask.sale.number}</b> · {money(ask.sale.total, cur)} · {fmtDateTime(ask.sale.at)}
             </div>
             <div>
-              <span className="label">{tx('سبب الإلغاء (مطلوب)')}</span>
+              <span className="label">{ask?.kind === 'refund' ? tx('سبب الاسترجاع (مطلوب)') : tx('سبب الإلغاء (مطلوب)')}</span>
               <div className="flex flex-wrap gap-1.5 mb-2">
                 {['غلط في الطلب', 'العميل غيّر رأيه', 'صنف ناقص', 'خطأ في الدفع', 'سبب تاني'].map((r) => (
                   <button

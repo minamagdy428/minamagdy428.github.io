@@ -2851,7 +2851,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
 
     persist({
       ...data,
-      sales: [sale, ...data.sales.filter((x) => x.id !== sale.id)],
+      sales: [sale, ...dataRef.current.sales.filter((x) => x.id !== sale.id)],
       products: nextProducts,
       stockItems: nextStockItems,
       stockMoves: [...moves, ...data.stockMoves],

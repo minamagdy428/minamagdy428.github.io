@@ -449,6 +449,8 @@ export default function POSPage() {
       toast.push(tx('سجّل المبلغ المدفوع الأول'), 'err')
       return
     }
+    // 414: الحارس بيفضل مقفول لحد ما تفتح شاشة دفع تانية — الضغط المتتابع
+    // على «تأكيد الدفع» كان بيدخل checkout كذا مرة ويحرق أرقام فواتير.
     paying.current = true
     let sale: Sale
     try {
@@ -465,8 +467,9 @@ export default function POSPage() {
         status: partial ? 'partial' : 'paid',
         resumeId: resumeId || undefined
       })
-    } finally {
+    } catch (e) {
       paying.current = false
+      throw e
     }
     setPayOpen(false)
     setReceipt(sale)
@@ -589,7 +592,7 @@ export default function POSPage() {
       const inSearch = (document.activeElement as HTMLElement | null)?.id === 'pos-search'
       if (e.key === 'F2') {
         e.preventDefault()
-        if (lines.length) { setPayments([]); setCashInput(String(Math.max(0, Math.round((total - tip) * 100) / 100))); setPayOpen(true) }
+        if (lines.length) { paying.current = false; setPayments([]); setCashInput(String(Math.max(0, Math.round((total - tip) * 100) / 100))); setPayOpen(true) }
       } else if (e.key === 'F4') {
         e.preventDefault()
         if (lines.length) hold()
@@ -637,6 +640,7 @@ export default function POSPage() {
           e.preventDefault()
           setPayments([])
           setCashInput(String(Math.max(0, Math.round((total - tip) * 100) / 100)))
+          paying.current = false
           setPayOpen(true)
         }
         } catch (err) {
@@ -1063,6 +1067,7 @@ export default function POSPage() {
               onClick={() => {
                 setPayments([])
                 setCashInput(String(Math.max(0, Math.round((total - tip) * 100) / 100)))
+                paying.current = false
                 setPayOpen(true)
               }}
             >

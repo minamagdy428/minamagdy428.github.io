@@ -581,7 +581,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     next = stampChanges(dataRef.current, next)
     dataRef.current = next
     setData(next)
-    kvSet(isDemo() ? DEMO_DATA_KEY : DATA_KEY, next)
+    // 401: مفيش أي أثر لكلمة السر على القرص — لا نص ولا هاش
+    const onDisk = {
+      ...next,
+      users: next.users.map((u) => ({ ...u, passwordHash: undefined, password: undefined }))
+    }
+    kvSet(isDemo() ? DEMO_DATA_KEY : DATA_KEY, onDisk)
     // أول تعديل في الديمو: تنبيه مرة واحدة إن اللي بيحصل للعرض بس
     if (isDemo() && typeof window !== 'undefined' && !sessionStorage.getItem('mkp-demo-notice')) {
       sessionStorage.setItem('mkp-demo-notice', '1')
@@ -1283,24 +1288,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
       )
     }
-    let passOk = await verifyPassword(password, found.passwordHash || found.password)
-    // 336: الهاش اللي على الجهاز ممكن يكون قديم (جاي من جهاز تاني) — السيرفر هو
-    // المرجع: لو Supabase قبل الباسورد يبقى الباسورد صح والهاش المحلي هو الغلط.
-    if (!passOk && getCloudCfg() && found.email) {
+    // 401: كلمة السر بتتحقق على **السيرفر** — مفيش هاش كلمة سر على الجهاز خالص.
+    let passOk = false
+    if (getCloudCfg() && found.email) {
       try {
         const r = await restoreFromCloud(found.email, password)
         if (r.ok) passOk = true
       } catch {
-        /* offline: الحكم يفضل للهاش المحلي */
+        /* offline */
       }
     }
-    if (!passOk) return fail() || { ok: false, error: 'كلمة المرور غير صحيحة' }
-    // باسورد قديم نص صريح: بيتحول لهاش أول دخول ناجح
-    if (needsHashing(found)) {
-      const hash = await hashPassword(password)
-      const nextUsers = cur.users.map((u) => (u.id === found.id ? { ...u, passwordHash: hash, password: undefined } : u))
-      persist({ ...cur, users: nextUsers })
-      found.passwordHash = hash
+    if (!passOk) {
+      const offline = typeof navigator !== 'undefined' && !navigator.onLine
+      if (offline)
+        return fail() || {
+          ok: false,
+          error: 'أول دخول على الجهاز ده محتاج نت — بعد كده تقدر تدخل بالـPIN من غير نت'
+        }
+      return fail() || { ok: false, error: 'كلمة المرور غير صحيحة' }
+    }
+    // 401: مفيش أي أثر لكلمة السر على الجهاز — لا نص ولا هاش
+    if (found.passwordHash || found.password) {
+      persist({
+        ...cur,
+        users: cur.users.map((u) => (u.id === found.id ? { ...u, passwordHash: undefined, password: undefined } : u))
+      })
+      found.passwordHash = undefined
       found.password = undefined
     }
     if (typeof window !== 'undefined') localStorage.removeItem(LOCK_KEY)
@@ -1481,11 +1494,42 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const biz = live.businesses.find((b) => b.id === lastKey) || live.businesses[0]
     if (!biz) return { ok: false, error: 'مفيش حساب على الجهاز ده — سجّل الدخول بالإيميل مرة واحدة الأول' }
     const { pinLogin } = await import('@/lib/pin-login')
-    const r = await pinLogin(cloudKeyOf(biz), String(pin || '').trim(), deviceId())
+    const cleanPin = String(pin || '').trim()
+    // 401: أوفلاين = التحقق من مُحقِّق الجهاز (مفيش هاش كلمة سر على الجهاز)
+    const offlineCheck = async (): Promise<{ id: string } | null> => {
+      for (const u of live.users) {
+        if (u.active === false) continue
+        // eslint-disable-next-line no-await-in-loop
+        if (await checkPinVerifier(u.id, cleanPin)) return { id: u.id }
+      }
+      return null
+    }
+    const offlineUser = typeof navigator !== 'undefined' && !navigator.onLine ? await offlineCheck() : null
+    if (offlineUser) {
+      const u = live.users.find((x) => x.id === offlineUser.id)!
+      const own = live.businesses.find((b) => (u.businessIds || []).includes(b.id)) || biz
+      setUserId(u.id)
+      localStorage.setItem(SESSION_KEY, u.id)
+      setBusinessId(own.id)
+      localStorage.setItem(BIZ_KEY, own.id)
+      return { ok: true, name: u.name }
+    }
+    const r = await pinLogin(cloudKeyOf(biz), cleanPin, deviceId())
     if (!r.ok) {
       // 382: رسالة واحدة عامة + وقت الانتظار، من غير ما نقول إذا كان فيه حساب بالـPIN ده
       if (r.error === 'locked') return { ok: false, error: 'PIN غلط — جرّب بعد ' + (r.lockedMinutes || 15) + ' دقيقة' }
       if (r.error === 'no-match') return { ok: false, error: 'PIN غلط — جرّب تاني' }
+      // شبكة وقعت: جرّب مُحقِّق الجهاز قبل ما نقول محتاج نت
+      const fallback = await offlineCheck()
+      if (fallback) {
+        const u = live.users.find((x) => x.id === fallback.id)!
+        const own = live.businesses.find((b) => (u.businessIds || []).includes(b.id)) || biz
+        setUserId(u.id)
+        localStorage.setItem(SESSION_KEY, u.id)
+        setBusinessId(own.id)
+        localStorage.setItem(BIZ_KEY, own.id)
+        return { ok: true, name: u.name }
+      }
       return { ok: false, error: 'التحقق من الـPIN محتاج نت — جرّب الدخول بالإيميل' }
     }
     const u = live.users.find((x) => (x.email || '').toLowerCase() === String(r.email).toLowerCase())
@@ -2249,6 +2293,41 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
   /** Manager PIN: hashed locally, verified on the server too when cloud is on. */
   const pinKey = (uid?: string) => `mkp-pin-${business?.accountNumber || 'x'}-${uid || userId || 'x'}`
 
+  /**
+   * 401: **مُحقِّق PIN خاص بالجهاز** بدل أي هاش لكلمة سر.
+   * salt عشوائي لكل جهاز + sha256(salt:pin) — الهاش ده مالوش أي استخدام بره
+   * الجهاز ده، وإلغاء ربط الجهاز بيمسحه فالدخول الأوفلاين بيترفض.
+   */
+  const pinVerifierKey = (uid: string) => `mkp-pinver-${business?.accountNumber || 'x'}-${uid}`
+  const sha256Hex = async (text: string) => {
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+    return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('')
+  }
+  const savePinVerifier = async (uid: string, pin: string) => {
+    const saltBytes = new Uint8Array(16)
+    crypto.getRandomValues(saltBytes)
+    const salt = Array.from(saltBytes).map((b) => b.toString(16).padStart(2, '0')).join('')
+    const v = await sha256Hex(`${salt}:${pin}`)
+    localStorage.setItem(pinVerifierKey(uid), JSON.stringify({ salt, v, at: new Date().toISOString() }))
+  }
+  const checkPinVerifier = async (uid: string, pin: string): Promise<boolean> => {
+    try {
+      const raw = localStorage.getItem(pinVerifierKey(uid))
+      if (!raw) return false
+      const { salt, v } = JSON.parse(raw) as { salt: string; v: string }
+      return (await sha256Hex(`${salt}:${pin}`)) === v
+    } catch {
+      return false
+    }
+  }
+  const clearPinVerifiers = () => {
+    try {
+      for (const k of Object.keys(localStorage)) if (k.startsWith('mkp-pinver-')) localStorage.removeItem(k)
+    } catch {
+      /* ignore */
+    }
+  }
+
   const hashPin = async (pin: string) => {
     const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`mkp:${pin}`))
     return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('')
@@ -2257,6 +2336,8 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
   const setStaffPin = async (pin: string): Promise<{ ok: boolean; error?: string }> => {
     if (!/^[0-9]{4,8}$/.test(pin)) return { ok: false, error: 'PIN لازم يكون من 4 لـ 8 أرقام' }
     if (typeof window === 'undefined') return { ok: false }
+    // 401: مُحقِّق PIN خاص بالجهاز (salt عشوائي) — مش هاش كلمة السر
+    if (userId) await savePinVerifier(userId, pin)
     localStorage.setItem(pinKey(), await hashPin(pin))
     // keep the server copy in sync when cloud sync is configured
     if (getCloudCfg() && getCloudSession() && business) {

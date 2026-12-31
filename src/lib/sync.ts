@@ -431,8 +431,12 @@ function stripSecrets(row: Record<string, unknown>): Record<string, unknown> {
 }
 
 function syncableRow(entity: string, row: Record<string, unknown>): Record<string, unknown> {
-  // 400: مفيش حقل سرّي بيتزامن — لأي كيان، مش المستخدمين بس
-  return stripSecrets(row)
+  const clean = stripSecrets(row)
+  // 401 (تراجع): **هاش كلمة السر لازم يفضل على صف السيرفر** — التحقق والدخول
+  // بيقروا منه. اللي بيتشال هو النسخ المحلية والعرض، مش النسخة السحابية.
+  const hash = (row as { passwordHash?: string }).passwordHash
+  if (entity === 'users' && hash) clean.passwordHash = hash
+  return clean
 }
 
 /**
@@ -486,7 +490,10 @@ export function purgeSecretFields() {
 export function rememberRemote(entity: string, rowId: string, payload: Record<string, unknown>) {
   if (!rowId) return
   const r = readRemote()
-  r[entity] = { ...(r[entity] || {}), [rowId]: stripSecrets(payload) }
+  const cached = stripSecrets(payload)
+  const h = (payload as { passwordHash?: string }).passwordHash
+  if (entity === 'users' && h) cached.passwordHash = h
+  r[entity] = { ...(r[entity] || {}), [rowId]: cached }
   writeRemote(r)
 }
 
@@ -495,9 +502,16 @@ const stampsOf = (row: Record<string, unknown> | undefined): Stamps =>
 
 /** دمج حقل بحقل: الأحدث بالطابع يكسب، والحقل الغائب محليًا يفضل زي ما هو */
 export function mergeByField(localRaw: Record<string, unknown>, remoteRaw: Record<string, unknown> | undefined): Record<string, unknown> {
-  // 400: الأسرار ما تدخلش الدمج أصلًا
-  const local = stripSecrets(localRaw)
-  const remote = remoteRaw ? stripSecrets(remoteRaw) : undefined
+  // 401: هاش كلمة السر مستثنى من التنضيف في مسار المزامنة — السيرفر محتاجه.
+  const keepHash = (r: Record<string, unknown> | undefined) => {
+    if (!r) return r
+    const out = stripSecrets(r)
+    const h = (r as { passwordHash?: string }).passwordHash
+    if (h) out.passwordHash = h
+    return out
+  }
+  const local = keepHash(localRaw) as Record<string, unknown>
+  const remote = remoteRaw ? (keepHash(remoteRaw) as Record<string, unknown>) : undefined
   if (!remote) return local
   const lm = stampsOf(local)
   const rm = stampsOf(remote)

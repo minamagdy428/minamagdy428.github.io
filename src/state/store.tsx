@@ -160,6 +160,8 @@ export interface CheckoutInput {
   status?: 'paid' | 'held' | 'partial'
   source?: 'pos' | 'qr' | 'booking'
   branchId?: string
+  /** T8: فاتورة معلّقة بترجع للدفع — نفس الصف ونفس الرقم، مش فاتورة جديدة */
+  resumeId?: string
 }
 
 interface Ctx {
@@ -2678,11 +2680,13 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     const { subtotal, discount, tax, total } = computeTotals(input.lines, input.discountType, input.discountValue, input.tip)
     const table = input.tableId ? data.tables.find((t) => t.id === input.tableId) : undefined
     const customer = input.customerId ? data.customers.find((c) => c.id === input.customerId) : undefined
+    // T8: الفاتورة المعلّقة بتحتفظ برقمها — الاستئناف والدفع مابيعملوش رقم جديد
+    const held = input.resumeId ? data.sales.find((x) => x.id === input.resumeId && (x.status === 'held' || x.status === 'partial')) : undefined
     const sale: Sale = {
-      id: uid('sale'),
+      id: held?.id || uid('sale'),
       businessId: business.id,
       branchId: input.branchId || branch?.id,
-      number: nextSaleNumber(branch?.id),
+      number: held?.number ?? nextSaleNumber(branch?.id),
       at: new Date().toISOString(),
       lines: input.lines,
       subtotal,
@@ -2847,7 +2851,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
 
     persist({
       ...data,
-      sales: [sale, ...data.sales],
+      sales: [sale, ...data.sales.filter((x) => x.id !== sale.id)],
       products: nextProducts,
       stockItems: nextStockItems,
       stockMoves: [...moves, ...data.stockMoves],

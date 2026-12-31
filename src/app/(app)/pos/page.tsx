@@ -60,6 +60,8 @@ export default function POSPage() {
   const [splitRows, setSplitRows] = useState<{ method: PaymentMethod; amount: string; paid?: boolean }[]>([])
   const [receipt, setReceipt] = useState<Sale | null>(null)
   const [heldOpen, setHeldOpen] = useState(false)
+  // T8: الفاتورة المعلّقة اللي بندفعها دلوقتي — بتحتفظ برقمها
+  const [resumeId, setResumeId] = useState('')
   const [noteFor, setNoteFor] = useState<string | null>(null)
   const [noteText, setNoteText] = useState('')
   // تعديل سعر سطر يدويًا: السطر ده سعره يدوي ومش بيتأثر بإعادة تسعير القناة
@@ -361,6 +363,8 @@ export default function POSPage() {
     setCashInput('')
     setTableId('')
     setCustomerId('')
+    // T8: خلاص الفاتورة اتقفلت (أو اتلغت) — مفيش استئناف معلّق
+    setResumeId('')
   }
 
   // خطأ الكود بيتعرض تحت الخانة ويفضل ظاهر — التوست لوحده بيختفي والكاشير مش بيلحق
@@ -414,7 +418,9 @@ export default function POSPage() {
       couponCode: appliedCoupon || undefined,
       tip,
       payments: [],
-      status: 'held'
+      status: 'held',
+      // T8: إعادة تعليق نفس الطلب بتحافظ على رقمه
+      resumeId: resumeId || undefined
     })
     reset()
     toast.push(tx('تم تعليق الطلب — تقدر ترجع له من «المعلّقة»'))
@@ -428,30 +434,40 @@ export default function POSPage() {
     setDiscountType(sale.discountType)
     setDiscountValue(sale.discountValue)
     setTip(sale.tip)
-    resumeHeld(sale.id)
+    // T8: مابنمسحش الفاتورة المعلّقة — بنكمل عليها بنفس رقمها
+    setResumeId(sale.id)
     setHeldOpen(false)
   }
 
+  // T8: الدفع مرة واحدة — ضغطة مزدوجة مابتعملش فاتورتين ولا بتفضّي السلة من غير فاتورة
+  const paying = useRef(false)
   const doCheckout = () => {
-    if (!lines.length) return
+    if (!lines.length || paying.current) return
     // a part payment is a real sale: the invoice closes as «مدفوعة جزئيًا» with the rest showing on it
     const partial = remaining > 0.01
     if (paid <= 0) {
       toast.push(tx('سجّل المبلغ المدفوع الأول'), 'err')
       return
     }
-    const sale = checkout({
-      lines,
-      orderType,
-      tableId: tableId || undefined,
-      customerId: customerId || undefined,
-      discountType,
-      discountValue,
-      couponCode: appliedCoupon || undefined,
-      tip,
-      payments: effectivePayments,
-      status: partial ? 'partial' : 'paid'
-    })
+    paying.current = true
+    let sale: Sale
+    try {
+      sale = checkout({
+        lines,
+        orderType,
+        tableId: tableId || undefined,
+        customerId: customerId || undefined,
+        discountType,
+        discountValue,
+        couponCode: appliedCoupon || undefined,
+        tip,
+        payments: effectivePayments,
+        status: partial ? 'partial' : 'paid',
+        resumeId: resumeId || undefined
+      })
+    } finally {
+      paying.current = false
+    }
     setPayOpen(false)
     setReceipt(sale)
     reset()
@@ -533,7 +549,7 @@ export default function POSPage() {
     setCashInput('')
   }
 
-  const heldSales = data.sales.filter((s) => s.businessId === business?.id && s.status === 'held')
+  const heldSales = data.sales.filter((s) => s.businessId === business?.id && s.status === 'held' && s.id !== resumeId)
   const selectedCustomer = customers.find((c: any) => c.id === customerId)
   const filteredCustomers = customers.filter((c: any) => !searchCust || c.name.includes(searchCust) || (c.phone || '').includes(searchCust))
 

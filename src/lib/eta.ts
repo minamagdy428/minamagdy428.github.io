@@ -284,17 +284,18 @@ function etaSimulate(receipts: EtaReceipt[]): EtaSubmitResult {
   let accepted = 0
   let rejected = 0
   for (const r of receipts) {
-    const doc = r as unknown as { receiptUUID?: string; receiptNumber?: string; totalAmount?: number; previousReceiptUUID?: string }
+    // أسماء الحقول زي ما هي في EtaReceipt بالظبط: uuid / receiptNumber / totalAmount / previousUUID
+    const doc = r as unknown as { uuid?: string; receiptNumber?: string; totalAmount?: number; previousUUID?: string }
     // نفس تحقق البوابة: لازم UUID ورقم إيصال ومبلغ
-    const ok = !!doc.receiptUUID && !!doc.receiptNumber && Number(doc.totalAmount) >= 0
+    const ok = !!doc.uuid && !!doc.receiptNumber && Number(doc.totalAmount) >= 0
     if (ok) accepted += 1
     else rejected += 1
     log.push({
       at: new Date().toISOString(),
-      uuid: String(doc.receiptUUID || ''),
+      uuid: String(doc.uuid || ''),
       receiptNumber: String(doc.receiptNumber || ''),
       total: Number(doc.totalAmount) || 0,
-      previousUUID: String(doc.previousReceiptUUID || ''),
+      previousUUID: String(doc.previousUUID || ''),
       accepted: ok
     })
   }

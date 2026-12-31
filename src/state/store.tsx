@@ -2151,7 +2151,9 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     const at = new Date().toISOString()
     if (SETTINGS_TABLES.includes(table)) urgentSync.current = true
     markLocalEdit(table, String((row as { id: string }).id))
-    const stamped = { ...(row as Record<string, unknown>), createdAt: (row as { createdAt?: string }).createdAt || at, updatedAt: at }
+    const mt: Record<string, string> = {}
+    for (const k of Object.keys(row as Record<string, unknown>)) mt[k] = at
+    const stamped = { ...(row as Record<string, unknown>), createdAt: (row as { createdAt?: string }).createdAt || at, updatedAt: at, __mt: mt }
     persist({ ...live, [table]: [stamped, ...all] } as Tables)
   }
 
@@ -2173,9 +2175,12 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     const at = new Date().toISOString()
     if (SETTINGS_TABLES.includes(table)) urgentSync.current = true
     markLocalEdit(table, String(id))
+    // 390: طابع وقت **لكل حقل** اتغيّر — بيه بنحسم التعارض حقل بحقل
+    const mt: Record<string, string> = { ...((all.find((r) => r.id === id) as { __mt?: Record<string, string> })?.__mt || {}) }
+    for (const k of Object.keys(patch as Record<string, unknown>)) mt[k] = at
     persist({
       ...live,
-      [table]: all.map((r) => (r.id === id ? { ...r, ...patch, updatedAt: at } : r))
+      [table]: all.map((r) => (r.id === id ? { ...r, ...patch, updatedAt: at, __mt: mt } : r))
     } as Tables)
   }
 

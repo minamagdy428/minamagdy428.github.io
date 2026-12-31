@@ -419,6 +419,71 @@ function syncableRow(entity: string, row: Record<string, unknown>): Record<strin
   return copy
 }
 
+/**
+ * 390: دمج **حقل بحقل** بدل المستند كله.
+ * الصف الواحد (زي `businesses`) بيحمل كل حقول النشاط، فلما جهاز يبعت نسخته القديمة
+ * كان بيمسح الحقول اللي جهاز تاني كتبها أحدث — و«فاضي» كان بيتكتب كأنه مسح.
+ * القاعدة: لكل حقل طابع وقته في `__mt`؛ الأحدث يكسب؛ والحقل اللي مفيش له تعديل
+ * محلي مايتبعتش كمسح (الغياب ≠ مسح).
+ */
+const REMOTE_KEY = 'mkp-sync-remote'
+
+type Stamps = Record<string, string>
+
+function readRemote(): Record<string, Record<string, Record<string, unknown>>> {
+  try {
+    return JSON.parse(localStorage.getItem(REMOTE_KEY) || '{}') as Record<string, Record<string, Record<string, unknown>>>
+  } catch {
+    return {}
+  }
+}
+
+function writeRemote(r: Record<string, Record<string, Record<string, unknown>>>) {
+  try {
+    localStorage.setItem(REMOTE_KEY, JSON.stringify(r))
+  } catch {
+    /* ignore */
+  }
+}
+
+/** آخر نسخة شوفناها من السيرفر لكل صف — أساس الدمج وقت الرفع */
+export function rememberRemote(entity: string, rowId: string, payload: Record<string, unknown>) {
+  if (!rowId) return
+  const r = readRemote()
+  r[entity] = { ...(r[entity] || {}), [rowId]: payload }
+  writeRemote(r)
+}
+
+const stampsOf = (row: Record<string, unknown> | undefined): Stamps =>
+  (row && typeof row.__mt === 'object' && row.__mt ? (row.__mt as Stamps) : {})
+
+/** دمج حقل بحقل: الأحدث بالطابع يكسب، والحقل الغائب محليًا يفضل زي ما هو */
+export function mergeByField(local: Record<string, unknown>, remote: Record<string, unknown> | undefined): Record<string, unknown> {
+  if (!remote) return local
+  const lm = stampsOf(local)
+  const rm = stampsOf(remote)
+  const out: Record<string, unknown> = { ...remote, ...local }
+  // صفوف قديمة مالها طوايب حقول: بنرجع لمقارنة وقت الصف
+  const rt0 = String(remote.updatedAt || '')
+  const lt0 = String(local.updatedAt || '')
+  const remoteRowNewer = !!rt0 && (!lt0 || rt0 > lt0)
+  const keys = new Set([...Object.keys(local), ...Object.keys(remote)])
+  for (const k of keys) {
+    if (k === '__mt' || k === 'updatedAt' || k === 'createdAt') continue
+    const lt = lm[k] || ''
+    const rt = rm[k] || ''
+    if (rt && rt > lt) out[k] = remote[k]
+    else if (lt) out[k] = local[k]
+    else out[k] = remoteRowNewer ? remote[k] : local[k]
+  }
+  const mt: Stamps = { ...rm }
+  for (const [k, v] of Object.entries(lm)) if (!mt[k] || v > mt[k]) mt[k] = v
+  out.__mt = mt
+  const at = [String(local.updatedAt || ''), String(remote.updatedAt || '')].sort().pop() || ''
+  if (at) out.updatedAt = at
+  return out
+}
+
 export type PushResult = { pushed: number; deleted: number }
 
 /**
@@ -508,7 +573,9 @@ export async function pushChanges(
     for (const row of rows) {
       const id = String((row as { id?: string }).id || '')
       if (!id) continue
-      const payload = syncableRow(entity, row as Record<string, unknown>)
+      const raw = syncableRow(entity, row as Record<string, unknown>)
+      // 390: ادمج حقل بحقل مع آخر نسخة من السيرفر قبل الرفع
+      const payload = mergeByField(raw, readRemote()[entity]?.[id])
       const sig = signature(payload)
       next[id] = sig
       if (prev[id] !== sig) {
@@ -722,6 +789,7 @@ function applyRows(
     const seenAt = (snap[atBucket] || {})[r.row_id] || ''
     if (r.updated_at && seenAt && r.updated_at <= seenAt) continue
     const entity = r.entity as Entity
+    if (r.payload) rememberRemote(r.entity, r.row_id, r.payload as Record<string, unknown>)
     const list = (next as unknown as Record<string, Record<string, unknown>[]>)[entity]
     if (!Array.isArray(list)) continue
     const idx = list.findIndex((x) => String(x.id) === r.row_id)
@@ -760,16 +828,9 @@ function applyRows(
         next[entity] = list as never
         applied += 1
       }
-      if (localNewer || tieLocalWins || pendingLocal) {
-        logConflict(next, entity, r.row_id, 'local')
-        continue
-      }
+      if (localNewer || tieLocalWins || pendingLocal) logConflict(next, entity, r.row_id, 'local')
     }
-    if (localNewer || tieLocalWins || pendingLocal) {
-      // نسخة الجهاز أحدث (أو متعادلة باختلاف): بنحتفظ بيها ونسجّل السطر
-      logConflict(next, entity, r.row_id, 'local')
-      continue
-    }
+    if (localNewer || tieLocalWins || pendingLocal) logConflict(next, entity, r.row_id, 'local')
     if (locallyChanged && serverAt && (!localAt || serverAt > localAt)) {
       // السيرفر أحدث فعلًا: بيتطبق، والتعديل المحلي الأقدم بيتسجل بالقيمتين
       const localValue = idx >= 0 ? signature(list[idx]) : ''
@@ -787,7 +848,9 @@ function applyRows(
       continue
     }
     if (!r.payload) continue
-    const row = { ...r.payload, id: r.row_id } as Record<string, unknown>
+    // 390: الدمج حقل بحقل — الحقل الأحدث بس هو اللي بيتغيّر، مش الصف كله
+    const merged = idx >= 0 ? mergeByField(list[idx] as Record<string, unknown>, r.payload as Record<string, unknown>) : { ...r.payload }
+    const row = { ...merged, id: r.row_id } as Record<string, unknown>
     // a closed shift never reopens: a device that went stale must not put the
     // drawer back to "open" in the cloud (it then blocks deleting the account)
     if (entity === 'shifts' && idx >= 0) {

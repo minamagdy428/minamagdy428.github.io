@@ -3,6 +3,7 @@ import { clearUnsyncedLabel, markUnsynced } from '@/lib/unsynced'
 import { useState } from 'react'
 import { useApp } from '@/state/store'
 import { checkPassword, randomPassword } from '@/lib/password'
+import { hashPassword } from '@/lib/passwords'
 import { useT } from '@/i18n/useT'
 import { Badge, Card, Empty, Field, Modal, SectionTitle, Tabs, useToast } from '@/components/ui'
 import { Icon } from '@/components/icons'
@@ -18,6 +19,10 @@ export default function StaffPage() {
   const [open, setOpen] = useState(false)
   const [edit, setEdit] = useState<User | null>(null)
   const [tab, setTab] = useState('users')
+  // عضو مالوش أي طريقة دخول (لا باسورد ولا PIN) = حساب مقفول من غير ما حد يعرف
+  const noLogin = (u: User) =>
+    !u.passwordHash && !u.password && !(u as unknown as { pinHash?: string }).pinHash && !(u as unknown as { pin?: string }).pin
+  const [tempPass, setTempPass] = useState<{ name: string; email: string; pass: string } | null>(null)
   const [attMonth, setAttMonth] = useState(dateKey().slice(0, 7))
   const [roleFilter, setRoleFilter] = useState('all')
   const [tipRange, setTipRange] = useState<'today' | 'week' | 'month'>('today')
@@ -442,6 +447,33 @@ export default function StaffPage() {
 
       {tab === 'users' && (
       <Card>
+        {staff.some(noLogin) ? (
+          <div className="px-3 pt-3 text-[12px] font-bold text-coral">
+            {tx('إجمالي أعضاء بدون طريقة دخول:')} {staff.filter(noLogin).length}
+          </div>
+        ) : null}
+        {tempPass ? (
+          <div className="m-3 rounded-xl border border-gold-400/30 bg-gold-400/10 p-3">
+            <div className="text-[12px] font-bold text-gold-200">{tx('باسورد مؤقت — يتعرض مرة واحدة')}</div>
+            <div className="text-[11.5px] text-slate-300 mt-0.5">{tempPass.name} · <span dir="ltr">{tempPass.email}</span></div>
+            <div className="mt-2 flex items-center gap-2">
+              <code dir="ltr" className="px-2 py-1 rounded-lg bg-black/40 text-[13px] font-bold tracking-wide">{tempPass.pass}</code>
+              <button
+                className="px-2 py-1 rounded-lg bg-white/10 text-[11.5px]"
+                onClick={() => {
+                  navigator.clipboard?.writeText(tempPass.pass)
+                  toast.push(tx('اتنسخ'))
+                }}
+              >
+                {tx('نسخ')}
+              </button>
+              <button className="px-2 py-1 rounded-lg bg-white/5 text-[11.5px]" onClick={() => setTempPass(null)}>
+                {tx('تم')}
+              </button>
+            </div>
+            <div className="text-[10.5px] text-slate-400 mt-1.5">{tx('بلّغه للموظف واطلب منه يغيّره بعد أول دخول.')}</div>
+          </div>
+        ) : null}
         {staff.length === 0 ? (
           <Empty text={tx('مفيش موظفين')} icon="users" />
         ) : (
@@ -473,6 +505,24 @@ export default function StaffPage() {
                 <div className="text-[10.5px] text-slate-500 hidden sm:block">
                   {tx('آخر دخول:')} {lastLogin(u.id)}
                 </div>
+                {noLogin(u) ? (
+                  <>
+                    <Badge tone="coral">{tx('بدون طريقة دخول')}</Badge>
+                    <button
+                      className="px-2 py-1 rounded-lg bg-gold-400/15 text-gold-200 text-[11.5px] font-bold"
+                      onClick={async () => {
+                        const pass = randomPassword()
+                        const h = await hashPassword(pass)
+                        update('users', u.id, { passwordHash: h, password: undefined } as never)
+                        markUnsynced(tx('باسورد عضو'))
+                        setTempPass({ name: u.name, email: u.email, pass })
+                        toast.push(tx('تم توليد باسورد مؤقت — اعرضه للموظف مرة واحدة'))
+                      }}
+                    >
+                      {tx('إعادة تعيين كلمة السر')}
+                    </button>
+                  </>
+                ) : null}
                 <button
                   className="px-2 py-1 rounded-lg bg-white/5 text-[11.5px]"
                   onClick={() => {

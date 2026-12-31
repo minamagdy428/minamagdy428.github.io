@@ -1370,6 +1370,36 @@ export async function fetchEntityRows(cloudKey: string, entity: string): Promise
   }
 }
 
+/**
+ * سجل العمليات — **من السيرفر** (بند مينا 410 + طلب المراجع).
+ * السجل مابقاش بيتسحب للجهاز، فالصفحة بتقراه هنا عند الفتح بصفحات.
+ */
+export async function fetchAuditRows(
+  cloudKey: string,
+  opts: { limit?: number; offset?: number; from?: string; to?: string; who?: string } = {}
+): Promise<{ rows: { at: string; who: string; action: string; target: string; extra?: string }[]; more: boolean }> {
+  const limit = Math.min(Math.max(opts.limit || 50, 1), 200)
+  const parts = [`sync_rows?cloud_key=eq.${encodeURIComponent(cloudKey)}`, 'entity=eq.auditLog', 'deleted=eq.false']
+  if (opts.from) parts.push(`updated_at=gte.${encodeURIComponent(opts.from)}`)
+  if (opts.to) parts.push(`updated_at=lte.${encodeURIComponent(opts.to)}`)
+  if (opts.who && opts.who !== 'all') parts.push(`payload->>who=eq.${encodeURIComponent(opts.who)}`)
+  parts.push('select=payload,updated_at', 'order=updated_at.desc', `limit=${limit}`, `offset=${opts.offset || 0}`)
+  const rows = await rest<{ payload: Record<string, unknown> | null }[]>(parts.join('&'))
+  const mapped = (rows || [])
+    .filter((r) => r && r.payload)
+    .map((r) => {
+      const p = r.payload as Record<string, unknown>
+      return {
+        at: String(p.at || ''),
+        who: String(p.who || ''),
+        action: String(p.action || ''),
+        target: String(p.target || ''),
+        extra: p.extra ? String(p.extra) : undefined
+      }
+    })
+  return { rows: mapped, more: (rows || []).length >= limit }
+}
+
 /** 410: سجل العمليات محليًا محدود — آخر 300 سطر بس (النسخة الكاملة على السيرفر). */
 export function capAuditLog<T extends Record<string, unknown>>(rows: T[]): T[] {
   if (!Array.isArray(rows) || rows.length <= 300) return rows

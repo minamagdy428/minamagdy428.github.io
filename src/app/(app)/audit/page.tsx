@@ -5,6 +5,7 @@ import { useT } from '@/i18n/useT'
 import { Card, Empty, SectionTitle } from '@/components/ui'
 import { Icon } from '@/components/icons'
 import { csvDownload } from '@/lib/utils'
+import { fetchAuditRows, getCloudCfg } from '@/lib/sync'
 import { printReport } from '@/lib/print'
 
 type Entry = { at: string; who: string; action: string; target: string; extra?: string }
@@ -18,6 +19,12 @@ export default function AuditPage() {
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [who, setWho] = useState('all')
+  // 410: السجل من السيرفر (الجهاز مالوش غير آخر 300 سطر)
+  const [serverRows, setServerRows] = useState<Entry[]>([])
+  const [offset, setOffset] = useState(0)
+  const [more, setMore] = useState(false)
+  const [source, setSource] = useState<'server' | 'local'>('local')
+  const [loading, setLoading] = useState(false)
 
   // 384: السجل إداري — نفس منطق /settings: الصلاحية بتتفحص على الشاشة نفسها،
   // مش على ظهور اللينك في القائمة
@@ -33,6 +40,33 @@ export default function AuditPage() {
     )
   }
 
+  const loadServer = async (reset = false) => {
+    const key = business?.accountNumber || ''
+    if (!getCloudCfg() || !key) return
+    setLoading(true)
+    try {
+      const r = await fetchAuditRows(key, {
+        limit: 50,
+        offset: reset ? 0 : offset,
+        from: from ? new Date(from + 'T00:00:00').toISOString() : undefined,
+        to: to ? new Date(to + 'T23:59:59').toISOString() : undefined,
+        who
+      })
+      setServerRows((prev) => (reset ? r.rows : [...prev, ...r.rows]))
+      setOffset((reset ? 0 : offset) + r.rows.length)
+      setMore(r.more)
+      setSource('server')
+    } catch {
+      setSource('local')
+    }
+    setLoading(false)
+  }
+
+  useEffect(() => {
+    loadServer(true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [business?.accountNumber, from, to, who])
+
   useEffect(() => {
     const read = () => {
       let local: Entry[] = []
@@ -47,14 +81,15 @@ export default function AuditPage() {
         .filter((r) => !business || r.businessId === business.id)
         .map((r) => ({ at: r.at, who: r.who, action: r.action, target: r.target, extra: r.extra }))
       const seen = new Set(synced.map((e) => e.at + '|' + e.action + '|' + e.target))
-      const merged = [...synced, ...local.filter((e) => !seen.has(e.at + '|' + e.action + '|' + e.target))]
+      const base = serverRows.length ? serverRows : synced
+      const merged = [...base, ...local.filter((e) => !seen.has(e.at + '|' + e.action + '|' + e.target))]
       merged.sort((a, b) => (a.at < b.at ? 1 : -1))
       setList(merged)
     }
     read()
     const t = setInterval(read, 3000)
     return () => clearInterval(t)
-  }, [data.auditLog, business])
+  }, [data.auditLog, business, serverRows])
 
   if (!user?.isPlatformOwner && !can('staff' as never)) {
     return (
@@ -83,7 +118,9 @@ export default function AuditPage() {
         <div>
           <h1 className="text-[20px] font-black">{tx('سجل العمليات')}</h1>
           <p className="text-[12.5px] text-slate-400">
-            {tx('كل حذف أو استرجاع بيتسجل هنا — آخر 300 عملية')}
+            {source === 'server'
+              ? tx('السجل من السيرفر — كل الأجهزة')
+              : tx('السجل محلي (أوفلاين) — آخر 300 عملية')}
             {' · '}
             {tx('النهاردة:')} {list.filter((e) => e.at.slice(0, 10) === new Date().toISOString().slice(0, 10)).length}
           </p>
@@ -169,6 +206,14 @@ export default function AuditPage() {
               ))}
           </div>
         </Card>
+      )}
+
+      {source === 'server' && more && (
+        <div className="flex justify-center">
+          <button className="btn-dark" disabled={loading} onClick={() => loadServer(false)}>
+            {loading ? tx('بيجيب...') : tx('المزيد من السجل')}
+          </button>
+        </div>
       )}
 
       {filtered.length > 0 && (

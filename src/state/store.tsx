@@ -1046,7 +1046,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           /* skip a key we can't read */
         }
       }
-      if (!candidates.length) return { ok: false, error: 'مفيش نشاط مربوط بالإيميل ده' }
+      // 409: الإيميل ده اتعمله auth وله عضوية، بس الحساب مالوش صفوف — ده **مش**
+      // «الإيميل مش مسجل». بنقول الحقيقة بدل ما نروح لـstaff_restore ونقول مش مسجل.
+      if (!candidates.length)
+        return {
+          ok: false,
+          error: 'empty-account'
+        }
       if (!isAdmin && !onlyKey && candidates.length > 1) {
         return {
           ok: false,
@@ -1267,12 +1273,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (r.choices) return { ok: false, error: 'choose-business', choices: r.choices } as never
         // حساب اتعمل من لوحة المنصة مالوش مستخدم Supabase: السيرفر بيتحقق
         // من الباسورد وبيجيب الصفوف، وبعدها نعيد المحاولة محليًا
-        if (r.error && !staffTried) {
+        // 409: `staff_restore` للتحقق من باسورد حساب **موجود على السيرفر** بس.
+        // مش بنروحه لحساب فاضي/شبكة واقعة — وإلا الرسالة تبقى «الإيميل مش مسجل» غلط.
+        const canAskStaff = r.error === 'no-user' || r.error === 'legacy-hash' || !r.error
+        if (canAskStaff && !staffTried) {
           staffTried = true
           const sr = await restoreStaffFromServer(email, password)
           if (sr.ok) return login(email, password)
           return { ok: false, error: sr.error || r.error }
         }
+        if (r.error === 'empty-account')
+          return { ok: false, error: 'الإيميل ده متسجل بس النشاط لسه مرفعش أي بيانات — افتحه من الجهاز اللي عليه البيانات أو كلّم مالك المنصة (كود: empty-account)' }
         if (r.error) return { ok: false, error: r.error }
       }
       // جهاز مش عارف السيرفر أصلًا: رسالة تقول الحقيقة بدل «الإيميل مش مسجل»
@@ -2069,7 +2080,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     if (user?.theme && (user.theme as { accent?: string }).accent) {
       persist({
         ...dataRef.current,
-        users: dataRef.current.users.map((u) => (u.id === user.id ? { ...u, theme: { mode: theme.mode } } : u))
+        users: dataRef.current.users.map((u) => (u.id === user.id ? ({ ...u, theme: { mode: theme.mode } } as User) : u))
       })
     }
   }

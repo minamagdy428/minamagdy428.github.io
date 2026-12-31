@@ -806,24 +806,29 @@ export type OpenConflict = { entity: string; rowId: string; field: string; local
 export function openConflicts(data: Tables): OpenConflict[] {
   const remote = readRemote()
   const out: OpenConflict[] = []
-  const seen = new Set<string>()
-  for (const rec of overwrittenRows()) {
-    const key = rec.entity + '|' + rec.rowId
-    if (seen.has(key)) continue
-    seen.add(key)
-    const list = (data as unknown as Record<string, Record<string, unknown>[]>)[rec.entity]
-    const local = Array.isArray(list) ? list.find((r) => String(r.id) === rec.rowId) : undefined
-    const server = remote[rec.entity]?.[rec.rowId]
-    if (!local || !server) continue
-    const skip = new Set(['__mt', 'updatedAt', 'createdAt', 'id', '__sat'])
-    for (const k of Object.keys(server)) {
-      if (skip.has(k)) continue
-      const a = JSON.stringify((local as Record<string, unknown>)[k] ?? null)
-      const b = JSON.stringify(server[k] ?? null)
-      if (a !== b) {
-        out.push({ entity: rec.entity, rowId: rec.rowId, field: k, local: a, remote: b })
-        break
+  const skip = new Set(['__mt', 'updatedAt', 'createdAt', 'id', '__sat', '__rev'])
+  for (const entity of Object.keys(remote)) {
+    const rows = remote[entity]
+    if (!rows) continue
+    const list = (data as unknown as Record<string, Record<string, unknown>[]>)[entity]
+    if (!Array.isArray(list)) continue
+    const byId = new Map(list.map((r) => [String(r.id), r]))
+    let seen = 0
+    for (const rowId of Object.keys(rows)) {
+      if (seen++ > 500) break
+      const local = byId.get(rowId)
+      const server = rows[rowId]
+      if (!local || !server) continue
+      for (const k of Object.keys(server)) {
+        if (skip.has(k)) continue
+        const a = JSON.stringify((local as Record<string, unknown>)[k] ?? null)
+        const b = JSON.stringify(server[k] ?? null)
+        if (a !== b) {
+          out.push({ entity, rowId, field: k, local: a, remote: b })
+          break
+        }
       }
+      if (out.length >= 20) return out
     }
   }
   return out
@@ -1087,16 +1092,13 @@ export async function syncNow(
   // بياناته الابتدائية تغطي على كل الأجهزة. غير كده: **ادفع الأول وبعدين اسحب** —
   // عشان أي تعديل محلي يتدفع قبل ما أي سحب يلمسه (كان فيه نافذة 2.5 ثانية/60 ثانية
   // بيضيع فيها التعديل ويرجع نسخة السيرفر).
-  const st0 = getState()
-  const firstTime = !(st0.cloudKey === cloudKey && st0.lastPull)
-  if (firstTime) {
-    const q0 = await pullChanges(data, businessId, cloudKey)
-    const merged0 = q0.tables || data
-    const p0 = await pushChanges(merged0, businessId, cloudKey, canWrite)
-    return { ...p0, applied: q0.applied, removed: q0.removed, tables: q0.tables }
-  }
-  const p = await pushChanges(data, businessId, cloudKey, canWrite)
+  // 398/394: **اسحب الأول دايمًا** عشان الدمج يحصل مع نسخة السيرفر الحقيقية.
+  // قبل كده كنا بندمج مع نسخة محفوظة عند الجهاز، فجهاز ماسحبش كان بيعيد نشر
+  // قيم قديمة (ويرجّع حقل اتمسح) لأن الطوابع على النسختين القديمتين متساوية.
+  // التعديل المحلي اللي لسه ما اترفع محمي بـ`mkp-local-edits` + `__mt`، فمش بيتغطى.
   const q = await pullChanges(data, businessId, cloudKey)
+  const merged = q.tables || data
+  const p = await pushChanges(merged, businessId, cloudKey, canWrite)
   return { ...p, applied: q.applied, removed: q.removed, tables: q.tables }
 }
 

@@ -14,7 +14,7 @@ import { getBackups, type Snapshot } from '@/lib/backup'
 import { DEFAULT_LOGO } from '@/components/Logo'
 import { fileToLogo } from '@/lib/logo'
 import { isDemo } from '@/lib/demo-mode'
-import { clearOverwritten, overwrittenRows, type OverwrittenRow } from '@/lib/sync'
+import { clearOverwritten, openConflicts, type OpenConflict } from '@/lib/sync'
 import { taxModeOf } from '@/lib/cart'
 import { buildUblXml, certificatePublicKey, signInvoice, verifyPrivateKey, zatcaReady, type ZatcaConfig } from '@/lib/zatca'
 import { clearZatcaKeys, getZatcaKeys, keyFingerprint, setZatcaKeys } from '@/lib/zatca-keys'
@@ -26,7 +26,7 @@ export default function SettingsPage() {
   const toast = useToast()
   const [aiKeyDraft, setAiKeyDraft] = useState<string>(business?.aiKey || '')
   // 390: لو تعديل على الجهاز ده اتغطى بتعديل أحدث من جهاز تاني — لازم يعرف
-  const [overwritten, setOverwritten] = useState<OverwrittenRow[]>([])
+  const [overwritten, setOverwritten] = useState<OpenConflict[]>([])
   // ZATCA phase 2: the three steps the integration asks for, kept on the business
   const blankZatca: ZatcaConfig = {
     enabled: false,
@@ -180,11 +180,11 @@ export default function SettingsPage() {
     )
   }
 
-  // 391: الحادثة بتتسجل لحظة حصولها وبتفضل معروضة لحد «فهمت» —
-  // مش بتختفي لما السحب يخلي القيمتين يتفقوا (كده الخاسر ماكانش بيعرف).
+  // 391: التعارض بيتحسب **لحظة العرض** من فرق فعلي حقل بحقل — مفيش عدّاد تاريخي،
+  // ولو مفيش فرق مفيش تحذير خالص (حتى لو فيه تعارضات قديمة).
   useEffect(() => {
-    setOverwritten(overwrittenRows())
-  }, [cloud.lastSync, cloud.status])
+    setOverwritten(openConflicts(data))
+  }, [cloud.lastSync, cloud.status, data])
 
   return (
     <div className="space-y-3 max-w-[1100px]">
@@ -209,7 +209,7 @@ export default function SettingsPage() {
           <div className="mt-1 space-y-0.5 text-[11.5px] text-coral">
             <div className="flex flex-wrap items-center gap-2">
               <span>
-                {tx('تعديل من الجهاز ده اتغطى بتعديل أحدث من جهاز تاني')} ({overwritten.length})
+                {tx('فيه اختلاف لسه ما اتزامنش')} ({overwritten.length})
               </span>
               <Link href="/audit" className="underline">
                 {tx('شوف سجل العمليات')}
@@ -226,10 +226,9 @@ export default function SettingsPage() {
               </button>
             </div>
             {/* 391: بالحقل — القيمة عندك والقيمة على السيرفر */}
-            {overwritten.slice(-2).reverse().map((c, i) => (
-              <div key={c.rowId + i} className="text-slate-400" dir="auto">
-                {c.summary || c.entity + ' · ' + c.rowId.slice(0, 10)}
-                {c.serverAt ? ' · ' + c.serverAt.slice(11, 16) : ''}
+            {overwritten.slice(0, 2).map((c, i) => (
+              <div key={c.rowId + c.field + i} className="text-slate-400" dir="auto">
+                {c.field}: {(c.local || '(فاضي)').replace(/^"|"$/g, '').slice(0, 30)} ← {(c.remote || '(فاضي)').replace(/^"|"$/g, '').slice(0, 30)}
               </div>
             ))}
           </div>

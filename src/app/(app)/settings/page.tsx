@@ -128,7 +128,8 @@ export default function SettingsPage() {
     update('businesses', form.id, patch)
     // 381: الفورم بيتزامن مع اللي اتحفظ في نفس اللحظة — الشريحة بتتصفّر قبل أي refresh
     setForm({ ...form, ...patch, taxLater: !!patch.taxDeferred } as typeof form)
-    toast.push(tx('تم حفظ بيانات البيزنس ✓'))
+    // 388: نقول الحقيقة — محلي ولا متزامن
+    toast.push(cloud.configured && cloud.email ? tx('اتحفظ على الجهاز — بيرفع للسيرفر دلوقتي') : tx('تم حفظ بيانات البيزنس ✓'))
   }
 
   const myBrands = (data.brands || []).filter((b) => b.businessId === business.id)
@@ -183,6 +184,16 @@ export default function SettingsPage() {
         <p className="text-[12.5px] text-slate-400">
           {business.name} · {tx('رقم الحساب')} {business.accountNumber}
         </p>
+        {/* 388: حالة الحفظ بصدق — «محفوظ» لوحده مش كفاية لو الرفع لسه ما حصلش */}
+        {cloud.configured && cloud.email ? (
+          <p className={`text-[11.5px] mt-0.5 ${cloud.status === 'ok' ? 'text-mint' : cloud.status === 'error' ? 'text-coral' : 'text-gold-300'}`}>
+            {cloud.status === 'ok'
+              ? tx('متزامن — كل تعديلاتك على السيرفر ✓')
+              : cloud.status === 'error'
+                ? tx('محفوظ على الجهاز — الرفع فشل، بيحاول تاني لوحده')
+                : tx('محفوظ على الجهاز — مستني الرفع للسيرفر')}
+          </p>
+        ) : null}
       </div>
 
       <Tabs

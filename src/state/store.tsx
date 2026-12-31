@@ -529,6 +529,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // 388: تعديل الإعدادات (بيانات النشاط/الفرع/البراند/الضريبة/ETA…) بيترفع فورًا،
   // مش بعد 2.5 ثانية — النافذة دي كانت كفاية إن سحب يغطي التعديل قبل رفعه.
   const urgentSync = useRef(false)
+  // 388: الرفع الفاشل بيعيد لوحده بـbackoff — من غير ما المستخدم يعمل refresh
+  const syncRetry = useRef(0)
+  const syncRetryTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const SETTINGS_TABLES = ['businesses', 'branches', 'brands']
   dataRef.current = data
   const persist = (next: Tables) => {
@@ -690,6 +693,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // 388: الحالة من المصدر وقت الدفع نفسه — مش من closure الرندر، وإلا تعديل
       // اتعمل بعد بداية الدورة يتحسب غلط ويتمسح
       const res = await syncNow(dataRef.current, business.id, cloudKeyOf(business), (perm) => can(perm as never))
+      syncRetry.current = 0
       if (res.tables) {
         // the pull was computed from a snapshot taken before this round: keep any
         // account/branch added meanwhile, otherwise a sync silently drops the
@@ -727,6 +731,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ? 'اترفع كل حاجة ما عدا: ' + refused.join('، ') + ' — مش مسموح لك بيها. الباقي (ومنها الفواتير) محفوظ على الجهاز وهيتزامن لوحده.'
         : friendlyCloudError(raw, err?.status)
       setCloudState((c) => ({ ...c, status: raw === 'signed-out' ? 'signed-out' : 'error', error: msg }))
+      // 388: إعادة محاولة لوحدها بـbackoff (5s → 10 → 20 → 40 → 60 بحد أقصى)
+      // عشان التعديل مايفضلش معلّق لحد ما المستخدم يعمل refresh
+      if (raw !== 'signed-out' && raw !== 'cloud-not-configured' && raw !== 'demo-mode' && raw !== 'account-deleted') {
+        const attempt = Math.min(syncRetry.current + 1, 5)
+        syncRetry.current = attempt
+        const wait = Math.min(5000 * Math.pow(2, attempt - 1), 60000)
+        if (syncRetryTimer.current) clearTimeout(syncRetryTimer.current)
+        syncRetryTimer.current = setTimeout(() => {
+          if (typeof navigator !== 'undefined' && !navigator.onLine) return
+          void runSync(true)
+        }, wait)
+      }
       return { ok: false, error: msg }
     }
   }

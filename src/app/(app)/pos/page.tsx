@@ -194,7 +194,7 @@ export default function POSPage() {
   }
 
   const continueWithVariant = (p: Product, variant: ProductVariant | null) => {
-    const groups = data.modifierGroups.filter((g) => p.modifierGroupIds.includes(g.id))
+    const groups = data.modifierGroups.filter((g) => (p.modifierGroupIds || []).includes(g.id))
     if (groups.length) {
       const init: Record<string, string[]> = {}
       groups.forEach((g) => {
@@ -320,7 +320,7 @@ export default function POSPage() {
 
   const confirmMods = () => {
     if (!modProduct) return
-    const groups: ModifierGroup[] = data.modifierGroups.filter((g) => modProduct.modifierGroupIds.includes(g.id))
+    const groups: ModifierGroup[] = data.modifierGroups.filter((g) => (modProduct.modifierGroupIds || []).includes(g.id))
     for (const g of groups) {
       const picked = modSel[g.id] || []
       if (g.required && !picked.length) {
@@ -1188,7 +1188,7 @@ export default function POSPage() {
         {modProduct && (
           <div className="space-y-4">
             {data.modifierGroups
-              .filter((g) => modProduct.modifierGroupIds.includes(g.id))
+              .filter((g) => (modProduct.modifierGroupIds || []).includes(g.id))
               .map((g) => (
                 <div key={g.id}>
                   <div className="flex items-center gap-2 mb-1.5">

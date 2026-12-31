@@ -506,7 +506,7 @@ export default function OrdersPage() {
                 onClick={async () => {
                   const fullReason = [reasonChip, askReason.trim()].filter(Boolean).join(' — ')
                   if (!fullReason) {
-                    setAskErr(tx('اختار سبب الاسترجاع الأول (أو اكتبه في التفاصيل)'))
+                    setAskErr(ask?.kind === 'void' ? tx('اختار سبب الإلغاء الأول (أو اكتبه في التفاصيل)') : tx('اختار سبب الاسترجاع الأول (أو اكتبه في التفاصيل)'))
                     return toast.push(tx('اختار سبب أو اكتبه'), 'err')
                   }
                   if (!askSecret.trim()) {

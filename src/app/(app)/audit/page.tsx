@@ -4,11 +4,13 @@ import { useApp } from '@/state/store'
 import { useT } from '@/i18n/useT'
 import { Card, Empty, SectionTitle } from '@/components/ui'
 import { Icon } from '@/components/icons'
-import { csvDownload } from '@/lib/utils'
-import { fetchAuditRows, getCloudCfg } from '@/lib/sync'
+import { csvDownload, dateKey } from '@/lib/utils'
+import { fetchAuditRows, fetchAuditWho, getCloudCfg } from '@/lib/sync'
 import { printReport } from '@/lib/print'
 
 type Entry = { at: string; who: string; action: string; target: string; extra?: string }
+// 417: التاريخ بيتعرض يوم/شهر/سنة مهما كان لوكيل المتصفح
+const fmtDate = (v: string) => v.split('-').reverse().join('/')
 
 export default function AuditPage() {
   const { tx } = useT()
@@ -25,6 +27,7 @@ export default function AuditPage() {
   const [more, setMore] = useState(false)
   const [source, setSource] = useState<'server' | 'local'>('local')
   const [loading, setLoading] = useState(false)
+  const [whoList, setWhoList] = useState<string[]>([])
 
   // 384: السجل إداري — نفس منطق /settings: الصلاحية بتتفحص على الشاشة نفسها،
   // مش على ظهور اللينك في القائمة
@@ -61,6 +64,11 @@ export default function AuditPage() {
     }
     setLoading(false)
   }
+
+  useEffect(() => {
+    const key = business?.accountNumber || ''
+    if (key) fetchAuditWho(key).then(setWhoList).catch(() => setWhoList([]))
+  }, [business?.accountNumber])
 
   useEffect(() => {
     loadServer(true)
@@ -106,7 +114,8 @@ export default function AuditPage() {
     .filter((e) => kind === 'all' || e.action === kind)
     .filter((e) => who === 'all' || e.who === who)
     .filter((e) => {
-      const day = e.at.slice(0, 10)
+      // 415: اليوم بيتقارن بالتوقيت المحلي — الصف 31/12 22:47 UTC هو 01/01 محليًا
+      const day = dateKey(new Date(e.at))
       if (from && day < from) return false
       if (to && day > to) return false
       return true
@@ -122,7 +131,9 @@ export default function AuditPage() {
               ? tx('السجل من السيرفر — كل الأجهزة')
               : tx('السجل محلي (أوفلاين) — آخر 300 عملية')}
             {' · '}
-            {tx('النهاردة:')} {list.filter((e) => e.at.slice(0, 10) === new Date().toISOString().slice(0, 10)).length}
+            {from || to
+              ? `${tx('في الفترة:')} ${filtered.length}`
+              : `${tx('النهاردة:')} ${list.filter((e) => dateKey(new Date(e.at)) === dateKey(new Date())).length}`}
           </p>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap items-stretch lg:items-center gap-2">
@@ -148,14 +159,16 @@ export default function AuditPage() {
           <label className="min-w-0">
             <span className="text-[10.5px] text-slate-500">{tx('من تاريخ')}</span>
             <input type="date" dir="ltr" lang="en-GB" className="input w-full" aria-label={tx('من تاريخ')} value={from} onChange={(e) => setFrom(e.target.value)} />
+            {from ? <span className="text-[10.5px] text-slate-400" dir="ltr">{fmtDate(from)}</span> : null}
           </label>
           <label className="min-w-0">
             <span className="text-[10.5px] text-slate-500">{tx('إلى تاريخ')}</span>
             <input type="date" dir="ltr" lang="en-GB" className="input w-full" aria-label={tx('إلى تاريخ')} value={to} onChange={(e) => setTo(e.target.value)} />
+            {to ? <span className="text-[10.5px] text-slate-400" dir="ltr">{fmtDate(to)}</span> : null}
           </label>
           <select className="input w-full lg:w-auto" value={who} onChange={(e) => setWho(e.target.value)} aria-label={tx('المستخدم')}>
             <option value="all">{tx('كل المستخدمين')}</option>
-            {Array.from(new Set(list.map((e) => e.who))).filter(Boolean).map((w) => (
+            {(whoList.length ? whoList : Array.from(new Set(list.map((e) => e.who))).filter(Boolean)).map((w) => (
               <option key={w} value={w}>{w}</option>
             ))}
           </select>

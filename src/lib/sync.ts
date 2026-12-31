@@ -1374,6 +1374,18 @@ export async function fetchEntityRows(cloudKey: string, entity: string): Promise
  * سجل العمليات — **من السيرفر** (بند مينا 410 + طلب المراجع).
  * السجل مابقاش بيتسحب للجهاز، فالصفحة بتقراه هنا عند الفتح بصفحات.
  */
+/** 416: كل مستخدمي الحساب في السجل — من السيرفر مش من الصفحة المحمّلة. */
+export async function fetchAuditWho(cloudKey: string): Promise<string[]> {
+  try {
+    const rows = await rest<{ who: string | null }[]>(
+      `sync_rows?cloud_key=eq.${encodeURIComponent(cloudKey)}&entity=eq.auditLog&deleted=eq.false&select=who:payload->>who&limit=2000`
+    )
+    return Array.from(new Set((rows || []).map((r) => String(r.who || '')).filter(Boolean))).sort()
+  } catch {
+    return []
+  }
+}
+
 export async function fetchAuditRows(
   cloudKey: string,
   opts: { limit?: number; offset?: number; from?: string; to?: string; who?: string } = {}

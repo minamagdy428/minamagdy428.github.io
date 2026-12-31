@@ -629,6 +629,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     purgeSecretFields()
   }, [])
 
+  // 412: الدور والصلاحيات **من السيرفر** عند كل تحميل — تغيير `mkp.session` في
+  // devtools مابقاش يفتح شاشات: السيرفر بيقول العضو ده إيه.
+  const roleChecked = useRef(false)
+  useEffect(() => {
+    if (roleChecked.current || !user || isDemo()) return
+    const key = business?.accountNumber || ''
+    if (!key || !getCloudCfg()) return
+    roleChecked.current = true
+    void (async () => {
+      try {
+        const { myMember } = await import('@/lib/sync')
+        const m = await myMember(key)
+        if (!m) return
+        const role = (m.role as User['role']) || user.role
+        const perms = Array.isArray(m.perms) ? (m.perms as User['permissions']) : user.permissions
+        if (role === user.role && perms.join(',') === user.permissions.join(',')) return
+        persist({
+          ...dataRef.current,
+          users: dataRef.current.users.map((u) => (u.id === user.id ? { ...u, role, permissions: perms } : u))
+        })
+      } catch {
+        /* offline: the cached role stays */
+      }
+    })()
+  }, [user, business?.accountNumber])
+
   useEffect(() => {
     // platform branding is the default for everyone who has not picked their own theme
     const platformTheme = {

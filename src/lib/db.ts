@@ -1,0 +1,205 @@
+// Tiny IndexedDB layer (with a localStorage fallback) used for the local-first demo store.
+const DB_NAME = 'kingpos'
+const DB_VERSION = 1
+const KV = 'kv'
+const OUTBOX = 'outbox'
+
+export interface OutboxOp {
+  id?: number
+  type: 'sale' | 'refund' | 'void' | 'appointment' | 'member' | 'session'
+  refId: string
+  payload?: unknown
+  at: string
+  tries: number
+}
+
+let dbPromise: Promise<IDBDatabase> | null = null
+
+// 365: التخزين ممكن يكون ممنوع (تصفح خاص · إعدادات المتصفح · بيانات ممسوحة
+// والتاب مفتوح). أي لمسة لـlocalStorage ممكن ترمي استثناء وتقفل الصفحة،
+// فكل حاجة هنا محمية — ومفيش شاشة بيضة على /login.
+export let storageBlocked = false
+
+function lsGet(key: string): string | null {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    storageBlocked = true
+    return null
+  }
+}
+function lsSet(key: string, val: string): boolean {
+  try {
+    localStorage.setItem(key, val)
+    return true
+  } catch {
+    storageBlocked = true
+    return false
+  }
+}
+function lsDel(key: string): void {
+  try {
+    localStorage.removeItem(key)
+  } catch {
+    storageBlocked = true
+  }
+}
+function parseJson<T>(raw: string | null, fallback: T): T {
+  if (!raw) return fallback
+  try {
+    return JSON.parse(raw) as T
+  } catch {
+    return fallback
+  }
+}
+/** هل المتصفح رافض يخزّن أي حاجة؟ الشاشة بتستخدمها عشان تقول للمستخدم السبب */
+export function isStorageBlocked(): boolean {
+  if (storageBlocked) return true
+  try {
+    const k = '__mkp_probe__'
+    localStorage.setItem(k, '1')
+    localStorage.removeItem(k)
+    return false
+  } catch {
+    storageBlocked = true
+    return true
+  }
+}
+
+function idbAvailable(): boolean {
+  try {
+    return typeof indexedDB !== 'undefined' && indexedDB !== null
+  } catch {
+    return false
+  }
+}
+
+function openDB(): Promise<IDBDatabase> {
+  if (dbPromise) return dbPromise
+  dbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION)
+    req.onupgradeneeded = () => {
+      const db = req.result
+      if (!db.objectStoreNames.contains(KV)) db.createObjectStore(KV)
+      if (!db.objectStoreNames.contains(OUTBOX)) db.createObjectStore(OUTBOX, { keyPath: 'id', autoIncrement: true })
+    }
+    req.onsuccess = () => {
+      // لو الاتصال اتقفل (التاب فضل مفتوح والبيانات اتمسحت) لازم نفتح واحد جديد
+      req.result.onclose = () => {
+        dbPromise = null
+      }
+      resolve(req.result)
+    }
+    req.onerror = () => {
+      dbPromise = null
+      reject(req.error)
+    }
+    req.onblocked = () => {
+      dbPromise = null
+      reject(new Error('idb blocked'))
+    }
+  })
+  dbPromise.catch(() => {
+    dbPromise = null
+  })
+  return dbPromise
+}
+
+function tx<T>(store: string, mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest): Promise<T> {
+  return openDB().then(
+    (db) =>
+      new Promise<T>((resolve, reject) => {
+        const t = db.transaction(store, mode)
+        const req = fn(t.objectStore(store))
+        req.onsuccess = () => resolve(req.result as T)
+        req.onerror = () => reject(req.error)
+      })
+  )
+}
+
+const LS = 'kingpos:'
+
+export async function kvGet<T = unknown>(key: string): Promise<T | undefined> {
+  if (!idbAvailable()) {
+    return parseJson<T | undefined>(lsGet(LS + key), undefined)
+  }
+  try {
+    return await tx<T>(KV, 'readonly', (s) => s.get(key))
+  } catch {
+    return parseJson<T | undefined>(lsGet(LS + key), undefined)
+  }
+}
+
+export async function kvSet(key: string, value: unknown): Promise<void> {
+  if (!idbAvailable()) {
+    lsSet(LS + key, JSON.stringify(value))
+    return
+  }
+  try {
+    await tx(KV, 'readwrite', (s) => s.put(value, key))
+  } catch {
+    lsSet(LS + key, JSON.stringify(value))
+  }
+}
+
+export async function kvDel(key: string): Promise<void> {
+  if (!idbAvailable()) {
+    lsDel(LS + key)
+    return
+  }
+  try {
+    await tx(KV, 'readwrite', (s) => s.delete(key))
+  } catch {
+    lsDel(LS + key)
+  }
+}
+
+export async function outboxAdd(op: Omit<OutboxOp, 'id'>): Promise<void> {
+  if (!idbAvailable()) {
+    const all = parseJson(lsGet(LS + 'outbox'), []) as OutboxOp[]
+    all.push({ ...op, id: Date.now() + all.length })
+    lsSet(LS + 'outbox', JSON.stringify(all))
+    return
+  }
+  try {
+    await tx(OUTBOX, 'readwrite', (s) => s.add(op))
+  } catch {
+    const all = parseJson(lsGet(LS + 'outbox'), []) as OutboxOp[]
+    all.push({ ...op, id: Date.now() + all.length })
+    lsSet(LS + 'outbox', JSON.stringify(all))
+  }
+}
+
+export async function outboxList(): Promise<OutboxOp[]> {
+  if (!idbAvailable()) return parseJson(lsGet(LS + 'outbox'), [])
+  try {
+    return await tx<OutboxOp[]>(OUTBOX, 'readonly', (s) => s.getAll())
+  } catch {
+    return parseJson(lsGet(LS + 'outbox'), [])
+  }
+}
+
+export async function outboxDelete(id: number): Promise<void> {
+  if (!idbAvailable()) {
+    const all = (parseJson(lsGet(LS + 'outbox'), []) as OutboxOp[]).filter((o) => o.id !== id)
+    lsSet(LS + 'outbox', JSON.stringify(all))
+    return
+  }
+  try {
+    await tx(OUTBOX, 'readwrite', (s) => s.delete(id))
+  } catch {
+    /* ignore */
+  }
+}
+
+export async function outboxClear(): Promise<void> {
+  if (!idbAvailable()) {
+    lsDel(LS + 'outbox')
+    return
+  }
+  try {
+    await tx(OUTBOX, 'readwrite', (s) => s.clear())
+  } catch {
+    /* ignore */
+  }
+}

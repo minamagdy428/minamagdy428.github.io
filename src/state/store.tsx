@@ -1,0 +1,3397 @@
+'use client'
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import type {
+  Appointment,
+  Branch,
+  Business,
+  CartLine,
+  Category,
+  Customer,
+  OrderType,
+  Permission,
+  PointsTxn,
+  Product,
+  Sale,
+  Tables,
+  TableName,
+  User
+} from '@/lib/types'
+import { accentRamp, isHexAccent } from '@/lib/color'
+import { isRtl } from '@/i18n'
+import { migrateDeviceBranches, migrateProductBranchStock, migrateStockByBranch, seedMap, withBranchDelta } from '@/lib/stock-scope'
+import { PERMISSIONS } from '@/lib/types'
+import { buildSeed, emptySeed } from '@/lib/seed'
+import { expectedCashOf } from '@/lib/metrics'
+import { markDeleted } from '@/lib/sync'
+import { sellingBlocked } from '@/lib/trial'
+import { checkPassword } from '@/lib/password'
+import { buildReceipt, etaDrain, etaEnqueue, etaNextNumber, etaPrevUuid } from '@/lib/eta'
+import { hashPassword, isHashed, needsHashing, verifyPassword } from '@/lib/passwords'
+import { DEMO_DATA_KEY, exitDemo, isDemo } from '@/lib/demo-mode'
+import { kvGet, kvSet, outboxAdd, outboxDelete, outboxList } from '@/lib/db'
+import { addDays, dateKey, hhmmToMinutes, minutesToHHMM, setDateLocale, sum, timeKey, uid } from '@/lib/utils'
+import { defaultWeekHours, isSlotFree, servicesDuration, servicesPrice } from '@/lib/booking'
+import { cartTotals, taxModeOf } from '@/lib/cart'
+import { loyaltyOf, maxRedeemAmount, pointsEarned, pointsForAmount, pointsValue } from '@/lib/loyalty'
+import {
+  checkCloud,
+  getClaimCode,
+  getCloudCfg,
+  joinWithCode,
+  getSession as getCloudSession,
+  setCloudCfg,
+  signIn as cloudSignInApi,
+  signUp as cloudSignUpApi,
+  signOutCloud,
+  saveSession as restoreCloudSession,
+  resetSnapshots,
+  syncNow,
+  staffRestore,
+  isDeletedAccount,
+  setDeletedAccounts,
+  fetchAllRows,
+  findMyAccounts,
+  myCloudKeys,
+  amIPlatformAdmin,
+  deviceId,
+  type CloudCfg,
+  type SyncStatus
+} from '@/lib/sync'
+
+/**
+ * قايمة الحسابات الممسوحة، متخزنة دقيقة واحدة: كل الأجهزة بتقراها، وأي جهاز
+ * عنده نسخة قديمة من حساب ممسوح بيمسحها محليًا ويمتنع عن رفعها.
+ */
+let deletedCache: { at: number; keys: string[] } = { at: 0, keys: [] }
+/** بيمنع إعادة محاولة استرجاع الموظف أكتر من مرة في نفس محاولة الدخول */
+let staffTried = false
+async function loadDeletedAccounts(force = false): Promise<string[]> {
+  const fresh = Date.now() - deletedCache.at < 60_000
+  if (!force && fresh) return deletedCache.keys
+  const keys = await fetchDeletedAccounts()
+  deletedCache = { at: Date.now(), keys }
+  return keys
+}
+
+/** Accounts the platform deleted on this device: signing in has to say so. */
+function deletedAccountFor(email: string): boolean {
+  if (typeof window === 'undefined') return false
+  try {
+    const list = JSON.parse(localStorage.getItem('mkp-deleted-accounts') || '[]') as { emails?: string[] }[]
+    const clean = email.trim().toLowerCase()
+    return list.some((row) => (row.emails || []).map((e) => String(e).toLowerCase()).includes(clean))
+  } catch {
+    return false
+  }
+}
+import { fetchDeletedAccounts, platformListAccounts } from '@/lib/public-site'
+
+const DATA_KEY = 'mkp.data.v1'
+
+/**
+ * Data saved by an older build can miss newer collections (rolePresets, platform.availableLocales, ...).
+ * Merge whatever was stored on top of a fresh seed so a returning browser never crashes on a missing key.
+ */
+function mergeStored(stored: Partial<Tables>): Tables {
+  // وضع العرض بياخد بيانات العرض؛ الحساب الحقيقي بيبدأ فاضي (مفيش حساب جاهز ولا بيزنس وهمي)
+  const seed = isDemo() ? buildSeed() : emptySeed()
+  const merged: Tables = { ...seed, ...(stored as Tables) }
+  merged.platform = { ...seed.platform, ...(stored.platform || {}) }
+  // Arabic names for the default plans (older saved data still holds the English ones).
+  const planNames: Record<string, string> = { Starter: 'باقة مجانية', Growth: 'باقة نمو', Pro: 'باقة احترافية' }
+  merged.platform.plans = (merged.platform.plans || []).map((p) => (planNames[p.name] ? { ...p, name: planNames[p.name] } : p))
+  // v2: every language is on by default platform-wide; older saved data predates that.
+  if ((stored.platform?.localesVersion ?? 1) < 2) {
+    merged.platform.availableLocales = seed.platform.availableLocales
+    merged.platform.localesVersion = 2
+  }
+  for (const key of Object.keys(seed) as (keyof Tables)[]) {
+    if (merged[key] === undefined || merged[key] === null) (merged as never as Record<string, unknown>)[key as string] = seed[key]
+  }
+  // One template per role: an account created before the templates existed must
+  // not keep an odd permission set. Applied on every load, so data pulled from
+  // the cloud is normalised too.
+  const managerPerms = [
+    'pos', 'discounts', 'refunds', 'products', 'inventory', 'tables', 'appointments',
+    'memberships', 'sessions', 'customers', 'marketing', 'suppliers', 'reports', 'staff'
+  ] as never[]
+  const cashierPerms = ['pos', 'discounts', 'customers'] as never[]
+  merged.users = (merged.users || seed.users).map((u) => {
+    if (u.isPlatformOwner || u.role === 'owner') return { ...u, permissions: u.permissions || [] }
+    return { ...u, permissions: u.role === 'manager' ? managerPerms : cashierPerms }
+  })
+  merged.businesses = (merged.businesses || seed.businesses).map((b) =>
+    b.approval === 'pending' && b.active !== false ? { ...b, approval: 'approved' as const } : b
+  )
+  // two devices can create the same staff email offline: keep one account per
+  // email (the newest) so a login can never match the wrong person
+  const byEmail = new Map<string, (typeof merged.users)[number]>()
+  merged.users.forEach((u) => {
+    const key = String(u.email || '').toLowerCase()
+    if (!key) return
+    const seen = byEmail.get(key)
+    if (!seen || String(u.createdAt || '') > String(seen.createdAt || '')) byEmail.set(key, u)
+  })
+  merged.users = merged.users.filter((u) => {
+    const key = String(u.email || '').toLowerCase()
+    return !key || byEmail.get(key)?.id === u.id
+  })
+  // أمان: علامة «لازم يغيّر الباسورد» بتتحط في مسار التحميل (قبل الهاش) —
+  // شوف markLegacyDefaultPasswords تحت.
+  return merged
+}
+const SESSION_KEY = 'mkp.session'
+const BIZ_KEY = 'mkp.business'
+const OPENED_KEY = 'mkp.opened'
+const BRANCH_KEY = 'mkp.branch'
+
+export interface CheckoutInput {
+  lines: CartLine[]
+  orderType: OrderType
+  tableId?: string
+  customerId?: string
+  discountType: 'none' | 'percent' | 'fixed'
+  discountValue: number
+  couponCode?: string
+  tip: number
+  payments: { method: Sale['payments'][number]['method']; amount: number }[]
+  note?: string
+  status?: 'paid' | 'held' | 'partial'
+  source?: 'pos' | 'qr' | 'booking'
+  branchId?: string
+}
+
+interface Ctx {
+  ready: boolean
+  data: Tables
+  user: User | null
+  business: Business | null
+  branch: Branch | null
+  businesses: Business[]
+  branches: Branch[]
+  login: (email: string, password: string) => Promise<{ ok: boolean; error?: string; choices?: { key: string; name: string }[] }>
+  restoreFromCloud: (email: string, password: string, onlyKey?: string) => Promise<{ ok: boolean; error?: string; choices?: { key: string; name: string }[] }>
+  loginWithPin: (pin: string) => Promise<{ ok: boolean; error?: string; name?: string }>
+  importCloudAccount: (cloudKey: string) => Promise<{ ok: boolean; error?: string; businessId?: string }>
+  logout: () => void
+  switchBusiness: (id: string) => void
+  createBusiness: (input: {
+    name: string
+    type: Business['type']
+    accountNumber: string
+    phone?: string
+    address?: string
+    branchName?: string
+    currency?: string
+    defaultLocale?: string
+    taxRate?: number
+    maxBranches?: number
+    maxUsers?: number
+    maxBrands?: number
+    plan?: string
+  }) => { ok: boolean; error?: string; id?: string }
+  setBusinessActive: (id: string, active: boolean) => void
+  /** activates a waiting account and puts its site live when it already has a menu */
+  approveAndPublish: (id: string) => Promise<{ ok: boolean; published: boolean }>
+  /** Remove a whole business account from this device: the business, every row
+   *  that belongs to it, and the people whose only business it was. */
+  deleteBusinessAccount: (id: string) => void
+  /** the same for every account still waiting for approval */
+  approveAllPending: () => Promise<{ count: number; published: number }>
+  createBusinessOwner: (businessId: string, input: { name: string; email: string; password: string }) => { ok: boolean; error?: string }
+  onlineToSale: (payload: {
+    customerName?: string
+    phone?: string
+    address?: string
+    note?: string
+    lines?: { productId: string; name: string; price: number; qty: number }[]
+    mode?: string
+    total?: number
+    payment?: Sale['payment']
+  }) => Sale | null
+  registerBusiness: (input: {
+    ownerName: string
+    businessName: string
+    phone: string
+    email: string
+    password: string
+    currency: string
+    locale?: string
+  }) => Promise<{ ok: boolean; error?: string }>
+  setBusinessModules: (id: string, modules: string[]) => void
+  setBusinessPlan: (id: string, plan: string) => void
+  updatePlatform: (patch: Partial<Tables['platform']>) => void
+  savePreset: (preset: Tables['rolePresets'][number]) => void
+  deletePreset: (id: string) => void
+  setSubscription: (id: string, start: string, end: string, plan?: string) => void
+  setTheme: (theme: { mode: 'dark' | 'light' | 'auto'; accent: string }) => void
+  setLocale: (locale: string) => void
+  setBusinessLocales: (id: string, locales: string[]) => void
+  setBusinessLimits: (id: string, limits: { maxBranches?: number; maxUsers?: number; maxBrands?: number }) => void
+  persistMany: (patch: Partial<Tables>) => void
+  setBusinessFlags: (id: string, flags: { menuEnabled?: boolean; onlineOrdering?: boolean }) => void
+  setPlatformLocales: (locales: string[]) => void
+  switchBranch: (id: string) => void
+  can: (perm: Permission) => boolean
+  rows: <T extends { businessId?: string; id: string }>(table: TableName) => T[]
+  insert: <T extends { id: string }>(table: TableName, row: T) => void
+  update: <T extends { id: string }>(table: TableName, id: string, patch: Partial<T>) => void
+  remove: (table: TableName, id: string) => void
+  checkout: (input: CheckoutInput) => Sale
+  refundSale: (saleId: string, reason?: string, amount?: number, approvedBy?: string) => void
+  changeOwnPassword: (newPassword: string) => Promise<{ ok: boolean; error?: string }>
+  voidSale: (saleId: string, reason?: string, approvedBy?: string) => void
+  setStaffPin: (pin: string) => Promise<{ ok: boolean; error?: string }>
+  hasStaffPin: () => boolean
+  checkManager: (secret: string) => Promise<boolean>
+  checkManagerWho: (secret: string) => Promise<string | null>
+  resumeHeld: (saleId: string) => void
+  deleteHeld: (saleId: string) => void
+  nextSaleNumber: (branchId?: string) => number
+  openShift: (openingCash: number, note?: string) => void
+  closeShift: (closingCash: number, note?: string) => void
+  currentShift: () => Tables['shifts'][number] | null
+  adjustStock: (productId: string, type: 'in' | 'out' | 'adjust', qty: number, reason?: string) => void
+  /** تحويل مخزون بين فرعين: خصم من المصدر وإضافة للهدف في عملية واحدة */
+  transferStock: (input: { fromBranchId: string; toBranchId: string; lines: { productId: string; qty: number }[] }) => { ok: boolean; error?: string }
+  /** تسجيل هالك: بيخصم من الرصيد ويسجل الحركة بقيمتها */
+  wasteStock: (input: { kind: 'product' | 'item'; id: string; qty: number; reason: string }) => void
+  receivePO: (poId: string) => void
+  checkInMember: (memberId: string) => { ok: boolean; error?: string }
+  startSession: (deviceId: string, customerName?: string) => void
+  endSession: (sessionId: string) => Sale | null
+  bookAppointment: (input: {
+    branchId: string
+    serviceIds: string[]
+    staffId: string
+    chairNo: number
+    date: string
+    start: string
+    customerName: string
+    phone?: string
+    customerId?: string
+    source?: 'pos' | 'online'
+    note?: string
+  }) => { ok: boolean; error?: string; appointment?: Appointment }
+  online: boolean
+  pendingCount: number
+  flushOutbox: () => Promise<number>
+  demoNotice: boolean
+  ackDemoNotice: () => void
+  resetDemo: () => void
+  reload: () => Promise<void>
+  cloud: {
+    configured: boolean
+    email: string | null
+    status: SyncStatus
+    lastSync: string
+    error: string
+    synced: number
+    joinCode: string
+  }
+  setCloud: (cfg: CloudCfg | null) => Promise<{ ok: boolean; error?: string }>
+  cloudSignIn: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>
+  cloudSignUp: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>
+  cloudSignOut: () => void
+  cloudSync: () => Promise<{ ok: boolean; error?: string }>
+  /** re-uploads every row of this business to the cloud */
+  forceUpload: () => Promise<{ ok: boolean; error?: string }>
+  cloudJoin: (code: string) => Promise<{ ok: boolean; error?: string }>
+  alerts: { id: string; kind: string; title: string; body: string; at: string }[]
+}
+
+/**
+ * Which shop a person lands on when they sign in. The platform owner lands on
+ * their OWN shop — never on a customer account that happens to be on the device
+ * — and everyone else lands on a shop they belong to. The stored "last key" is
+ * deliberately ignored: it is a device hint, not an identity.
+ */
+/**
+ * The account a platform owner calls their own shop, decided from the cloud's
+ * member lists: the account where they are the ONLY member. Falls back to the
+ * oldest account they hold. The answer is stored on the user record so it never
+ * has to be guessed again — and it never comes from the device's last key.
+ */
+async function resolveHomeAccount(me: User, keys: { cloud_key: string; members: string[] }[]): Promise<string> {
+  const mine = keys.filter((a) => (a.members || []).map((m) => String(m).toLowerCase()).includes((me.email || '').toLowerCase()))
+  if (!mine.length) return ''
+  const solo = mine.filter((a) => (a.members || []).length === 1)
+  if (!solo.length) return ''
+  return [...solo].sort((a, b) => a.cloud_key.localeCompare(b.cloud_key))[0].cloud_key
+}
+
+/** Accounts the owner opened from the panel just to manage them. */
+function openedAccounts(): string[] {
+  try {
+    return JSON.parse(localStorage.getItem(OPENED_KEY) || '[]') as string[]
+  } catch {
+    return []
+  }
+}
+
+function markOpened(accountNumber: string) {
+  const list = openedAccounts()
+  const key = accountNumber.toUpperCase()
+  if (!list.includes(key)) localStorage.setItem(OPENED_KEY, JSON.stringify([...list, key]))
+}
+
+function homeBusinessFor(list: Business[], me: User): Business | undefined {
+  if (!me.isPlatformOwner) return list.find((b) => (me.businessIds || []).includes(b.id))
+  const opened = openedAccounts()
+  // a customer account opened for management is never the owner's home, and an
+  // account with no creation date is treated as the newest so it can't win by
+  // accident
+  const real = list.filter(
+    (b) => !b.imported && !opened.includes(String(b.accountNumber || '').toUpperCase())
+  )
+  const pool = real.length ? real : list.filter((b) => !b.imported)
+  const fallback = pool.length ? pool : list
+  const oldest = [...fallback].sort(
+    (a, b) => String(a.createdAt || '9999').localeCompare(String(b.createdAt || '9999'))
+  )[0]
+  return oldest || fallback.find((b) => b.ownerId === me.id) || list[0]
+}
+
+const AppCtx = createContext<Ctx | null>(null)
+
+export function AppProvider({ children }: { children: React.ReactNode }) {
+  const [ready, setReady] = useState(false)
+  const [data, setData] = useState<Tables>(() => (isDemo() ? buildSeed() : emptySeed()))
+  // تنبيه الديمو (مرة واحدة في الجلسة) — أي كتابة في الديمو للعرض بس
+  const [demoNotice, setDemoNotice] = useState(() => {
+    if (typeof window === 'undefined' || !isDemo()) return false
+    // التحذير بيفضل ظاهر لحد ما المستخدم يدوس «فهمت» (مرة واحدة في الجلسة)
+    return sessionStorage.getItem('mkp-demo-notice') === '1' && sessionStorage.getItem('mkp-demo-ack') !== '1'
+  })
+  const [userId, setUserId] = useState<string | null>(() =>
+    typeof window !== 'undefined' ? localStorage.getItem(SESSION_KEY) : null
+  )
+  const [businessId, setBusinessId] = useState<string | null>(() =>
+    typeof window !== 'undefined' ? localStorage.getItem(BIZ_KEY) : null
+  )
+  const [branchId, setBranchId] = useState<string | null>(() =>
+    typeof window !== 'undefined' ? localStorage.getItem(BRANCH_KEY) : null
+  )
+  const [online, setOnline] = useState(true)
+  const [pendingCount, setPendingCount] = useState(0)
+  const [cloud, setCloudState] = useState<{
+    configured: boolean
+    email: string | null
+    status: SyncStatus
+    lastSync: string
+    error: string
+    synced: number
+  }>({ configured: false, email: null, status: 'off', lastSync: '', error: '', synced: 0, joinCode: '' })
+  const loaded = useRef(false)
+
+  // ---- load ----
+  useEffect(() => {
+    let alive = true
+    ;(async () => {
+      try {
+      const KEY = isDemo() ? DEMO_DATA_KEY : DATA_KEY
+      let stored = await kvGet<Tables>(KEY)
+      if (!alive) return
+      // one-time migration: drop the old seeded theme so everyone starts on the
+      // platform default (light + blue). After this, a person's own choice sticks.
+      const THEME_MIG = 'mkp-theme-default-v2'
+      if (stored && !localStorage.getItem(THEME_MIG)) {
+        stored.businesses = stored.businesses.map((b) => ({ ...b, theme: undefined }))
+        stored.users = stored.users.map((u) => ({ ...u, theme: undefined }))
+        await kvSet(KEY, stored)
+        localStorage.setItem(THEME_MIG, '1')
+      }
+      // one-time migration: one template per role, and accounts that were already
+      // switched on are not left waiting in the approval queue
+      const ROLE_MIG = 'mkp-role-templates-v1'
+      if (stored && !localStorage.getItem(ROLE_MIG)) {
+        const managerPerms = [
+          'pos', 'discounts', 'refunds', 'products', 'inventory', 'tables', 'appointments',
+          'memberships', 'sessions', 'customers', 'marketing', 'suppliers', 'reports', 'staff'
+        ] as never[]
+        const cashierPerms = ['pos', 'discounts', 'customers'] as never[]
+        stored.users = (stored.users || []).map((u) =>
+          u.isPlatformOwner || u.role === 'owner'
+            ? u
+            : { ...u, permissions: (u.role === 'manager' ? managerPerms : cashierPerms) }
+        )
+        stored.businesses = (stored.businesses || []).map((b) =>
+          b.approval === 'pending' && b.active !== false ? { ...b, approval: 'approved' as const } : b
+        )
+        await kvSet(KEY, stored)
+        localStorage.setItem(ROLE_MIG, '1')
+      }
+      // 369: استحقاقات الموديولات بقت من تعريف الباقات — التوصيل لنمو، باي لاحترافية
+      const PLAN_MIG = 'mkp-plan-modules-v2'
+      if (stored && !localStorage.getItem(PLAN_MIG)) {
+        const mods: Record<string, string[]> = {
+          pl_starter: ['pos', 'products', 'reports'],
+          pl_growth: ['pos', 'tables', 'delivery', 'products', 'inventory', 'customers', 'reports', 'qr'],
+          pl_pro: ['pos', 'tables', 'delivery', 'pay', 'appointments', 'memberships', 'sessions', 'products', 'inventory', 'customers', 'marketing', 'reports', 'qr']
+        }
+        if (stored.platform?.plans?.length) {
+          stored.platform.plans = stored.platform.plans.map((p) => (mods[p.id] ? { ...p, modules: mods[p.id] } : p))
+          await kvSet(KEY, stored)
+        }
+        localStorage.setItem(PLAN_MIG, '1')
+      }
+      // ترحيل المخزون والأجهزة للفروع: الرصيد الحالي بيتحوّل لرصيد الفرع الرئيسي،
+      // والجهاز اللي مالوش فرع بيتعيّن للرئيسي. idempotent ومابيلمسش اللي ليه فرع.
+      const STOCK_MIG = 'mkp-stock-branch-v1'
+      const PROD_MIG = 'mkp-stock-branch-v2'
+      const DEV_MIG = 'mkp-stock-branch-v3'
+      if (!localStorage.getItem(STOCK_MIG) || !localStorage.getItem(PROD_MIG) || !localStorage.getItem(DEV_MIG)) {
+        // الترحيل بيمشي على البيانات اللي هتتفتح فعلًا — حتى أول مرة (ديمو/حساب جديد)
+        if (!stored) stored = isDemo() ? buildSeed() : emptySeed()
+        const stock = migrateStockByBranch((stored.stockItems || []) as never[], stored.branches || [])
+        const prods = migrateProductBranchStock((stored.products || []) as never[], stored.branches || [])
+        const dev = migrateDeviceBranches(
+          (stored.devices || []) as unknown as { id: string; businessId: string; branchId?: string }[],
+          stored.branches || []
+        )
+        stored.stockItems = stock.items as never
+        stored.products = prods.products as never
+        stored.devices = dev.devices as never
+        // الجلسات القديمة: فرعها من جهازها، وإلا الفرع الرئيسي
+        const devBranch = new Map(dev.devices.map((d) => [d.id, d.branchId]))
+        stored.sessions = (stored.sessions || []).map((sn) => {
+          if (sn.branchId) return sn
+          const fromDevice = devBranch.get(sn.deviceId)
+          const main = fromDevice || stored.branches?.find((b) => b.businessId === sn.businessId && b.active !== false)?.id
+          return main ? { ...sn, branchId: main } : sn
+        }) as never
+        await kvSet(KEY, stored)
+        localStorage.setItem(STOCK_MIG, '1')
+        localStorage.setItem(PROD_MIG, '1')
+        localStorage.setItem(DEV_MIG, '1')
+        localStorage.setItem(
+          'mkp-stock-mig-report',
+          JSON.stringify({
+            items: stock.report,
+            products: { moved: prods.moved, skipped: prods.skipped, totalBefore: prods.totalBefore, totalAfter: prods.totalAfter },
+            devices: dev.moved,
+            devicesSkipped: dev.skipped,
+            at: new Date().toISOString()
+          })
+        )
+      }
+      if (stored && stored.businesses?.length) setData(mergeStored(stored))
+      else {
+        const seed = isDemo() ? buildSeed() : emptySeed()
+        setData(seed)
+        await kvSet(KEY, seed)
+      }
+      const s = localStorage.getItem(SESSION_KEY)
+      if (s) setUserId(s)
+      const b = localStorage.getItem(BIZ_KEY)
+      if (b) setBusinessId(b)
+      const br = localStorage.getItem(BRANCH_KEY)
+      if (br) setBranchId(br)
+      setOnline(typeof navigator !== 'undefined' ? navigator.onLine : true)
+      const ops = await outboxList()
+      setPendingCount(ops.length)
+      loaded.current = true
+      } catch (err) {
+        // 331: أي استثناء في التحميل كان بيسيب التطبيق على «جاري التحميل» للأبد
+        console.error('Mina King POS load failed:', err)
+        try {
+          const fallback = isDemo() ? buildSeed() : emptySeed()
+          setData(fallback)
+          await kvSet(isDemo() ? DEMO_DATA_KEY : DATA_KEY, fallback)
+        } catch {
+          /* the app still has to open */
+        }
+      } finally {
+        setReady(true)
+      }
+    })()
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  // ---- cloud bootstrap ----
+  useEffect(() => {
+    const cfg = getCloudCfg()
+    const ses = getCloudSession()
+    setCloudState((c) => ({
+      ...c,
+      configured: !!cfg,
+      email: ses?.email || null,
+      status: cfg ? (ses ? 'idle' : 'signed-out') : 'off'
+    }))
+  }, [])
+
+  // ---- persist ----
+  // every mutation reads the newest snapshot, so two calls in the same tick
+  // (create business → create its owner) can't overwrite each other
+  const dataRef = useRef<Tables>(data)
+  dataRef.current = data
+  const persist = (next: Tables) => {
+    // 349: أي persist بيتنادى بنسخة بيانات قديمة (منيو/فواتير) مايمسحش سجل
+    // العمليات اللي اتكتب بعده — السجل بياخد أحدث نسخة دايمًا
+    const liveLog = dataRef.current?.auditLog
+    if (liveLog && (!next.auditLog || next.auditLog.length < liveLog.length)) {
+      next = { ...next, auditLog: liveLog }
+    }
+    dataRef.current = next
+    setData(next)
+    kvSet(isDemo() ? DEMO_DATA_KEY : DATA_KEY, next)
+    // أول تعديل في الديمو: تنبيه مرة واحدة إن اللي بيحصل للعرض بس
+    if (isDemo() && typeof window !== 'undefined' && !sessionStorage.getItem('mkp-demo-notice')) {
+      sessionStorage.setItem('mkp-demo-notice', '1')
+      setDemoNotice(true)
+    }
+  }
+
+  const user = useMemo(() => data.users.find((u) => u.id === userId) || null, [data.users, userId])
+  const businesses = useMemo(() => {
+    if (!user) return []
+    if (user.isPlatformOwner) return data.businesses
+    // a pending account still owns its business: it can set things up, just not sell
+    return data.businesses.filter((b) => user.businessIds.includes(b.id) && (b.active !== false || b.approval === 'pending'))
+  }, [data.businesses, user])
+  const business = useMemo(() => {
+    const chosen = data.businesses.find((b) => b.id === businessId)
+    // the platform owner switches between accounts: as long as the chosen account
+    // exists in the data, it stays the active one — never fall back to another
+    // shop, because every write goes to whichever account is active
+    if (chosen && (user?.isPlatformOwner || businesses.some((b) => b.id === chosen.id))) return chosen
+    return businesses.find((b) => b.id === businessId) || businesses[0] || null
+  }, [businesses, businessId, data.businesses, user?.isPlatformOwner])
+  const branches = useMemo(
+    () => (business ? data.branches.filter((b) => b.businessId === business.id) : []),
+    [data.branches, business]
+  )
+  const branch = useMemo(() => branches.find((b) => b.id === branchId) || branches[0] || null, [branches, branchId])
+
+  useEffect(() => {
+    // platform branding is the default for everyone who has not picked their own theme
+    const platformTheme = {
+      mode: (data.platform?.brandMode || 'light') as 'dark' | 'light' | 'auto',
+      accent: data.platform?.brandAccent || 'blue'
+    }
+    const t = user?.theme || business?.theme || platformTheme
+    const apply = () => {
+      const sysDark = window.matchMedia('(prefers-color-scheme: dark)').matches
+      const resolved = t.mode === 'auto' ? (sysDark ? 'dark' : 'light') : t.mode
+      const root = document.documentElement
+      root.dataset.theme = resolved
+      const loc = user?.locale || business?.defaultLocale || 'ar'
+      root.lang = loc
+      root.dir = isRtl(loc) ? 'rtl' : 'ltr'
+      // every date/time on screen follows the same language as the page
+      setDateLocale(loc)
+      const accent = t.accent || 'gold'
+      const ramp = isHexAccent(accent) ? accentRamp(accent, resolved) : null
+      if (ramp) {
+        Object.entries(ramp).forEach(([k, v]) => root.style.setProperty(k, v))
+        root.dataset.accent = 'custom'
+      } else {
+        ;['--gold-200', '--gold-300', '--gold-400', '--gold-500', '--gold-600', '--gold-700'].forEach((k) =>
+          root.style.removeProperty(k)
+        )
+        root.dataset.accent = accent
+      }
+    }
+    apply()
+    if (t.mode === 'auto') {
+      const mq = window.matchMedia('(prefers-color-scheme: dark)')
+      mq.addEventListener('change', apply)
+      return () => mq.removeEventListener('change', apply)
+    }
+  }, [user?.theme, business?.theme, user?.locale, business?.defaultLocale, data.platform?.brandMode, data.platform?.brandAccent])
+
+  useEffect(() => {
+    // nothing here may run before the saved data is loaded: until then `data` is
+    // only the seed, and the seed's first shop would overwrite the account the
+    // person actually picked (that is how a reload kept jumping back to MK-1001)
+    if (!ready) return
+    // the active account is the one the person picked. Only move away from it
+    // when it no longer exists on this device — never silently fall back to
+    // another shop, because every write follows the active account
+    if (!businessId) {
+      if (business) {
+        setBusinessId(business.id)
+        localStorage.setItem(BIZ_KEY, business.id)
+      }
+      return
+    }
+    const exists = data.businesses.some((b) => b.id === businessId)
+    if (!exists && business) {
+      setBusinessId(business.id)
+      localStorage.setItem(BIZ_KEY, business.id)
+    }
+  }, [business, businessId, data.businesses, ready])
+  useEffect(() => {
+    if (branch && branchId !== branch.id) {
+      setBranchId(branch.id)
+      localStorage.setItem(BRANCH_KEY, branch.id)
+    }
+  }, [branch, branchId])
+
+  // ---- online/offline ----
+  useEffect(() => {
+    const on = () => setOnline(true)
+    const off = () => setOnline(false)
+    window.addEventListener('online', on)
+    window.addEventListener('offline', off)
+    return () => {
+      window.removeEventListener('online', on)
+      window.removeEventListener('offline', off)
+    }
+  }, [])
+
+  const cloudKeyOf = (biz = business) => (biz ? biz.accountNumber : '')
+
+  /** Turns a raw Postgres/PostgREST failure into something a shop owner can read. */
+  const friendlyCloudError = (msg: string, status?: number): string => {
+    // 333: الرفع المرفوض لازم يتقال صريح — التعديل محفوظ على الجهاز بس
+    if (status === 403 || /row-level security|42501|permission denied/i.test(msg))
+      return 'مش مسموح لك ترفع التعديلات دي — كلّم صاحب المطعم. التعديلات اتحفظت على الجهاز ولسه مش مرفوعة.'
+    if (/need-join-code/i.test(msg))
+      return 'النشاط ده متزامن من جهاز تاني — من الإعدادات ← البيانات والمزامنة اكتب رقم الحساب (MK-…) أو كود الربط.'
+    if (/account-deleted/i.test(msg)) return 'الحساب ده اتمسح نهائيًا من المنصة — البيانات المحلية اتشالت ومش هتترفع تاني.'
+    if (/signed-out/i.test(msg)) return 'محتاج تسجيل دخول للسحابة من الإعدادات ← البيانات والمزامنة.'
+    if (/fetch|network|Failed to fetch/i.test(msg)) return 'النت قطع — هحاول تاني أول ما يرجع.'
+    return msg
+  }
+
+  const runSync = async (silent = false): Promise<{ ok: boolean; error?: string }> => {
+    // الديمو معزول تمامًا: مفيش أي رفع للسحابة ولا سحب
+    if (isDemo()) return { ok: false, error: 'demo-mode' }
+    const cfg = getCloudCfg()
+    if (!cfg) return { ok: false, error: 'cloud-not-configured' }
+    if (!getCloudSession()) return { ok: false, error: 'signed-out' }
+    if (!business) return { ok: false, error: 'no-business' }
+    // never push another account's business: after a switch the store can still
+    // point at the previous shop for a moment, and its rows would be refused
+    if (user && !user.isPlatformOwner && !user.businessIds.includes(business.id)) {
+      return { ok: false, error: 'not-your-business' }
+    }
+    // حساب ممسوح نهائيًا: الجهاز ده بيمسح نسخته ومش بيرفع أي صف ليه تاني
+    try {
+      setDeletedAccounts(await loadDeletedAccounts())
+    } catch {
+      /* offline: the cached list still applies */
+    }
+    if (isDeletedAccount(cloudKeyOf(business))) {
+      deleteBusinessAccount(business.id)
+      setCloudState((c) => ({ ...c, status: 'error', error: 'account-deleted' }))
+      return { ok: false, error: 'account-deleted' }
+    }
+    if (!silent) setCloudState((c) => ({ ...c, status: 'syncing', error: '' }))
+    try {
+      // 345: منع رفع كيانات مش من صلاحية المستخدم (زي users للكاشير)
+      const res = await syncNow(data, business.id, cloudKeyOf(business), (perm) => can(perm as never))
+      if (res.tables) {
+        // the pull was computed from a snapshot taken before this round: keep any
+        // account/branch added meanwhile, otherwise a sync silently drops the
+        // account the owner just opened and every later write lands elsewhere
+        const keep = dataRef.current
+        const merged: Tables = { ...res.tables }
+        const missingBiz = keep.businesses.filter((b) => !merged.businesses.some((x) => x.id === b.id))
+        if (missingBiz.length) merged.businesses = [...merged.businesses, ...missingBiz]
+        const missingBr = keep.branches.filter((b) => !merged.branches.some((x) => x.id === b.id))
+        if (missingBr.length) merged.branches = [...merged.branches, ...missingBr]
+        setData(merged)
+        kvSet(isDemo() ? DEMO_DATA_KEY : DATA_KEY, merged)
+      }
+      const n = res.pushed + res.applied
+      setCloudState((c) => ({
+        ...c,
+        joinCode: getClaimCode(cloudKeyOf(business)),
+        status: 'ok',
+        lastSync: new Date().toISOString(),
+        error: '',
+        synced: c.synced + n
+      }))
+      setPendingCount(0)
+      localStorage.setItem('mkp-last-sync', new Date().toISOString())
+      // an approved shop with a menu goes live by itself, once
+      if (business.approval === 'approved' && business.active !== false && business.site?.published === undefined) {
+        void publishSiteIfReady(business.id)
+      }
+      return { ok: true }
+    } catch (e) {
+      const err = e as Error & { status?: number; refused?: string[] }
+      const raw = String(err?.message || err).slice(0, 200)
+      const refused = Array.isArray(err?.refused) ? err.refused : []
+      const msg = refused.length
+        ? 'اترفع كل حاجة ما عدا: ' + refused.join('، ') + ' — مش مسموح لك بيها. الباقي (ومنها الفواتير) محفوظ على الجهاز وهيتزامن لوحده.'
+        : friendlyCloudError(raw, err?.status)
+      setCloudState((c) => ({ ...c, status: raw === 'signed-out' ? 'signed-out' : 'error', error: msg }))
+      return { ok: false, error: msg }
+    }
+  }
+
+  const flushOutbox = async (): Promise<number> => {
+    const ops = await outboxList()
+    if (!ops.length) return 0
+    const cfg = getCloudCfg()
+    if (cfg && getCloudSession()) {
+      const r = await runSync(true)
+      if (r.ok) {
+        for (const op of ops) if (op.id != null) await outboxDelete(op.id)
+        return ops.length
+      }
+      return 0
+    }
+    return 0
+  }
+
+  const setCloud = async (cfg: CloudCfg | null) => {
+    setCloudCfg(cfg)
+    if (!cfg) {
+      setCloudState({ configured: false, email: null, status: 'off', lastSync: '', error: '', synced: 0, joinCode: '' })
+      return { ok: true }
+    }
+    const check = await checkCloud(cfg)
+    setCloudState((c) => ({ ...c, configured: check.ok, error: check.ok ? '' : check.error || 'cloud-error' }))
+    return check.ok ? { ok: true } : { ok: false, error: check.error }
+  }
+
+  const cloudSignIn = async (email: string, password: string) => {
+    try {
+      const ses = await cloudSignInApi(email, password)
+      setCloudState((c) => ({ ...c, configured: true, email: ses.email, status: 'idle', error: '' }))
+      const r = await runSync(true)
+      return { ok: true, error: r.ok ? undefined : r.error }
+    } catch (e) {
+      const msg = String((e as Error)?.message || e).slice(0, 160)
+      setCloudState((c) => ({ ...c, status: 'signed-out', error: msg }))
+      return { ok: false, error: msg }
+    }
+  }
+
+  const cloudSignUp = async (email: string, password: string) => {
+    try {
+      const ses = await cloudSignUpApi(email, password)
+      setCloudState((c) => ({ ...c, configured: true, email: ses.email, status: 'idle', error: '' }))
+      const r = await runSync(true)
+      return { ok: true, error: r.ok ? undefined : r.error }
+    } catch (e) {
+      const msg = String((e as Error)?.message || e).slice(0, 160)
+      setCloudState((c) => ({ ...c, status: 'signed-out', error: msg }))
+      return { ok: false, error: msg }
+    }
+  }
+
+  const cloudJoin = async (code: string) => {
+    if (!business) return { ok: false, error: 'no-business' }
+    try {
+      // an account number means "this is my shop, opened on another device":
+      // the server matches it to the owner's email, so no code is needed
+      const typed = String(code || '').replace(/\s/g, '').toUpperCase()
+      if (/^MK-?\d+$/.test(typed)) {
+        const key = typed.startsWith('MK-') ? typed : 'MK-' + typed.slice(2)
+        const joined = await joinWithCode(key, '').catch(() => false)
+        if (!joined) return { ok: false, error: 'account-not-mine' }
+        const r = await importCloudAccount(key)
+        return { ok: r.ok, error: r.error }
+      }
+      const ok = await joinWithCode(cloudKeyOf(business), code)
+      if (!ok) return { ok: false, error: 'code-wrong' }
+      // 334: الانضمام نجح على السيرفر — الحالة لازم تتحدث من رد join_cloud نفسه،
+      // مش من نجاح الـpush. فشل الرفع (403) مش معناه «مش مربوط».
+      const ses = getCloudSession()
+      setCloudState((c) => ({
+        ...c,
+        configured: true,
+        email: ses?.email || c.email,
+        joinCode: getClaimCode(cloudKeyOf(business)),
+        error: ''
+      }))
+      const r = await runSync(true)
+      if (r.ok) setCloudState((c) => ({ ...c, status: 'ok', lastSync: new Date().toISOString(), error: '' }))
+      return { ok: true, error: r.ok ? undefined : r.error }
+    } catch (e) {
+      return { ok: false, error: String((e as Error)?.message || e).slice(0, 120) }
+    }
+  }
+
+  const cloudSignOut = () => {
+    signOutCloud()
+    setCloudState((c) => ({ ...c, email: null, status: getCloudCfg() ? 'signed-out' : 'off', lastSync: '', error: '' }))
+  }
+
+  // a device that already holds a cloud session must sync the moment the app
+  // opens, otherwise the dashboard claims the sync was never set up
+  const bootSynced = useRef(false)
+  useEffect(() => {
+    if (bootSynced.current) return
+    if (!ready || !user || !business) return
+    if (!cloud.configured || !cloud.email) return
+    bootSynced.current = true
+    runSync(true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, user?.id, business?.id, cloud.configured, cloud.email])
+
+  // push local edits shortly after they happen
+  useEffect(() => {
+    if (!cloud.configured || !cloud.email || !business) return
+    const t = setTimeout(() => {
+      runSync(true)
+    }, 2500)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, cloud.configured, cloud.email, business?.id])
+
+  // keep pulling other devices' changes while the app is open
+  useEffect(() => {
+    if (!cloud.configured || !cloud.email || !business) return
+    const t = setInterval(() => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return
+      runSync(true)
+    }, 60000)
+    return () => clearInterval(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cloud.configured, cloud.email, business?.id])
+
+  useEffect(() => {
+    if (online && pendingCount > 0) flushOutbox()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [online])
+
+  // ---- auth ----
+  /**
+   * A device that has never seen this account: sign in to the cloud with the
+   * same email and password, then rebuild the shop(s) that belong to this
+   * person. Never guesses: one shop restores straight away, several are offered
+   * as a choice, the platform owner gets everything.
+   */
+  /**
+   * جهاز نضيف + حساب اتعمل من لوحة المنصة (مالوش مستخدم Supabase): السيرفر
+   * بيتحقق من الباسورد وبيرجّع الصفوف، وبعدها الدخول بيكمل على المسار المحلي
+   * العادي (نفس التحقق بالهاش).
+   */
+  const restoreStaffFromServer = async (email: string, password: string): Promise<{ ok: boolean; error?: string }> => {
+    const clean = email.trim().toLowerCase()
+    const res = await staffRestore(clean, password).catch(() => null)
+    if (!res || !res.ok) {
+      if (res?.error === 'bad-password') return { ok: false, error: 'الباسورد مش صح — جرّب تاني' }
+      if (res?.error === 'legacy-hash')
+        return { ok: false, error: 'الحساب ده محتاج إعادة تعيين باسورد من المالك قبل ما يدخل من جهاز جديد.' }
+      return { ok: false, error: 'الإيميل ده مش مسجل — سجّل حساب جديد' }
+    }
+    const rows = res.rows || {}
+    const base = emptySeed()
+    const tables: Tables = { ...base }
+    const anyT = tables as unknown as Record<string, unknown[]>
+    Object.keys(rows).forEach((entity) => {
+      anyT[entity] = rows[entity]
+    })
+    const biz = (rows.businesses || [])[0] as unknown as Business | undefined
+    if (biz) {
+      // the cloud key is the account number the device will sync with
+      ;(tables.businesses || []).forEach((b) => {
+        if (b.id === biz.id) b.accountNumber = res.cloudKey || b.accountNumber
+      })
+    }
+    // السيرفر رجّع صفوف من غير صف المستخدم: الدخول كان بيكتب جلسة وبعدها
+    // الصفحة ترجع /login من غير أي سبب — دلوقتي بنقولها صريح
+    const restored = (tables.users || []).some((u) => (u.email || '').toLowerCase() === clean)
+    if (!restored) return { ok: false, error: 'الحساب ده لسه مظبوطش على السيرفر — كلّم مالك المنصة يفعّله ويرفع بياناته تاني' }
+    persist(tables)
+    await kvSet(isDemo() ? DEMO_DATA_KEY : DATA_KEY, tables)
+    return { ok: true }
+  }
+
+  const restoreFromCloud = async (
+    email: string,
+    password: string,
+    onlyKey?: string
+  ): Promise<{ ok: boolean; error?: string; choices?: { key: string; name: string }[] }> => {
+    const clean = email.trim().toLowerCase()
+    try {
+      try {
+        await cloudSignInApi(clean, password)
+      } catch {
+        return { ok: false, error: 'الباسورد مش صح — جرّب تاني' }
+      }
+      let keys = await myCloudKeys()
+      if (!keys.length) {
+        // no membership row on this account yet: the server knows which shops
+        // carry this email, and joining one needs no code
+        const owned = await findMyAccounts()
+        for (const k of owned) {
+          // eslint-disable-next-line no-await-in-loop
+          await joinWithCode(k, getClaimCode(k) || '').catch(() => false)
+        }
+        if (owned.length) keys = owned.map((k) => ({ cloud_key: k, email: clean }))
+      }
+      if (!keys.length) {
+        return {
+          ok: false,
+          error: deletedAccountFor(clean)
+            ? 'الحساب ده اتحذف — كلّم مالك المنصة'
+            : 'الإيميل ده مش مسجل — سجّل حساب جديد'
+        }
+      }
+      const isAdmin = await amIPlatformAdmin()
+      const candidates: { key: string; rows: Record<string, Record<string, unknown>[]>; biz: Business }[] = []
+      for (const k of keys) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          const rows = await fetchAllRows(k.cloud_key)
+          const bizRow = (rows.businesses || [])[0]
+          // an account that signed up but never finished its first upload has no
+          // business row yet: fall back to the copy on this device so the person
+          // can still sign in instead of being told the email is not registered
+          const local = dataRef.current.businesses.find(
+            (b) => (b.accountNumber || '').toUpperCase() === k.cloud_key.toUpperCase()
+          )
+          if (!bizRow && !local) continue
+          candidates.push({
+            key: k.cloud_key,
+            rows,
+            biz:
+              bizRow && local && String((bizRow as { id?: string }).id || '') !== local.id
+                ? // the platform had to write a placeholder row for this account: keep
+                  // the person's own business and take only the platform's state from it
+                  {
+                    ...local,
+                    accountNumber: k.cloud_key,
+                    approval: ((bizRow as { approval?: string }).approval || local.approval) as Business['approval'],
+                    active: ((bizRow as { active?: boolean }).active ?? local.active) as boolean
+                  }
+                : bizRow
+                  ? { ...(bizRow as unknown as Business), accountNumber: k.cloud_key }
+                  : { ...local!, accountNumber: k.cloud_key }
+          })
+        } catch {
+          /* skip a key we can't read */
+        }
+      }
+      if (!candidates.length) return { ok: false, error: 'مفيش نشاط مربوط بالإيميل ده' }
+      if (!isAdmin && !onlyKey && candidates.length > 1) {
+        return {
+          ok: false,
+          choices: candidates.map((c) => ({ key: c.key, name: c.biz.name || c.key }))
+        }
+      }
+      const picked = onlyKey ? candidates.filter((c) => c.key === onlyKey) : []
+      const chosen = isAdmin ? candidates : picked.length ? picked : [candidates[0]]
+      const base = emptySeed()
+      const tables: Tables = { ...base }
+      const anyTables = tables as unknown as Record<string, unknown[]>
+      const allBranches: Branch[] = []
+      const allBiz: Business[] = []
+      chosen.forEach((c) => {
+        Object.keys(c.rows).forEach((entity) => {
+          if (entity === 'businesses' || entity === 'users') return
+          anyTables[entity] = [...(anyTables[entity] || []), ...c.rows[entity]]
+        })
+        allBiz.push(c.biz)
+        ;(c.rows.branches || []).forEach((b) => allBranches.push(b as unknown as Branch))
+      })
+      const known = dataRef.current.users.find((u) => (u.email || '').toLowerCase() === clean)
+      // 325: اسم المستخدم من صف المستخدم في السحابة — مش اسم النشاط.
+      // (قبل كده الفاتورة كانت بتطبع «الكاشير: <اسم المطعم>»)
+      const cloudMe = chosen
+        .map((c) => (c.rows.users || []).find((row) => String((row as { email?: string }).email || '').toLowerCase() === clean))
+        .find(Boolean) as { name?: string } | undefined
+      // 348: لو مفيش صف مستخدم مطابق للإيميل، الدور بيتحدد من إيميل مالك النشاط
+      // نفسه — مش «أول بيزنس» ولا «أول صف owner». اللي مش مالك بيدخل بصلاحيات
+      // محدودة وبعدها الجلسة بتتصحح من `my_member` على السيرفر.
+      const bizOwnerEmail = String((allBiz[0] as { email?: string } | undefined)?.email || '').toLowerCase()
+      const looksOwner = isAdmin || (!!bizOwnerEmail && bizOwnerEmail === clean)
+      const owner: User = {
+        // 348: الهوية من صف المستخدم المطابق للإيميل/uid — **عمره** ما ياخد
+        // id المالك لمجرد إنه أول بيزنس، وإلا الكاشير يبقى مالك أول دخول
+        id: known?.id || ((cloudMe as { id?: string } | undefined)?.id as string) || uid('u'),
+        name: (known?.name || cloudMe?.name || clean.split('@')[0] || clean) as string,
+        email: clean,
+        password,
+        // 325: الدور من صف المستخدم في السحابة — كاشير بيدخل على جهاز جديد
+        // مايتحولش «صاحب النشاط» ويشوف لينكات المالك
+        role:
+          (isAdmin ? 'owner' : ((cloudMe as { role?: string } | undefined)?.role as User['role'])) ||
+          (looksOwner ? 'owner' : 'cashier'),
+        locale: allBiz[0]?.defaultLocale || 'ar',
+        localeExplicit: false,
+        businessIds: allBiz.map((b) => b.id),
+        branchIds: allBranches.map((b) => b.id),
+        permissions:
+          Array.isArray((cloudMe as { permissions?: string[] } | undefined)?.permissions) &&
+          ((cloudMe as { permissions?: string[] }).permissions as string[]).length
+            ? ((cloudMe as { permissions?: string[] }).permissions as User['permissions'])
+            : (isAdmin || (cloudMe as { role?: string } | undefined)?.role === 'owner' || (!(cloudMe as { role?: string } | undefined)?.role && looksOwner)
+                ? PERMISSIONS.map((x) => x.key)
+                : []),
+        active: true,
+        isPlatformOwner: isAdmin,
+        createdAt: new Date().toISOString()
+      }
+      // staff accounts come with the account, otherwise a cashier can never sign
+      // in on another device
+      const staffRows: User[] = []
+      chosen.forEach((c) => {
+        ;(c.rows.users || []).forEach((row) => {
+          const u = row as unknown as User
+          if (!u || !u.id || u.isPlatformOwner) return
+          if (String(u.email || '').toLowerCase() === clean) return
+          if (!staffRows.some((x) => x.id === u.id)) staffRows.push(u)
+        })
+      })
+      const next: Tables = {
+        ...tables,
+        businesses: allBiz,
+        branches: allBranches.length ? allBranches : base.branches.slice(0, 1),
+        users: [owner, ...staffRows.filter((u) => u.id !== owner.id)]
+      }
+      persist(next)
+      setUserId(owner.id)
+      localStorage.setItem(SESSION_KEY, owner.id)
+      if (isAdmin) {
+        try {
+          const accounts = await platformListAccounts()
+          const home = await resolveHomeAccount(owner, accounts)
+          if (home) owner.homeAccount = home
+        } catch {
+          /* offline: the local rule below decides */
+        }
+      }
+      const rememberedBiz = owner.homeAccount
+        ? allBiz.find((b) => (b.accountNumber || '').toUpperCase() === owner.homeAccount!.toUpperCase())
+        : undefined
+      const homeBiz = rememberedBiz || homeBusinessFor(allBiz, owner) || allBiz[0]
+      setBusinessId(homeBiz.id)
+      localStorage.setItem(BIZ_KEY, homeBiz.id)
+      const br = next.branches.find((b) => b.businessId === homeBiz.id)
+      if (br) {
+        setBranchId(br.id)
+        localStorage.setItem(BRANCH_KEY, br.id)
+      }
+      setCloudState((c) => ({
+        ...c,
+        configured: true,
+        email: clean,
+        status: 'ok',
+        error: '',
+        lastSync: new Date().toISOString(),
+        synced: 0
+      }))
+      return { ok: true }
+    } catch (e) {
+      return { ok: false, error: String((e as Error)?.message || e).slice(0, 120) }
+    }
+  }
+
+  /**
+   * Platform owner on a device that has never held a customer account: pull that
+   * account down from the cloud so the panel can actually manage it. The cloud
+   * key is the account number; nothing is invented, the rows are the shop's own.
+   */
+  const importCloudAccount: Ctx['importCloudAccount'] = async (cloudKey) => {
+    const key = String(cloudKey || '').trim().toUpperCase()
+    if (!key) return { ok: false, error: 'رقم الحساب فاضي' }
+    try {
+      const rows = await fetchAllRows(key)
+      const bizRow = (rows.businesses || [])[0] as Record<string, unknown> | undefined
+      if (!bizRow) return { ok: false, error: 'الحساب لسه مرفعش بياناته للسحابة' }
+      const biz = { ...(bizRow as unknown as Business), accountNumber: key, imported: true }
+      const current = dataRef.current
+      const next: Tables = { ...current }
+      const anyNext = next as unknown as Record<string, Record<string, unknown>[]>
+      Object.keys(rows).forEach((entity) => {
+        if (entity === 'users') return
+        const bucket = anyNext[entity]
+        if (!Array.isArray(bucket)) return
+        rows[entity].forEach((row) => {
+          const id = String((row as { id?: string }).id || '')
+          if (!id) return
+          const i = bucket.findIndex((x) => String((x as { id?: string }).id) === id)
+          if (i >= 0) bucket[i] = row
+          else bucket.push(row)
+        })
+      })
+      const bi = next.businesses.findIndex((b) => b.id === biz.id)
+      next.businesses = bi >= 0 ? next.businesses.map((b) => (b.id === biz.id ? { ...b, ...biz } : b)) : [...next.businesses, biz]
+      if (!next.branches.some((b) => b.businessId === biz.id)) {
+        next.branches = [
+          { id: uid('br'), businessId: biz.id, name: 'الفرع الرئيسي', chairs: 0, hours: defaultWeekHours(), active: true },
+          ...next.branches
+        ]
+      }
+      if (userId) {
+        next.users = next.users.map((u) =>
+          u.id === userId ? { ...u, businessIds: Array.from(new Set([...(u.businessIds || []), biz.id])) } : u
+        )
+      }
+      persist(next)
+      // opening an account for management is a session action only: it must never
+      // change which account this person calls home
+      markOpened(key)
+      switchBusiness(biz.id)
+      const check = dataRef.current.businesses.find((b) => b.id === biz.id)
+      if (!check) return { ok: false, error: 'الحساب ماسجلش على الجهاز — جرّب تاني' }
+      // wait for the write to land: the owner usually opens another screen right
+      // away, and a half-saved account would send that screen's writes elsewhere
+      await kvSet(isDemo() ? DEMO_DATA_KEY : DATA_KEY, dataRef.current)
+      return { ok: true, businessId: biz.id }
+    } catch (e) {
+      return { ok: false, error: String((e as Error)?.message || e).slice(0, 120) }
+    }
+  }
+
+  const login: Ctx['login'] = async (email, password) => {
+    staffTried = false
+    // a real account never lives in the demo store: leave the demo properly and
+    // read the real data back, otherwise a real login says "email not registered"
+    if (isDemo()) {
+      await exitDemo()
+      const real = await kvGet<Tables>(DATA_KEY)
+      if (real) {
+        dataRef.current = real
+        setData(real)
+      }
+    }
+    // brute-force guard: 5 wrong tries lock the browser for 60 seconds
+    const LOCK_KEY = 'mkp-login-lock'
+    const lockRaw = typeof window !== 'undefined' ? localStorage.getItem(LOCK_KEY) : null
+    const lock = lockRaw ? (JSON.parse(lockRaw) as { tries: number; until: number }) : { tries: 0, until: 0 }
+    if (lock.until > Date.now()) {
+      const secs = Math.ceil((lock.until - Date.now()) / 1000)
+      return { ok: false, error: `محاولات كتير غلط — استنى ${secs} ثانية وجرّب تاني` }
+    }
+    const fail = () => {
+      const tries = lock.tries + 1
+      const next = tries >= 5 ? { tries: 0, until: Date.now() + 60_000 } : { tries, until: 0 }
+      if (typeof window !== 'undefined') localStorage.setItem(LOCK_KEY, JSON.stringify(next))
+      return tries >= 5 ? { ok: false as const, error: 'محاولات كتير غلط — الحساب مقفول دقيقة' } : null
+    }
+    const cur = dataRef.current
+    // الحساب غير المفعّل بيدخل برضه: الشاشة بتقول له إنه مستني تفعيل،
+    // بدل ما الدخول يبقى «الإيميل مش مسجل» أو يرجع /login من غير رسالة
+    const found = cur.users.find((u) => (u.email || '').toLowerCase() === email.trim().toLowerCase())
+    if (!found) {
+      // an account the platform deleted on this device says so, before anything
+      // else is tried: signing in must never end with a silent nothing
+      if (deletedAccountFor(email)) return { ok: false, error: 'الحساب ده اتحذف — كلّم مالك المنصة' }
+      // maybe this account lives on another device: rebuild it from the cloud
+      if (getCloudCfg()) {
+        let r: { ok: boolean; error?: string; choices?: { key: string; name: string }[] }
+        try {
+          r = await restoreFromCloud(email, password)
+        } catch (e) {
+          r = { ok: false, error: 'مش قادر أوصل للسحابة — جرّب تاني: ' + String((e as Error)?.message || e).slice(0, 60) }
+        }
+        if (r.ok) return { ok: true }
+        if (r.choices) return { ok: false, error: 'choose-business', choices: r.choices } as never
+        // حساب اتعمل من لوحة المنصة مالوش مستخدم Supabase: السيرفر بيتحقق
+        // من الباسورد وبيجيب الصفوف، وبعدها نعيد المحاولة محليًا
+        if (r.error && !staffTried) {
+          staffTried = true
+          const sr = await restoreStaffFromServer(email, password)
+          if (sr.ok) return login(email, password)
+          return { ok: false, error: sr.error || r.error }
+        }
+        if (r.error) return { ok: false, error: r.error }
+      }
+      return (
+        fail() || {
+          ok: false,
+          error: deletedAccountFor(email)
+            ? 'الحساب ده اتحذف — كلّم مالك المنصة'
+            : 'الإيميل ده مش مسجل — سجّل حساب جديد'
+        }
+      )
+    }
+    // صف جاي من السحابة من غير أي بيانات دخول (مستخدم اتعمل قبل ما الهاش يتزامن):
+    // رسالة واضحة بدل «الباسورد مش صح» اللي بتلبّس المستخدم
+    if (!found.passwordHash && !found.password) {
+      return (
+        fail() || {
+          ok: false,
+          error: 'الحساب ده مستورد من جهاز تاني ولسه مفيش باسورد متزامن عليه — اطلب من مالك الحساب يعمل «إعادة تعيين الباسورد» من شاشة المستخدمين، وبعدها ادخل بالباسورد الجديد.'
+        }
+      )
+    }
+    let passOk = await verifyPassword(password, found.passwordHash || found.password)
+    // 336: الهاش اللي على الجهاز ممكن يكون قديم (جاي من جهاز تاني) — السيرفر هو
+    // المرجع: لو Supabase قبل الباسورد يبقى الباسورد صح والهاش المحلي هو الغلط.
+    if (!passOk && getCloudCfg() && found.email) {
+      try {
+        const r = await restoreFromCloud(found.email, password)
+        if (r.ok) passOk = true
+      } catch {
+        /* offline: الحكم يفضل للهاش المحلي */
+      }
+    }
+    if (!passOk) return fail() || { ok: false, error: 'كلمة المرور غير صحيحة' }
+    // باسورد قديم نص صريح: بيتحول لهاش أول دخول ناجح
+    if (needsHashing(found)) {
+      const hash = await hashPassword(password)
+      const nextUsers = cur.users.map((u) => (u.id === found.id ? { ...u, passwordHash: hash, password: undefined } : u))
+      persist({ ...cur, users: nextUsers })
+      found.passwordHash = hash
+      found.password = undefined
+    }
+    if (typeof window !== 'undefined') localStorage.removeItem(LOCK_KEY)
+    if (!found.locale || !found.localeExplicit) {
+      // the account's language comes from the account itself: what was chosen at
+      // signup, else the business language, else Arabic — never the browser
+      const bizLoc = cur.businesses.find((b) => found.businessIds.includes(b.id))?.defaultLocale
+      // a language picked on the sign-in screen wins over the business default,
+      // so the switch the person just used is the one they land in
+      const picked = typeof window !== 'undefined' ? localStorage.getItem('mkp-locale-picked') : null
+      const pref = picked || bizLoc || 'ar'
+      if (found.locale !== pref) {
+        found.locale = pref
+        persist({ ...cur, users: cur.users.map((u) => (u.id === found.id ? { ...u, locale: pref } : u)) })
+      }
+    }
+    if (!found.isPlatformOwner) {
+      const own = cur.businesses.filter((b) => found.businessIds.includes(b.id))
+      const usable = own.filter(
+        (b) =>
+          b.approval === 'pending' ||
+          (b.active !== false && (!b.subscriptionEnd || new Date(b.subscriptionEnd) >= new Date(dateKey())))
+      )
+      if (own.length > 0 && usable.length === 0) {
+        const anySuspended = own.some((b) => b.active === false)
+        return { ok: false, error: anySuspended ? 'الحساب موقوف — كلّم إدارة المنصة' : 'اشتراك الحساب منتهي — كلّم إدارة المنصة للتجديد' }
+      }
+    }
+    // the session is marked only after the cloud link below: marking it first
+    // makes the login screen jump to the dashboard and cut the link off
+    // The cloud session belongs to the account that is signing in: a session
+    // left by another account on this device is replaced, never reused, so the
+    // owner never sees someone else's email under their shop.
+    if (getCloudCfg()) {
+      setCloudState((c) => ({ ...c, configured: true, status: 'syncing', error: '' }))
+      const keep = getCloudSession()
+      const sameAccount = !!keep && (keep.email || '').toLowerCase() === found.email.toLowerCase()
+      const own = dataRef.current.businesses.find((b) => found.businessIds.includes(b.id))
+      const ok = (email: string | null, pushed: number) =>
+        setCloudState((c) => ({
+          ...c,
+          configured: true,
+          email,
+          status: 'ok',
+          error: '',
+          lastSync: new Date().toISOString(),
+          synced: pushed
+        }))
+      await (async () => {
+        if (!own) {
+          ok(sameAccount ? keep!.email : null, 0)
+          return
+        }
+        // 1) this device already holds this very account's session
+        if (sameAccount) {
+          try {
+            const res = await syncNow(dataRef.current, own.id, own.accountNumber)
+            if (res.tables) persist(res.tables)
+            ok(keep!.email, res.pushed)
+            return
+          } catch {
+            /* fall through to a fresh sign-in */
+          }
+        }
+        // 2) sign the cloud in as the account that is logging in
+        let ses = null as Awaited<ReturnType<typeof cloudSignInApi>> | null
+        try {
+          try {
+            ses = await cloudSignInApi(found.email, password)
+          } catch {
+            ses = await cloudSignUpApi(found.email, password)
+          }
+        } catch (err) {
+          // the cloud sign-in itself failed: drop any other account's session so
+          // the owner never sees someone else's email, and say what happened
+          if (sameAccount && keep) restoreCloudSession(keep)
+          else signOutCloud()
+          const msg = String((err as Error)?.message || err || 'cloud-signin-failed').slice(0, 160)
+          setCloudState((c) => ({
+            ...c,
+            configured: true,
+            email: sameAccount && keep ? keep.email : null,
+            status: sameAccount && keep ? 'ok' : 'signed-out',
+            error: msg
+          }))
+          return
+        }
+        // the session is good: a sync failure below must not throw it away
+        setCloudState((c) => ({ ...c, configured: true, email: ses?.email || found.email, status: 'syncing', error: '' }))
+        try {
+          const res = await syncNow(dataRef.current, own.id, own.accountNumber)
+          if (res.tables) persist(res.tables)
+          ok(ses?.email || found.email, res.pushed)
+        } catch (err) {
+          const raw = String((err as Error)?.message || err).slice(0, 200)
+          setCloudState((c) => ({
+            ...c,
+            configured: true,
+            email: ses?.email || found.email,
+            status: 'error',
+            error: friendlyCloudError(raw, (err as { status?: number })?.status)
+          }))
+        }
+      })()
+    }
+    setUserId(found.id)
+    localStorage.setItem(SESSION_KEY, found.id)
+    localStorage.setItem('mkp-last-login-' + found.id, new Date().toISOString())
+    // الدور والصلاحيات من السيرفر: الكاشير بيدخل كاشير، مش صاحب النشاط
+    void (async () => {
+      try {
+        const own = dataRef.current.businesses.find((b) => found.businessIds.includes(b.id))
+        const { myMember, findMyAccounts } = await import('@/lib/sync')
+        // الرقم ممكن يكون ناقص على جهاز مش مربوط: السيرفر بيعرف حسابات الإيميل ده
+        let key = own?.accountNumber || ''
+        if (!key) {
+          const keys = await findMyAccounts().catch(() => [] as string[])
+          key = keys[0] || ''
+        }
+        if (!key) return
+        const m = await myMember(key)
+        if (!m) return
+        const role = (m.role as User['role']) || found.role
+        const perms = Array.isArray(m.perms) ? (m.perms as never[]) : null
+        if (!perms || (role === found.role && perms.join(',') === found.permissions.join(','))) return
+        persist({
+          ...dataRef.current,
+          users: dataRef.current.users.map((u) => (u.id === found.id ? { ...u, role, permissions: perms } : u))
+        })
+      } catch {
+        /* offline: the local row stays */
+      }
+    })()
+    // the account is decided from identity every single time: the stored
+    // "mkp.business" value is a device hint and is never read here
+    if (found.isPlatformOwner && getCloudCfg()) {
+      try {
+        const accounts = await platformListAccounts()
+        const home = await resolveHomeAccount(found, accounts)
+        const local = dataRef.current.businesses.find((b) => (b.accountNumber || '').toUpperCase() === home.toUpperCase())
+        if (local) {
+          found.homeAccount = local.accountNumber
+          persist({ ...dataRef.current, users: dataRef.current.users.map((u) => (u.id === found.id ? { ...u, homeAccount: local.accountNumber } : u)) })
+        } else if (found.homeAccount) {
+          found.homeAccount = undefined
+          persist({ ...dataRef.current, users: dataRef.current.users.map((u) => (u.id === found.id ? { ...u, homeAccount: undefined } : u)) })
+        }
+      } catch {
+        /* offline: fall back to the local rule below */
+      }
+    }
+    const remembered = found.homeAccount
+      ? dataRef.current.businesses.find((b) => (b.accountNumber || '').toUpperCase() === found.homeAccount!.toUpperCase())
+      : undefined
+    const firstBiz = remembered || homeBusinessFor(dataRef.current.businesses, found)
+    if (firstBiz) {
+      setBusinessId(firstBiz.id)
+      localStorage.setItem(BIZ_KEY, firstBiz.id)
+      const br = dataRef.current.branches.find((b) => b.businessId === firstBiz.id)
+      if (br) {
+        setBranchId(br.id)
+        localStorage.setItem(BRANCH_KEY, br.id)
+      }
+    }
+    return { ok: true }
+  }
+
+  /** 380: دخول سريع للكاشير بـPIN — التحقق على السيرفر، والجلسة محلية على الجهاز */
+  const loginWithPin: Ctx['loginWithPin'] = async (pin) => {
+    const live = dataRef.current
+    const lastKey = (() => {
+      try {
+        return localStorage.getItem(BIZ_KEY) || ''
+      } catch {
+        return ''
+      }
+    })()
+    const biz = live.businesses.find((b) => b.id === lastKey) || live.businesses[0]
+    if (!biz) return { ok: false, error: 'مفيش حساب على الجهاز ده — سجّل الدخول بالإيميل مرة واحدة الأول' }
+    const { pinLogin } = await import('@/lib/pin-login')
+    const r = await pinLogin(cloudKeyOf(biz), String(pin || '').trim(), deviceId())
+    if (!r.ok) {
+      // 382: رسالة واحدة عامة + وقت الانتظار، من غير ما نقول إذا كان فيه حساب بالـPIN ده
+      if (r.error === 'locked') return { ok: false, error: 'PIN غلط — جرّب بعد ' + (r.lockedMinutes || 15) + ' دقيقة' }
+      if (r.error === 'no-match') return { ok: false, error: 'PIN غلط — جرّب تاني' }
+      return { ok: false, error: 'التحقق من الـPIN محتاج نت — جرّب الدخول بالإيميل' }
+    }
+    const u = live.users.find((x) => (x.email || '').toLowerCase() === String(r.email).toLowerCase())
+    if (!u) return { ok: false, error: 'الموظف مش موجود على الجهاز ده — سجّل الدخول بالإيميل مرة' }
+    if (u.active === false) return { ok: false, error: 'حساب الموظف موقوف' }
+    const own = live.businesses.find((b) => (u.businessIds || []).includes(b.id)) || biz
+    setUserId(u.id)
+    localStorage.setItem(SESSION_KEY, u.id)
+    setBusinessId(own.id)
+    localStorage.setItem(BIZ_KEY, own.id)
+    const br = live.branches.find((b) => b.businessId === own.id && (u.branchIds || []).includes(b.id))
+    if (br) {
+      setBranchId(br.id)
+      localStorage.setItem(BRANCH_KEY, br.id)
+    }
+    return { ok: true, name: u.name }
+  }
+
+  const logout = () => {
+    setUserId(null)
+    localStorage.removeItem(SESSION_KEY)
+    // a signed-out device must not keep the previous session's app shell: drop
+    // the cached bundle and the worker so the next sign-in starts on the current
+    // build instead of whatever was cached weeks ago
+    void (async () => {
+      try {
+        if (typeof caches !== 'undefined') {
+          const keys = await caches.keys()
+          await Promise.all(keys.map((k) => caches.delete(k)))
+        }
+        if (typeof navigator !== 'undefined' && navigator.serviceWorker) {
+          const regs = await navigator.serviceWorker.getRegistrations()
+          await Promise.all(regs.map((r) => r.unregister()))
+        }
+      } catch {
+        /* private mode or no worker support */
+      }
+    })()
+  }
+
+  const switchBusiness = (id: string) => {
+    setBusinessId(id)
+    localStorage.setItem(BIZ_KEY, id)
+    const br = dataRef.current.branches.find((b) => b.businessId === id)
+    if (br) {
+      setBranchId(br.id)
+      localStorage.setItem(BRANCH_KEY, br.id)
+    }
+  }
+
+
+  // ---- platform owner: business accounts ----
+/**
+ * Names the app writes into a brand-new account follow the account's language,
+ * so an English signup never starts with an Arabic branch name or receipt line.
+ */
+function defaultBranchName(locale?: string): string {
+  if (!locale || locale === 'ar') return 'الفرع الرئيسي'
+  if (locale === 'de') return 'Hauptfiliale'
+  if (locale === 'fr') return 'Succursale principale'
+  return 'Main branch'
+}
+
+function defaultReceiptFooter(locale: string | undefined, name: string): string {
+  if (!locale || locale === 'ar') return `شكراً لزيارتكم ${name}`
+  if (locale === 'de') return `Danke für Ihren Besuch bei ${name}`
+  if (locale === 'fr') return `Merci de votre visite chez ${name}`
+  return `Thank you for visiting ${name}`
+}
+
+  const createBusiness: Ctx['createBusiness'] = (input) => {
+    if (!user?.isPlatformOwner) return { ok: false, error: 'إنشاء الحسابات متاح لمالك المنصة فقط' }
+    if (isDemo()) return { ok: false, error: 'وضع الديمو: الحسابات اللي بتتعمل هنا مش بتتحفظ — اخرج من الديمو (Exit demo) الأول.' }
+    const data = dataRef.current
+    const name = input.name.trim()
+    const accountNumber = input.accountNumber.trim().toUpperCase()
+    if (!name) return { ok: false, error: 'اكتب اسم النشاط' }
+    if (!/^MK-[0-9]{3,6}$/.test(accountNumber)) return { ok: false, error: 'رقم الحساب لازم يكون بصيغة MK-1234' }
+    if (data.businesses.some((b) => b.accountNumber.toUpperCase() === accountNumber)) return { ok: false, error: 'رقم الحساب مستخدم بالفعل' }
+    const id = uid('biz')
+    const slugBase = name.replace(/\s+/g, '-').slice(0, 20)
+    const biz: Business = {
+      id,
+      accountNumber,
+      name,
+      type: input.type,
+      slug: `${slugBase}-${accountNumber.replace(/[^0-9]/g, '')}`,
+      phone: input.phone,
+      address: input.address,
+      currency: input.currency || 'EGP',
+      defaultLocale: input.defaultLocale || 'ar',
+      taxRate: input.taxRate ?? 0,
+      taxInclusive: false,
+      taxMode: 'none',
+      // a new business starts with the platform identity until it uploads its own
+      logo: data.platform?.brandLogo || undefined,
+      receiptFooter: defaultReceiptFooter(input.defaultLocale, name),
+      menuEnabled: true,
+      onlineOrdering: false,
+      // the owner user is created right after this call and takes the account
+      ownerId: '',
+      // an account the platform owner creates is live at once — no approval step
+      active: true,
+      approval: 'approved' as const,
+      plan: input.plan || undefined,
+      maxBranches: input.maxBranches && input.maxBranches > 0 ? input.maxBranches : 1,
+      maxUsers: input.maxUsers && input.maxUsers > 0 ? input.maxUsers : 5,
+      maxBrands: input.maxBrands && input.maxBrands > 0 ? input.maxBrands : 1,
+      createdAt: new Date().toISOString()
+    }
+    const br: Branch = {
+      id: uid('br'),
+      businessId: id,
+      name: input.branchName?.trim() || defaultBranchName(input.defaultLocale),
+      chairs: input.type === 'salon' ? 3 : 0,
+      hours: defaultWeekHours(),
+      active: true
+    }
+    const nextTables = { ...data, businesses: [biz, ...data.businesses], branches: [br, ...data.branches] }
+    persist(nextTables)
+    switchBusiness(id)
+    // the account's site and inbox live in the cloud: create its copy now, not
+    // the first time somebody remembers to sync
+    if (getCloudCfg() && getCloudSession()) {
+      void (async () => {
+        try {
+          await syncNow(nextTables, id, accountNumber)
+        } catch {
+          /* stays local until the next sync */
+        }
+      })()
+    }
+    return { ok: true, id }
+  }
+
+
+  const createBusinessOwner: Ctx['createBusinessOwner'] = (businessId, input) => {
+    if (!user?.isPlatformOwner) return { ok: false, error: 'إضافة مالك البيزنس متاح لمالك المنصة فقط' }
+    if (isDemo()) return { ok: false, error: 'وضع الديمو: المستخدمين اللي بيتعملوا هنا مش بيتحفظوا — اخرج من الديمو (Exit demo) الأول.' }
+    const data = dataRef.current
+    const name = input.name.trim()
+    const email = input.email.trim().toLowerCase()
+    if (!name) return { ok: false, error: 'اكتب اسم المالك' }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return { ok: false, error: 'بريد غير صحيح' }
+    if (input.password.trim().length < 6) return { ok: false, error: 'الباسورد 6 حروف على الأقل' }
+    if (data.users.some((u) => u.email.toLowerCase() === email)) return { ok: false, error: 'البريد مستخدم بالفعل' }
+    const brs = data.branches.filter((b) => b.businessId === businessId)
+    const u: User = {
+      id: uid('u'),
+      name,
+      email,
+      password: input.password,
+      role: 'owner',
+      businessIds: [businessId],
+      branchIds: brs.map((b) => b.id),
+      permissions: PERMISSIONS.map((p) => p.key),
+      active: true,
+      isPlatformOwner: false,
+      createdAt: new Date().toISOString()
+    }
+    persist({
+      ...data,
+      users: [...data.users, u],
+      businesses: data.businesses.map((b) => (b.id === businessId ? { ...b, ownerId: u.id, email } : b))
+    })
+    return { ok: true }
+  }
+
+
+  /** Older website orders keep the phone at the start of the note. */
+  const phoneFromNote = (note?: string): string => {
+    const first = String(note || '').split('·')[0].trim()
+    return /^[0-9+\s-]{7,}$/.test(first) ? first : ''
+  }
+
+  /** Turns an order that came from the public site into a real invoice. */
+  const onlineToSale: Ctx['onlineToSale'] = (payload) => {
+    if (!business) return null
+    const live = dataRef.current
+    const items = payload.lines || []
+    if (!items.length) return null
+    const lines: CartLine[] = items.map((l) => {
+      const p = live.products.find((x) => x.id === l.productId)
+      return {
+        id: uid('line'),
+        productId: l.productId,
+        name: l.name || p?.name || 'صنف',
+        price: Number(l.price) || 0,
+        cost: p?.cost || 0,
+        qty: Number(l.qty) || 1,
+        mods: [],
+        trackStock: p?.trackStock
+      }
+    })
+    const linesTotal = lines.reduce((a, l) => a + l.price * l.qty, 0)
+    // طلب بلا قيمة مالهوش فاتورة: كان بيدخل بفاتورة صفر
+    if (!(linesTotal > 0) && !(Number(payload.total) > 0)) return null
+    const t = cartTotals({
+      linesTotal,
+      discountType: null,
+      discountValue: 0,
+      tip: 0,
+      taxRate: business.taxRate || 0,
+      taxMode: taxModeOf(business)
+    })
+    const sale: Sale = {
+      id: uid('sale'),
+      businessId: business.id,
+      branchId: branch?.id,
+      number: nextSaleNumber(branch?.id),
+      at: new Date().toISOString(),
+      lines,
+      subtotal: t.subtotal,
+      discount: 0,
+      discountType: 'none',
+      discountValue: 0,
+      tax: t.tax,
+      tip: 0,
+      total: Math.round((Number(payload.total) || t.total) * 100) / 100,
+      orderType: payload.mode === 'delivery' ? 'delivery' : 'takeaway',
+      // طلب متحصّل بيدخل الفاتورة مدفوع بطريقته وبرقم عمليته — التحويل مايضيّعش الدفع
+      payments:
+        payload.payment && payload.payment.status === 'paid'
+          ? [{ method: payload.payment.method, amount: Math.round((Number(payload.total) || t.total) * 100) / 100 }]
+          : [],
+      staffId: 'online',
+      staffName: 'طلب أونلاين',
+      customerName: payload.customerName || '',
+      note: payload.note || '',
+      status: payload.payment && payload.payment.status === 'paid' ? 'paid' : 'held',
+      refundedAmount: 0,
+      source: 'online',
+      synced: false,
+      shiftId: currentShift()?.id,
+      createdAt: new Date().toISOString(),
+      payment: payload.payment
+    }
+    // a website order is a real customer: keep one record per phone so repeat
+    // buyers show up under العملاء with their visits and spend
+    const phone = (payload.phone || '').trim() || phoneFromNote(payload.note)
+    let customerId: string | undefined
+    let customers = live.customers
+    if (phone) {
+      const digits = phone.replace(/\D/g, '')
+      const match = customers.find(
+        (c) => c.businessId === business.id && (c.phone || '').replace(/\D/g, '') === digits
+      )
+      if (match) {
+        customerId = match.id
+        customers = customers.map((c) =>
+          c.id === match.id
+            ? {
+                ...c,
+                name: c.name || payload.customerName || c.name,
+                address: (payload.address || '').trim() || c.address,
+                visits: (c.visits || 0) + 1,
+                totalSpent: Math.round(((c.totalSpent || 0) + sale.total) * 100) / 100,
+                lastVisit: sale.at
+              }
+            : c
+        )
+      } else {
+        customerId = uid('c')
+        customers = [
+          {
+            id: customerId,
+            businessId: business.id,
+            name: payload.customerName?.trim() || 'عميل أونلاين',
+            phone,
+            address: (payload.address || '').trim() || undefined,
+            points: 0,
+            balance: 0,
+            visits: 1,
+            totalSpent: sale.total,
+            lastVisit: sale.at,
+            tags: ['أونلاين'],
+            createdAt: sale.at
+          },
+          ...customers
+        ]
+      }
+      sale.customerId = customerId
+      sale.customerName = payload.customerName?.trim() || sale.customerName
+    }
+    audit('تحويل طلب أونلاين لفاتورة', '#' + sale.number, payload.customerName || '')
+    persist({ ...live, customers, sales: [sale, ...live.sales] })
+    return sale
+  }
+
+  /** Self-serve signup: business + first branch + owner account, then sign in. */
+  const registerBusiness: Ctx['registerBusiness'] = async (input) => {
+    // الديمو بيانات وهمية مش بتتحفظ: أي حساب بيتعمل وهو في الديمو بيضيع،
+    // فبنمنعه برسالة واضحة بدل ما المستخدم يفتكر إنه عمل حساب
+    if (isDemo())
+      return {
+        ok: false,
+        error: 'انت في وضع الديمو — الحسابات اللي بتتعمل هنا مش بتتحفظ. اخرج من الديمو (Exit demo) الأول وبعدين اعمل حسابك.'
+      }
+    if (typeof window !== 'undefined') localStorage.removeItem('mkp-demo')
+    const data = dataRef.current
+    const email = input.email.trim().toLowerCase()
+    const name = input.businessName.trim()
+    if (!name) return { ok: false, error: 'اكتب اسم المطعم أو النشاط' }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return { ok: false, error: 'بريد غير صحيح' }
+    if (data.users.some((u) => u.email.toLowerCase() === email)) return { ok: false, error: 'البريد مستخدم بالفعل — جرّب تدخل بيه' }
+    if (!checkPassword(input.password).ok) return { ok: false, error: 'الباسورد 8 حروف على الأقل، فيهم حرف ورقم' }
+    const localUsed = data.businesses
+      .map((b) => Number((b.accountNumber || '').replace(/[^0-9]/g, '')))
+      .filter((n) => Number.isFinite(n) && n > 0)
+    // numbers already used in the cloud count too: two devices must never mint
+    // the same account number for two different businesses
+    let cloudUsed: number[] = []
+    try {
+      const { fetchUsedAccountNumbers } = await import('@/lib/public-site')
+      cloudUsed = await fetchUsedAccountNumbers()
+    } catch {
+      /* offline: fall back to the numbers on this device */
+    }
+    const used = [...localUsed, ...cloudUsed]
+    const next = (used.length ? Math.max(...used) : 1000) + 1
+    const accountNumber = `MK-${next}`
+    const bizId = uid('biz')
+    const brId = uid('br')
+    const biz: Business = {
+      id: bizId,
+      accountNumber,
+      name,
+      type: 'restaurant',
+      slug: `${name.replace(/\s+/g, '-').slice(0, 20)}-${next}`,
+      phone: input.phone,
+      // the owner's email is the key that lets them back in from any device
+      email,
+      address: '',
+      currency: input.currency || 'EGP',
+      defaultLocale: input.locale || 'ar',
+      // a new business starts with NO tax: the owner sets it themselves
+      taxRate: 0,
+      taxInclusive: false,
+      taxMode: 'none',
+      logo: data.platform?.brandLogo || undefined,
+      receiptFooter: defaultReceiptFooter(input.locale, name),
+      menuEnabled: true,
+      onlineOrdering: false,
+      approval: 'pending',
+      ownerId: uid('u'),
+      // 360: الحساب الجديد بيبيع من أول دقيقة — تجربة 14 يوم، والتفعيل اليدوي
+      // بقى للتمديد/الترقية مش شرط للبيع
+      active: true,
+      trialEndsAt: new Date(Date.now() + 14 * 86400000).toISOString(),
+      // 367: التجربة أسخى من الباقة المجانية — فرعين و3 مستخدمين
+      maxBranches: 2,
+      maxUsers: 3,
+      maxBrands: 1,
+      createdAt: new Date().toISOString()
+    }
+    const br: Branch = {
+      id: brId,
+      businessId: bizId,
+      name: defaultBranchName(input.locale),
+      chairs: 0,
+      hours: defaultWeekHours(),
+      active: true
+    }
+    const owner: User = {
+      id: biz.ownerId,
+      name: input.ownerName.trim() || name,
+      email,
+      password: input.password,
+      role: 'owner',
+      locale: input.locale || 'ar',
+      localeExplicit: true,
+      businessIds: [bizId],
+      branchIds: [brId],
+      permissions: PERMISSIONS.map((x) => x.key),
+      active: true,
+      isPlatformOwner: false,
+      createdAt: new Date().toISOString()
+    }
+    // 368: المنيو مايبدأش فاضي — 4 تصنيفات افتراضية قابلة للتعديل والحذف
+    const defaultCats: Category[] = ['مشروبات', 'أكل', 'حلويات', 'إضافات'].map((name, i) => ({
+      id: uid('cat'),
+      businessId: bizId,
+      name,
+      sort: i
+    }))
+    persist({
+      ...data,
+      businesses: [biz, ...data.businesses],
+      branches: [br, ...data.branches],
+      users: [...data.users, owner],
+      categories: [...(data.categories || []), ...defaultCats]
+    })
+    setUserId(owner.id)
+    localStorage.setItem(SESSION_KEY, owner.id)
+    localStorage.setItem('mkp-last-login-' + owner.id, new Date().toISOString())
+    setBusinessId(bizId)
+    localStorage.setItem(BIZ_KEY, bizId)
+    setBranchId(brId)
+    localStorage.setItem(BRANCH_KEY, brId)
+    // a self-registered account has to own its cloud key from minute one,
+    // otherwise its public site and online orders land in a place it can't read
+    try {
+      const cfg = getCloudCfg()
+      if (cfg) {
+        try {
+          await cloudSignUpApi(email, input.password)
+        } catch {
+          await cloudSignInApi(email, input.password)
+        }
+        let tablesNow: Tables = { ...data, businesses: [biz, ...data.businesses], branches: [br, ...data.branches], users: [...data.users, owner], categories: [...(data.categories || []), ...defaultCats] }
+        let key = accountNumber
+        let res = null as Awaited<ReturnType<typeof syncNow>> | null
+        for (let attempt = 0; attempt < 3 && !res; attempt++) {
+          try {
+            res = await syncNow(tablesNow, bizId, key)
+          } catch (err) {
+            const msg = String((err as Error)?.message || err)
+            if (/need-join-code/i.test(msg)) {
+              // the number is already taken in the cloud (a shop whose first upload
+              // never landed leaves no row behind): take the next free one
+              key = 'MK-' + (Number(key.replace(/[^0-9]/g, '')) + 1)
+              tablesNow = {
+                ...tablesNow,
+                businesses: tablesNow.businesses.map((b) => (b.id === bizId ? { ...b, accountNumber: key } : b))
+              }
+              persist(tablesNow)
+              continue
+            }
+            if (/row-level security|42501/i.test(msg) && attempt < 2) {
+              // membership can be one step behind a fresh session: re-join, then retry
+              await joinWithCode(key, getClaimCode(key) || '').catch(() => false)
+              continue
+            }
+            throw err
+          }
+        }
+        if (!res) throw new Error('sync-failed')
+        // mark the cloud as live for this device: without it the dashboard keeps
+        // warning that sync was never set up, and later edits are never pushed
+        const ses = getCloudSession()
+        setCloudState((c) => ({
+          ...c,
+          configured: true,
+          email: ses?.email || email,
+          status: 'ok',
+          error: '',
+          lastSync: new Date().toISOString(),
+          synced: res.pushed,
+          joinCode: getClaimCode(key)
+        }))
+      }
+    } catch {
+      /* offline signup: the account still works locally, sync can be linked later */
+    }
+    return { ok: true }
+  }
+
+
+  const setBusinessModules: Ctx['setBusinessModules'] = (id, modules) => {
+    if (!user?.isPlatformOwner) return
+    persist({ ...data, businesses: data.businesses.map((b) => (b.id === id ? { ...b, modules } : b)) })
+  }
+
+  const setBusinessPlan: Ctx['setBusinessPlan'] = (id, plan) => {
+    if (!user?.isPlatformOwner) return
+    const def = data.platform?.plans.find((p) => p.id === plan)
+    persist({
+      ...data,
+      businesses: data.businesses.map((b) =>
+        b.id === id
+          ? {
+              ...b,
+              plan,
+              modules: def ? def.modules : b.modules,
+              maxBranches: def ? def.maxBranches : b.maxBranches,
+              maxUsers: def ? def.maxUsers : b.maxUsers,
+              maxBrands: def ? (def as never as { maxBrands?: number }).maxBrands || b.maxBrands : b.maxBrands
+            }
+          : b
+      )
+    })
+  }
+
+  const savePreset: Ctx['savePreset'] = (preset) => {
+    const exists = data.rolePresets.some((p) => p.id === preset.id)
+    persist({
+      ...data,
+      rolePresets: exists ? data.rolePresets.map((p) => (p.id === preset.id ? preset : p)) : [...data.rolePresets, preset]
+    })
+  }
+
+  const deletePreset: Ctx['deletePreset'] = (id) => {
+    persist({ ...data, rolePresets: data.rolePresets.filter((p) => p.id !== id) })
+  }
+
+  const setSubscription: Ctx['setSubscription'] = (id, start, end, plan) => {
+    if (!user?.isPlatformOwner) return
+    persist({
+      ...data,
+      businesses: data.businesses.map((b) =>
+        b.id === id ? { ...b, subscriptionStart: start, subscriptionEnd: end, active: true, ...(plan !== undefined ? { plan } : {}) } : b
+      )
+    })
+  }
+
+  const setTheme: Ctx['setTheme'] = (theme) => {
+    if (user) persist({ ...data, users: data.users.map((u) => (u.id === user.id ? { ...u, theme } : u)) })
+  }
+
+  const setLocale: Ctx['setLocale'] = (locale) => {
+    if (user)
+      persist({
+        ...data,
+        users: data.users.map((u) => (u.id === user.id ? { ...u, locale, localeExplicit: true } : u))
+      })
+  }
+
+  const setBusinessFlags: Ctx['setBusinessFlags'] = (id, flags) => {
+    persist({ ...data, businesses: data.businesses.map((b) => (b.id === id ? { ...b, ...flags } : b)) })
+  }
+
+  const persistMany: Ctx['persistMany'] = (patch) => {
+    persist({ ...data, ...patch })
+  }
+
+  const setBusinessLimits: Ctx['setBusinessLimits'] = (id, limits) => {
+    persist({ ...data, businesses: data.businesses.map((b) => (b.id === id ? { ...b, ...limits } : b)) })
+  }
+
+  const setBusinessLocales: Ctx['setBusinessLocales'] = (id, locales) => {
+    persist({ ...data, businesses: data.businesses.map((b) => (b.id === id ? { ...b, enabledLocales: locales } : b)) })
+  }
+
+  const setPlatformLocales: Ctx['setPlatformLocales'] = (locales) => {
+    persist({ ...data, platform: { ...data.platform, availableLocales: locales } })
+  }
+
+  const updatePlatform: Ctx['updatePlatform'] = (patch) => {
+    if (!user?.isPlatformOwner) return
+    persist({ ...data, platform: { ...data.platform, ...patch } })
+  }
+
+  /** Puts the site live for one business if it has something to show. */
+  const publishSiteIfReady = async (id: string): Promise<boolean> => {
+    const d = dataRef.current
+    const b = d.businesses.find((x) => x.id === id)
+    if (!b) return false
+    const hasMenu = d.products.some((p) => p.businessId === id && p.active)
+    if (!hasMenu) return false
+    const site = { delivery: true, pickup: true, deliveryFee: 0, minOrder: 0, showHours: true, ...(b.site || {}) }
+    persist({
+      ...d,
+      businesses: d.businesses.map((x) => (x.id === id ? { ...x, site: { ...site, published: true } } : x))
+    })
+    try {
+      const { setSitePublished } = await import('@/lib/public-site')
+      await setSitePublished(b.accountNumber, true)
+      return true
+    } catch {
+      /* the local flag is set: the next sync publishes it */
+      return false
+    }
+  }
+
+  const setBusinessActive: Ctx['setBusinessActive'] = (id, active) => {
+    if (!user?.isPlatformOwner) return
+    // switching an account on also takes it out of the "waiting for approval" queue
+    persist({
+      ...data,
+      businesses: data.businesses.map((b) =>
+        b.id === id ? { ...b, active, ...(active ? { approval: 'approved' as const } : {}) } : b
+      )
+    })
+    if (active) {
+      const biz = dataRef.current.businesses.find((b) => b.id === id)
+      void (async () => {
+        try {
+          const { platformSetActive, platformPublish } = await import('@/lib/public-site')
+          if (biz) {
+            await platformSetActive(biz.accountNumber, true)
+            await platformPublish(biz.accountNumber, true)
+          }
+        } catch {
+          /* the local change stands; cloud follows on the next sync */
+        }
+      })()
+      void publishSiteIfReady(id)
+    } else {
+      const biz = dataRef.current.businesses.find((b) => b.id === id)
+      if (biz) {
+        void (async () => {
+          try {
+            const { platformSetActive } = await import('@/lib/public-site')
+            await platformSetActive(biz.accountNumber, false)
+          } catch {
+            /* local only */
+          }
+        })()
+      }
+    }
+  }
+
+  const approveAndPublish: Ctx['approveAndPublish'] = async (id) => {
+    if (!user?.isPlatformOwner) return { ok: false, published: false }
+    const biz = dataRef.current.businesses.find((b) => b.id === id)
+    persist({
+      ...dataRef.current,
+      businesses: dataRef.current.businesses.map((b) =>
+        b.id === id ? { ...b, active: true, approval: 'approved' as const } : b
+      )
+    })
+    // the platform acts on the customer's own cloud copy, not just this device
+    let published = false
+    if (biz) {
+      try {
+        const { platformActivateAndPublish } = await import('@/lib/public-site')
+        const r = await platformActivateAndPublish(biz.accountNumber, biz.name)
+        published = r === 'activated-published'
+      } catch {
+        published = await publishSiteIfReady(id)
+      }
+    }
+    return { ok: true, published }
+  }
+
+  const approveAllPending: Ctx['approveAllPending'] = async () => {
+    if (!user?.isPlatformOwner) return { count: 0, published: 0 }
+    const waiting = dataRef.current.businesses.filter((b) => b.approval === 'pending')
+    if (!waiting.length) return { count: 0, published: 0 }
+    persist({
+      ...dataRef.current,
+      businesses: dataRef.current.businesses.map((b) =>
+        b.approval === 'pending' ? { ...b, active: true, approval: 'approved' as const } : b
+      )
+    })
+    let published = 0
+    for (const b of waiting) {
+      try {
+        const { platformActivateAndPublish } = await import('@/lib/public-site')
+        // eslint-disable-next-line no-await-in-loop
+        const r = await platformActivateAndPublish(b.accountNumber)
+        if (r === 'activated-published') published += 1
+      } catch {
+        /* offline: the local flag is already set and syncs later */
+      }
+    }
+    return { count: waiting.length, published }
+  }
+
+  const switchBranch = (id: string) => {
+    setBranchId(id)
+    localStorage.setItem(BRANCH_KEY, id)
+  }
+
+  const can: Ctx['can'] = (perm) => {
+    if (!user) return false
+    if (user.isPlatformOwner || user.role === 'owner') return true
+    return user.permissions.includes(perm)
+  }
+
+  const rows: Ctx['rows'] = <T extends { businessId?: string; id: string }>(table: TableName) => {
+    const all = (data[table] as unknown as T[]) || []
+    if (!business) return all
+    return all.filter((r) => !r.businessId || r.businessId === business.id)
+  }
+
+  /** Arabic labels so the audit log says what happened, not which table changed. */
+  const TABLE_LABEL: Record<string, string> = {
+    products: 'صنف',
+    branches: 'فرع',
+    businesses: 'بيانات النشاط',
+    users: 'مستخدم',
+    customers: 'عميل',
+    categories: 'تصنيف',
+    expenses: 'مصروف',
+    stockItems: 'مادة مخزون',
+    members: 'عضو',
+    plans: 'باقة',
+    coupons: 'كوبون',
+    tables: 'طاولة',
+    devices: 'جهاز',
+    reservations: 'حجز',
+    appointments: 'موعد',
+    sessions: 'جلسة',
+    shifts: 'وردية',
+    advances: 'سلفة',
+    payroll: 'مرتب'
+  }
+  const label = (table: string, row?: { name?: string; number?: number }) =>
+    `${TABLE_LABEL[table] || table}${row?.name ? ': ' + row.name : row?.number ? ' #' + row.number : ''}`
+
+  /** رتبة الدور — ممنوع حد يدي دور أعلى من دوره أو صلاحية مش عنده */
+  const ROLE_RANK: Record<string, number> = { owner: 3, manager: 2, cashier: 1, staff: 0 }
+  const mayGrantUser = (candidate: { role?: string; permissions?: string[]; isPlatformOwner?: boolean }) => {
+    if (!user) return false
+    if (user.isPlatformOwner || user.role === 'owner') return true
+    if (candidate.isPlatformOwner) return false
+    const mine = ROLE_RANK[user.role] ?? 0
+    const theirs = ROLE_RANK[candidate.role || 'staff'] ?? 0
+    if (theirs > mine) return false
+    return (candidate.permissions || []).every((p) => user.permissions.includes(p as never))
+  }
+
+  const insert: Ctx['insert'] = (table, row) => {
+    // تصعيد صلاحيات: حد يضيف مستخدم بصلاحيات أكبر من صلاحياته = رفض
+    if (table === 'users' && !mayGrantUser(row as { role?: string; permissions?: string[] })) {
+      audit('رفض إضافة مستخدم — صلاحيات أعلى من صلاحيات المنشئ', String((row as { email?: string }).email || ''))
+      return
+    }
+    const live = dataRef.current
+    // a browser that saved data before a table existed has no key for it: never spread undefined
+    const all = (live[table] as unknown as { id: string }[] | undefined) || []
+    audit('إضافة ' + label(table, row as { name?: string; number?: number }), String((row as { id: string }).id))
+    persist({ ...live, [table]: [row, ...all] } as Tables)
+  }
+
+  const update: Ctx['update'] = (table, id, patch) => {
+    if (table === 'users') {
+      const target = dataRef.current.users.find((u) => u.id === id)
+      const merged = { ...(target || {}), ...(patch as Record<string, unknown>) }
+      if (!mayGrantUser(merged as { role?: string; permissions?: string[] })) {
+        audit('رفض تعديل مستخدم — صلاحيات أعلى من صلاحيات المنشئ', String((merged as { email?: string }).email || ''))
+        return
+      }
+    }
+    const live = dataRef.current
+    const all = (live[table] as unknown as { id: string }[] | undefined) || []
+    const row = all.find((r) => r.id === id) as { name?: string; number?: number } | undefined
+    audit('تعديل ' + label(table, row), String(id))
+    persist({ ...live, [table]: all.map((r) => (r.id === id ? { ...r, ...patch } : r)) } as Tables)
+  }
+
+  /** Manager PIN: hashed locally, verified on the server too when cloud is on. */
+  const pinKey = (uid?: string) => `mkp-pin-${business?.accountNumber || 'x'}-${uid || userId || 'x'}`
+
+  const hashPin = async (pin: string) => {
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`mkp:${pin}`))
+    return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('')
+  }
+
+  const setStaffPin = async (pin: string): Promise<{ ok: boolean; error?: string }> => {
+    if (!/^[0-9]{4,8}$/.test(pin)) return { ok: false, error: 'PIN لازم يكون من 4 لـ 8 أرقام' }
+    if (typeof window === 'undefined') return { ok: false }
+    localStorage.setItem(pinKey(), await hashPin(pin))
+    // keep the server copy in sync when cloud sync is configured
+    if (getCloudCfg() && getCloudSession() && business) {
+      try {
+        const s = getCloudSession() as { user?: { id?: string } }
+        const uid = s?.user?.id
+        if (uid) {
+          const res = await fetch(`${getCloudCfg()!.url}/rest/v1/rpc/set_staff_pin`, {
+            method: 'POST',
+            headers: { apikey: getCloudCfg()!.key, Authorization: `Bearer ${getCloudSession()!.access_token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ p_cloud_key: business.accountNumber, p_user_id: uid, p_pin: pin })
+          })
+          // 335: PIN محلي بس = PIN مش موجود على أي جهاز تاني. لازم نقول للمستخدم
+          if (!res.ok) {
+            const body = await res.text().catch(() => '')
+            audit('ضبط PIN مدير', 'PIN', 'PIN اتحفظ على الجهاز بس — السيرفر رفض: ' + res.status + ' ' + body.slice(0, 120))
+            return { ok: false, error: 'PIN اتحفظ على الجهاز ده بس — السيرفر رفضه (' + res.status + '). كلّم مالك النشاط يظبطه من حسابه.' }
+          }
+        }
+      } catch {
+        return { ok: false, error: 'PIN اتحفظ على الجهاز ده بس — مفيش اتصال بالسيرفر. جرّب تظبطه تاني والنت شغال.' }
+      }
+    }
+    audit('ضبط PIN مدير', 'PIN', 'تم تحديث PIN الاعتماد')
+    return { ok: true }
+  }
+
+  const hasStaffPin = () => (typeof window !== 'undefined' ? !!localStorage.getItem(pinKey()) : false)
+
+  /** مين اعتمد؟ اسم المعتمِد من PIN مدير أو باسورده — بيتسجل على الفاتورة. */
+  const lastApprover = { name: '' }
+  const checkManagerWho = async (secret: string): Promise<string | null> => {
+    const ok = await checkManager(secret)
+    return ok ? lastApprover.name || 'اعتماد مدير' : null
+  }
+
+  /** A manager must approve voids/refunds: their PIN if set, otherwise their password. */
+  const checkManager = async (secret: string): Promise<boolean> => {
+    if (typeof window === 'undefined') return false
+    const stored = localStorage.getItem(pinKey())
+    // a PIN that happens to be set must not close the password route: a manager
+    // who forgot their PIN still has to be able to approve a refund
+    if (stored && (await hashPin(secret.trim())) === stored) {
+      const mePin = data.users.find((u) => u.id === userId)
+      lastApprover.name = mePin?.name || ''
+      return true
+    }
+    // 335: الـPIN متخزن على الجهاز بس، فجهاز تاني مش هيعرفه — بنسأل السيرفر
+    const cfg = getCloudCfg()
+    const ses = getCloudSession()
+    if (cfg && ses && business && /^[0-9]{4,8}$/.test(secret.trim())) {
+      try {
+        const res = await fetch(`${cfg.url}/rest/v1/rpc/verify_staff_pin`, {
+          method: 'POST',
+          headers: { apikey: cfg.key, Authorization: `Bearer ${ses.access_token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ p_cloud_key: business.accountNumber, p_pin: secret.trim() })
+        })
+        if (res.ok) {
+          // 335: الدالة بترجع إيميل المعتمِد (أو uid) لو الـPIN بتاع مدير في النشاط
+          const who = await res.json().catch(() => null)
+          if (typeof who === 'string' && who) {
+            const match = data.users.find((u) => (u.email || '').toLowerCase() === who.toLowerCase())
+            lastApprover.name = match?.name || who
+            return true
+          }
+        }
+      } catch {
+        /* offline: fall through to the password route */
+      }
+    }
+    // any owner or manager of this business can approve, not only the signed-in user
+    const me = data.users.find((u) => u.id === userId)
+    if (!me) return false
+    const bosses = data.users.filter(
+      (u) =>
+        u.active &&
+        (u.isPlatformOwner ||
+          u.role === 'owner' ||
+          (u.role === 'manager' && u.businessIds.includes(business?.id || ''))) &&
+        (!u.businessIds.length || u.businessIds.includes(business?.id || ''))
+    )
+    const typed = secret.trim()
+    for (const b of bosses) {
+      if (await verifyPassword(typed, b.passwordHash || b.password)) {
+        lastApprover.name = b.name
+        return true
+      }
+    }
+    return false
+  }
+
+  /**
+   * مفيش باسورد يفضل نص صريح على الجهاز: أي صف قديم بيتحول لهاش بمجرد ما
+   * المتصفح يقدر (crypto.subtle). بيشتغل مرة على التحميل ومرة بعد أي إضافة
+   * مستخدم جديدة.
+   */
+  /**
+   * أمان: الحساب المزروع القديم كان بباسورد معروف من الكود (`King@2026`).
+   * مش بنحذف أي بيانات — بنعلّم الحساب إنه لازم يغيّر الباسورد قبل أي شغل،
+   * والتحقق بيشتغل على النص الصريح أو على الهاش (قبل ما الهاش يتكتب).
+   */
+  const markLegacyDefaultPasswords = async () => {
+    if (isDemo()) return 0
+    const live = dataRef.current
+    let n = 0
+    const nextUsers = [] as typeof live.users
+    for (const u of live.users) {
+      const known = (u.email || '').toLowerCase() === 'minafoodics@gmail.com'
+      if (!known || u.mustChangePassword) {
+        nextUsers.push(u)
+        continue
+      }
+      const stillDefault =
+        u.password === 'King@2026' || (!!u.passwordHash && (await verifyPassword('King@2026', u.passwordHash)))
+      if (stillDefault) n++
+      nextUsers.push(stillDefault ? { ...u, mustChangePassword: true } : u)
+    }
+    if (n) persist({ ...live, users: nextUsers })
+    return n
+  }
+
+  const migratePasswords = async () => {
+    const live = dataRef.current
+    const pending = live.users.filter((u) => needsHashing(u as never))
+    if (!pending.length) return 0
+    const hashes = new Map<string, string>()
+    for (const u of pending) hashes.set(u.id, await hashPassword(u.password as string))
+    const next: Tables = {
+      ...dataRef.current,
+      users: dataRef.current.users.map((u) => (hashes.has(u.id) ? { ...u, passwordHash: hashes.get(u.id), password: undefined } : u))
+    }
+    persist(next)
+    return pending.length
+  }
+
+  // أمان: علّم حساب الباسورد الافتراضي القديم قبل أي هاش، عشان شاشة التغيير الإجبارية
+  const legacyFlagDone = useRef(false)
+  useEffect(() => {
+    if (legacyFlagDone.current || !data.users.length) return
+    legacyFlagDone.current = true
+    void markLegacyDefaultPasswords()
+  }, [data.users.length])
+
+  const hashSweepDone = useRef(0)
+  useEffect(() => {
+    if (!data.users.length) return
+    const pending = data.users.filter((u) => needsHashing(u as never)).length
+    if (!pending || hashSweepDone.current === pending) return
+    hashSweepDone.current = pending
+    void migratePasswords()
+  }, [data.users.length])
+
+  const audit = (action: string, target: string, extra?: string) => {
+    if (typeof window === 'undefined') return
+    const live = dataRef.current
+    const me = live.users.find((u) => u.id === userId)
+    const who = me ? `${me.name} (${me.email})` : '—'
+    const at = new Date().toISOString()
+    try {
+      // 349: السجل بيتزامن مع السحابة — مش localStorage بس، عشان أي مدير
+      // يفتح من جهاز تاني يشوف مين عمل إيه
+      const bizId = business?.id || me?.businessIds?.[0]
+      if (bizId) {
+        const row = {
+          id: 'aud-' + at.replace(/[^0-9]/g, '') + '-' + Math.random().toString(36).slice(2, 7),
+          businessId: bizId,
+          at,
+          who,
+          action,
+          target,
+          extra
+        }
+        const rows = [row, ...(live.auditLog || [])].slice(0, 500)
+        persist({ ...live, auditLog: rows })
+      }
+    } catch {
+      /* offline: النسخة المحلية تحت */
+    }
+    try {
+      const raw = localStorage.getItem('mkp-audit')
+      const list = raw ? (JSON.parse(raw) as { at: string; who: string; action: string; target: string; extra?: string }[]) : []
+      list.unshift({ at, who, action, target, extra })
+      localStorage.setItem('mkp-audit', JSON.stringify(list.slice(0, 300)))
+    } catch {
+      /* ignore */
+    }
+  }
+
+  const deleteBusinessAccount: Ctx['deleteBusinessAccount'] = (id) => {
+    const live = dataRef.current
+    const next = { ...live } as unknown as Record<string, unknown>
+    const removedUsers = live.users.filter(
+      (u) => !u.isPlatformOwner && (u.businessIds || []).length > 0 && (u.businessIds || []).every((b) => b === id)
+    )
+    Object.keys(next).forEach((table) => {
+      const rows = next[table]
+      if (!Array.isArray(rows)) return
+      next[table] = rows.filter((row) => {
+        const r = row as { id?: string; businessId?: string }
+        if (table === 'businesses') return r.id !== id
+        if (table === 'users') return !removedUsers.some((u) => u.id === r.id)
+        return r.businessId !== id
+      })
+    })
+    audit('حذف حساب نهائيًا', `businesses:${id}`, `${removedUsers.length} مستخدم`)
+    persist(next as unknown as Tables)
+  }
+
+  const remove: Ctx['remove'] = (table, id) => {
+    const all = (data[table] as unknown as { id: string }[] | undefined) || []
+    const row = all.find((r) => r.id === id) as { name?: string; number?: number } | undefined
+    // 375: الحذف اليدوي بس هو اللي بيترفع للسيرفر — بنسجله كـtombstone
+    markDeleted(String(table), String(id))
+    audit('حذف', `${table}:${row?.name || row?.number || id}`)
+    persist({ ...data, [table]: all.filter((r) => r.id !== id) } as Tables)
+  }
+
+  // ---- sales ----
+  /** Each branch keeps its own invoice sequence, starting from its own number. */
+  const nextSaleNumber = (branchId?: string) => {
+    const live = dataRef.current
+    const bid = branchId || branch?.id
+    const start = Math.max(1, Number(live.branches.find((b) => b.id === bid)?.invoiceStart) || 1001)
+    const nums = live.sales.filter((s) => s.businessId === business?.id).map((s) => s.number)
+    return (nums.length ? Math.max(...nums, start - 1) : start - 1) + 1
+  }
+
+  const computeTotals = (lines: CartLine[], discountType: CheckoutInput['discountType'], discountValue: number, tip: number) => {
+    const linesTotal = sum(lines.map((l) => (l.price + sum(l.mods.map((m) => m.price))) * l.qty))
+    const t = cartTotals({
+      linesTotal,
+      discountType: discountType === 'percent' || discountType === 'fixed' ? discountType : null,
+      discountValue,
+      tip,
+      taxRate: business?.taxRate || 0,
+      taxMode: taxModeOf(business)
+    })
+    return { subtotal: t.subtotal, discount: t.discount, tax: t.tax, total: t.total }
+  }
+
+  const checkout: Ctx['checkout'] = (input) => {
+    if (!business || !user) throw new Error('no session')
+    // 366: التجربة خلصت؟ البيع بيتقفل — الشاشات بتفضل مفتوحة للعرض بس
+    if (!user.isPlatformOwner && !isDemo() && sellingBlocked(business)) {
+      throw new Error('تجربتك خلصت — كمّل الاشتراك عشان تكمّل بيع')
+    }
+    const { subtotal, discount, tax, total } = computeTotals(input.lines, input.discountType, input.discountValue, input.tip)
+    const table = input.tableId ? data.tables.find((t) => t.id === input.tableId) : undefined
+    const customer = input.customerId ? data.customers.find((c) => c.id === input.customerId) : undefined
+    const sale: Sale = {
+      id: uid('sale'),
+      businessId: business.id,
+      branchId: input.branchId || branch?.id,
+      number: nextSaleNumber(branch?.id),
+      at: new Date().toISOString(),
+      lines: input.lines,
+      subtotal,
+      discount,
+      discountType: input.discountType,
+      discountValue: input.discountValue,
+      couponCode: input.couponCode,
+      tax,
+      tip: input.tip,
+      total,
+      orderType: input.orderType,
+      payments: input.payments,
+      staffId: user.id,
+      staffName: user.name,
+      customerId: customer?.id,
+      customerName: customer?.name,
+      tableId: table?.id,
+      tableName: table?.name,
+      note: input.note,
+      status: input.status || 'paid',
+      refundedAmount: 0,
+      source: input.source || 'pos',
+      synced: online,
+      shiftId: currentShift()?.id,
+      createdAt: new Date().toISOString()
+    }
+
+    // ---- الولاء: النقطة ليها قيمة، وممنوع صرف أكتر من الرصيد أو أكتر من سقف النسبة.
+    // أي جزء من دفع «نقاط» فوق المسموح مايتسجلش كدفع — الفاتورة تفضل ناقصة بدل ما تبقى فلوس وهمية.
+    const loy = loyaltyOf(business)
+    const pointsAsked = Math.round(sum(sale.payments.filter((p) => p.method === 'points').map((p) => p.amount)) * 100) / 100
+    let pointsUsed = 0
+    let pointsPaidAmount = 0
+    if (pointsAsked > 0 && customer) {
+      const allowed = Math.min(pointsAsked, maxRedeemAmount(customer, sale.total, loy))
+      pointsUsed = Math.min(customer.points, pointsForAmount(allowed, loy))
+      pointsPaidAmount = Math.min(allowed, pointsValue(pointsUsed, loy))
+      let left = pointsPaidAmount
+      sale.payments = sale.payments.flatMap((pm) => {
+        if (pm.method !== 'points') return [pm]
+        const take = Math.round(Math.min(pm.amount, left) * 100) / 100
+        left = Math.round((left - take) * 100) / 100
+        return take > 0.009 ? [{ ...pm, amount: take }] : []
+      })
+    }
+    const earnedPoints = customer ? pointsEarned(Math.max(0, sale.total - pointsPaidAmount), loy) : 0
+    const pointsRows: PointsTxn[] = customer
+      ? [
+          ...(pointsUsed > 0
+            ? [
+                {
+                  id: uid('pt'),
+                  businessId: business.id,
+                  customerId: customer.id,
+                  at: sale.at,
+                  kind: 'redeem' as const,
+                  points: -pointsUsed,
+                  balanceAfter: Math.max(0, customer.points - pointsUsed),
+                  saleId: sale.id,
+                  saleNumber: sale.number,
+                  note: 'دفع جزء من الفاتورة بالنقاط',
+                  staffName: user.name
+                }
+              ]
+            : []),
+          ...(earnedPoints > 0
+            ? [
+                {
+                  id: uid('pt'),
+                  businessId: business.id,
+                  customerId: customer.id,
+                  at: sale.at,
+                  kind: 'earn' as const,
+                  points: earnedPoints,
+                  balanceAfter: Math.max(0, customer.points - pointsUsed + earnedPoints),
+                  saleId: sale.id,
+                  saleNumber: sale.number,
+                  staffName: user.name
+                }
+              ]
+            : [])
+        ]
+      : []
+
+    const nextProducts = [...data.products]
+    const nextStockItems = [...data.stockItems]
+    const moves: Tables['stockMoves'] = []
+    if (sale.status === 'paid') {
+      // deduct recipe ingredients (raw stock) for every sold line
+      for (const line of input.lines) {
+        const recipe = data.recipes.filter((r) => r.ownerType === 'product' && r.ownerId === line.productId)
+        for (const rl of recipe) {
+          const i = nextStockItems.findIndex((x) => x.id === rl.stockItemId)
+          if (i < 0) continue
+          const used = rl.qty * line.qty
+          nextStockItems[i] = { ...nextStockItems[i], qty: Math.round((nextStockItems[i].qty - used) * 1000) / 1000 }
+          moves.push({
+            id: uid('mv'),
+            businessId: business.id,
+            productId: rl.stockItemId,
+            itemId: rl.stockItemId,
+            productName: nextStockItems[i].name,
+            type: 'sale',
+            qty: -used,
+            at: sale.at,
+            staffName: user.name,
+            refId: sale.id
+          })
+        }
+      }
+      for (const line of input.lines) {
+        const idx = nextProducts.findIndex((p) => p.id === line.productId)
+        if (idx >= 0 && nextProducts[idx].trackStock) {
+          const soldFrom = input.branchId || branchId || branch?.id
+          const bs = nextProducts[idx].branchStock
+          nextProducts[idx] = {
+            ...nextProducts[idx],
+            stock: nextProducts[idx].stock - line.qty,
+            branchStock: soldFrom
+              ? { ...(bs || {}), [soldFrom]: Math.max(0, (bs?.[soldFrom] ?? nextProducts[idx].stock) - line.qty) }
+              : bs
+          }
+          moves.push({
+            id: uid('mv'),
+            businessId: business.id,
+            productId: line.productId,
+            productName: line.name,
+            type: 'sale',
+            qty: -line.qty,
+            at: sale.at,
+            staffName: user.name,
+            refId: sale.id
+          })
+        }
+      }
+    }
+
+    const nextTables =
+      sale.status === 'paid' && table
+        ? data.tables.map((t) => (t.id === table.id ? { ...t, status: 'free' as const, saleId: undefined, seatedAt: undefined } : t))
+        : data.tables
+
+    const nextCustomers =
+      sale.status === 'paid' && customer
+        ? data.customers.map((c) =>
+            c.id === customer.id
+              ? {
+                  ...c,
+                  visits: c.visits + 1,
+                  totalSpent: Math.round((c.totalSpent + sale.total) * 100) / 100,
+                  lastVisit: sale.at,
+                  // النقاط: الرصيد بينقص بقيمة اللي اتصرف، وبيكسب على المبلغ المدفوع فعلًا (مش على جزء النقاط)
+                  points: Math.max(0, c.points + earnedPoints - pointsUsed)
+                }
+              : c
+          )
+        : data.customers
+
+    const nextCoupons = input.couponCode
+      ? data.coupons.map((c) => (c.code === input.couponCode ? { ...c, usedCount: c.usedCount + 1 } : c))
+      : data.coupons
+
+    persist({
+      ...data,
+      sales: [sale, ...data.sales],
+      products: nextProducts,
+      stockItems: nextStockItems,
+      stockMoves: [...moves, ...data.stockMoves],
+      tables: nextTables,
+      customers: nextCustomers,
+      coupons: nextCoupons,
+      pointsTxns: [...pointsRows, ...(data.pointsTxns || [])]
+    })
+
+    if (!online && sale.status === 'paid') {
+      outboxAdd({ type: 'sale', refId: sale.id, at: sale.at, tries: 0 }).then(async () => {
+        setPendingCount((await outboxList()).length)
+      })
+    }
+    // 359 (ETA): الإيصال بيتحفظ في طابور محلي — **مفيش أي شبكة على مسار البيع**،
+    // ومفيش مفاتيح؟ الطابور بيمسك والبيع بيكمل عادي.
+    if (sale.status === 'paid') {
+      void (async () => {
+        try {
+          const brId = sale.branchId || branch?.id || 'main'
+          // 379: الفاتورة الإلكترونية محتاجة بيانات ضريبية — غيابها بيوقف
+          // **الإرسال للضرائب** بس، والبيع بيتم عادي ومسجل.
+          const hasTax = !!((business as { taxNumber?: string })?.taxNumber || '').trim()
+          const exemptTax = !!((business as { taxExemptCert?: string })?.taxExemptCert || '').trim()
+          if (!hasTax && !exemptTax) {
+            localStorage.setItem(
+              'mkp-eta-last-error',
+              'الفاتورة الإلكترونية محتاجة الرقم الضريبي أو شهادة الإعفاء — البيعة اتحفظت والبيع شغال عادي'
+            )
+            // 379: تنبيه مرة واحدة بس — مش كل فاتورة ولا كل فتحة
+            const live = dataRef.current
+            const already = (live.alerts || []).some(
+              (a) => a.businessId === business?.id && a.title === 'الفاتورة الإلكترونية محتاجة بيانات ضريبية'
+            )
+            if (!already) {
+              persist({
+                ...live,
+                alerts: [
+                  {
+                    id: uid('alr'),
+                    businessId: business?.id || '',
+                    kind: 'system',
+                    title: 'الفاتورة الإلكترونية محتاجة بيانات ضريبية',
+                    body: 'البيع شغال عادي، لكن الإرسال للضرائب متوقف لحد ما تحط الرقم الضريبي أو شهادة الإعفاء من الإعدادات.',
+                    at: new Date().toISOString(),
+                    read: false
+                  },
+                  ...(live.alerts || [])
+                ]
+              } as Tables)
+            }
+            return
+          }
+          const doc = await buildReceipt({
+            sale,
+            business,
+            cfg: business?.eta,
+            branchCode: branch?.id || brId,
+            receiptNumber: etaNextNumber(brId),
+            previousUUID: etaPrevUuid(brId)
+          })
+          etaEnqueue({ branchId: brId, uuid: doc.uuid, receiptNumber: doc.receiptNumber, doc })
+          void etaDrain(business?.eta)
+        } catch (e) {
+          // ETA عمرها ما توقف بيع — بس بنسجل سبب الفشل عشان يبان
+          try {
+            localStorage.setItem('mkp-eta-last-error', String((e as Error)?.message || e).slice(0, 300))
+          } catch {
+            /* ignore */
+          }
+        }
+      })()
+    }
+    return sale
+  }
+
+  /** تغيير باسورد المستخدم الحالي — بيستخدم في شاشة التغيير الإجبارية كمان */
+  const changeOwnPassword = async (newPassword: string): Promise<{ ok: boolean; error?: string }> => {
+    const cur = dataRef.current
+    const me = cur.users.find((u) => u.id === userId)
+    if (!me) return { ok: false, error: 'مفيش مستخدم' }
+    if (!checkPassword(newPassword).ok) return { ok: false, error: 'weak' }
+    const hash = await hashPassword(newPassword)
+    const next = cur.users.map((u) => (u.id === me.id ? { ...u, passwordHash: hash, password: undefined, mustChangePassword: false } : u))
+    persist({ ...cur, users: next })
+    audit('تغيير باسورد', me.email)
+    return { ok: true }
+  }
+
+  const refundSale: Ctx['refundSale'] = (saleId, reason, amount, approvedBy) => {
+    // صلاحية الاسترجاع: الحارس في الـstore كمان، مش الزر بس.
+    // 335: كاشير معاه اعتماد مدير (PIN) مسموح — والاعتماد بيتسجل على الفاتورة.
+    if (!can('refunds') && !approvedBy) return
+    const sale = data.sales.find((s) => s.id === saleId)
+    if (!sale) return
+    const me = data.users.find((u) => u.id === userId)
+    const who = me ? `${me.name} (${me.email})` : '—'
+    audit('استرجاع فاتورة', `#${sale.number}`, reason || 'من غير سبب')
+    // استرجاع جزئي: المبلغ بيتسجل زي ما هو، والحالة «مسترجع جزئيًا» لو أقل من الفاتورة
+    const asked = amount === undefined ? sale.total : Number(amount)
+    // مبلغ غير صالح = مفيش استرجاع: مفيش clamp صامت لفلوس
+    if (!Number.isFinite(asked) || asked <= 0 || asked > sale.total + 0.005) return
+    const refundAmount = Math.round(asked * 100) / 100
+    const trail = {
+      refundedBy: approvedBy ? approvedBy + ' (اعتماد مدير)' : who,
+      refundedAt: new Date().toISOString(),
+      voidReason: reason || sale.voidReason,
+      refundReason: reason || '',
+      refundedAmount: refundAmount
+    }
+    const nextProducts = data.products.map((p) => {
+      const line = sale.lines.find((l) => l.productId === p.id)
+      if (!line || !p.trackStock) return p
+      return { ...p, stock: p.stock + line.qty }
+    })
+    // عكس النقاط: اللي العميل كسبه على الفاتورة دي بيرجع بنسبة المبلغ المسترجع
+    const cust = data.customers.find((c) => c.id === sale.customerId)
+    const earnRow = (data.pointsTxns || []).find((t) => t.saleId === sale.id && t.kind === 'earn' && t.points > 0)
+    const reversePoints =
+      cust && earnRow && sale.total > 0 ? Math.min(cust.points, Math.round(earnRow.points * (refundAmount / sale.total))) : 0
+    const reverseRow: PointsTxn | null =
+      cust && reversePoints > 0
+        ? {
+            id: uid('pt'),
+            businessId: business?.id || sale.businessId,
+            customerId: cust.id,
+            at: new Date().toISOString(),
+            kind: 'reverse',
+            points: -reversePoints,
+            balanceAfter: Math.max(0, cust.points - reversePoints),
+            saleId: sale.id,
+            saleNumber: sale.number,
+            note: 'عكس نقاط بعد استرجاع',
+            staffName: user?.name
+          }
+        : null
+    persist({
+      ...data,
+      products: nextProducts,
+      sales: data.sales.map((s) =>
+        s.id === saleId
+          ? {
+              ...s,
+              // 351: الاسترجاع الجزئي مايغيّرش حالة الدفع — الفاتورة تفضل
+              // «مدفوعة»/«مدفوعة جزئيًا» والمرتجع ليه حالته الخاصة
+              status: refundAmount >= s.total ? 'refunded' : s.status === 'refunded' ? 'refunded' : s.status,
+              refundStatus: refundAmount >= s.total ? 'refunded' : 'partially_refunded',
+              refundedAmount: refundAmount,
+              refundReason: reason || s.note,
+              ...trail
+            }
+          : s
+      ),
+      customers: data.customers.map((c) =>
+        c.id === sale.customerId
+          ? {
+              ...c,
+              totalSpent: Math.max(0, Math.round((c.totalSpent - sale.total) * 100) / 100),
+              points: Math.max(0, c.points - reversePoints)
+            }
+          : c
+      ),
+      pointsTxns: reverseRow ? [reverseRow, ...(data.pointsTxns || [])] : data.pointsTxns
+    })
+  }
+
+  const voidSale: Ctx['voidSale'] = (saleId, reason, approvedBy) => {
+    if (!can('refunds') && !approvedBy) return
+    const sale = data.sales.find((s) => s.id === saleId)
+    if (!sale) return
+    const me = data.users.find((u) => u.id === userId)
+    const who = me ? `${me.name} (${me.email})` : '—'
+    audit('إلغاء فاتورة', `#${sale.number}`, reason || 'من غير سبب')
+    persist({
+      ...data,
+      products: data.products.map((p) => {
+        const line = sale.lines.find((l) => l.productId === p.id)
+        return line && p.trackStock ? { ...p, stock: p.stock + line.qty } : p
+      }),
+      sales: data.sales.map((s) =>
+        s.id === saleId
+          ? { ...s, status: 'void', refundedAmount: 0, voidReason: reason || '', voidedBy: who, voidedAt: new Date().toISOString() }
+          : s
+      )
+    })
+  }
+
+  const resumeHeld: Ctx['resumeHeld'] = (saleId) => {
+    // callers read the held sale themselves; this removes it after resuming
+    persist({ ...data, sales: data.sales.filter((s) => s.id !== saleId) })
+  }
+  const deleteHeld = resumeHeld
+
+  // ---- shifts ----
+  const currentShift = () => {
+    if (!user) return null
+    const live = dataRef.current
+    const own = live.shifts.find((s) => s.businessId === business?.id && s.staffId === user.id && s.status === 'open')
+    if (own) return own
+    // a drawer already open on this branch is the drawer the cashier sells into,
+    // even when a colleague opened it
+    return (
+      live.shifts.find(
+        (s) => s.businessId === business?.id && s.status === 'open' && (!branch?.id || !s.branchId || s.branchId === branch.id)
+      ) || null
+    )
+  }
+
+  const openShift: Ctx['openShift'] = (openingCash, note) => {
+    if (!business || !user) return
+    const shift: Tables['shifts'][number] = {
+      id: uid('shift'),
+      businessId: business.id,
+      branchId: branch?.id,
+      staffId: user.id,
+      staffName: user.name,
+      openedAt: new Date().toISOString(),
+      openingCash,
+      note,
+      status: 'open'
+    }
+    audit('فتح وردية', shift.id, `نقدية بداية ${openingCash}`)
+    persist({ ...data, shifts: [shift, ...data.shifts] })
+  }
+
+  const closeShift: Ctx['closeShift'] = (closingCash, note) => {
+    const shift = currentShift()
+    if (!shift) return
+    // 362: نفس دالة المتوقع اللي الديالوج بيعرضها — ممنوع رقمين مختلفين لنفس الوردية
+    const expected = expectedCashOf(shift, data.sales)
+    persist({
+      ...data,
+      shifts: data.shifts.map((s) =>
+        s.id === shift.id
+          ? { ...s, closedAt: new Date().toISOString(), closingCash, expectedCash: Math.round(expected * 100) / 100, difference: Math.round((closingCash - expected) * 100) / 100, note: note || s.note, status: 'closed' }
+          : s
+      )
+    })
+    audit('تقفيل وردية', shift.id, `متوقع ${expected} · معدود ${closingCash} · فرق ${Math.round((closingCash - expected) * 100) / 100}`)
+  }
+
+  // ---- inventory ----
+  const adjustStock: Ctx['adjustStock'] = (productId, type, qty, reason) => {
+    const p = data.products.find((x) => x.id === productId)
+    if (!p || !business || !user) return
+    const delta = type === 'adjust' ? qty - p.stock : type === 'in' ? qty : -qty
+    persist({
+      ...data,
+      products: data.products.map((x) =>
+        x.id === productId
+          ? {
+              ...x,
+              stock: Math.max(0, x.stock + delta),
+              // الرصيد بيتحرك على فرع الحركة، والإجمالي القديم بيتحدّث معاه
+              branchStock: withBranchDelta(seedMap(x.branchStock, x.stock, branch?.id, null, data.branches.find((b) => b.businessId === x.businessId)?.id), branch?.id || '', delta),
+              trackStock: true
+            }
+          : x
+      ),
+      stockMoves: [
+        {
+          id: uid('mv'),
+          businessId: business.id,
+          productId,
+          productName: p.name,
+          type,
+          qty: delta,
+          reason,
+          at: new Date().toISOString(),
+          staffName: user.name
+        },
+        ...data.stockMoves
+      ]
+    })
+  }
+
+  const transferStock: Ctx['transferStock'] = ({ fromBranchId, toBranchId, lines }) => {
+    if (!business || !user) return { ok: false, error: 'no-business' }
+    if (fromBranchId === toBranchId) return { ok: false, error: 'same-branch' }
+    const clean = lines.filter((l) => l.productId && l.qty > 0)
+    if (!clean.length) return { ok: false, error: 'no-lines' }
+    // the source must actually hold the quantity before anything moves
+    for (const l of clean) {
+      const p = data.products.find((x) => x.id === l.productId)
+      if (!p) return { ok: false, error: 'missing-item' }
+      const have = p.branchStock?.[fromBranchId] ?? p.stock
+      if (have + 0.0001 < l.qty) return { ok: false, error: `short:${p.name}` }
+    }
+    const transferId = uid('tr')
+    const at = new Date().toISOString()
+    const products = data.products.map((p) => {
+      const line = clean.find((l) => l.productId === p.id)
+      if (!line) return p
+      const bs = { ...(p.branchStock || {}) }
+      const have = bs[fromBranchId] ?? p.stock
+      bs[fromBranchId] = Math.max(0, have - line.qty)
+      bs[toBranchId] = Math.round(((bs[toBranchId] ?? 0) + line.qty) * 1000) / 1000
+      return { ...p, branchStock: bs, trackStock: true }
+    })
+    const moves = clean.flatMap((l) => {
+      const p = data.products.find((x) => x.id === l.productId)!
+      return [
+        {
+          id: uid('mv'),
+          businessId: business.id,
+          branchId: fromBranchId,
+          fromBranchId,
+          toBranchId,
+          productId: p.id,
+          productName: p.name,
+          type: 'transfer' as const,
+          qty: -l.qty,
+          reason: 'transfer',
+          at,
+          staffName: user.name,
+          refId: transferId
+        },
+        {
+          id: uid('mv'),
+          businessId: business.id,
+          branchId: toBranchId,
+          fromBranchId,
+          toBranchId,
+          productId: p.id,
+          productName: p.name,
+          type: 'transfer' as const,
+          qty: l.qty,
+          reason: 'transfer',
+          at,
+          staffName: user.name,
+          refId: transferId
+        }
+      ]
+    })
+    // 322: التحويل بيعمل قيدين — بين الفروع في الاتجاهين، فمفيش فرع بياخد
+    // أو يخسر مخزون في الدفاتر من غير طرف مقابل
+    const transferValue =
+      Math.round(
+        clean.reduce((a, l) => {
+          const p = data.products.find((x) => x.id === l.productId)
+          return a + l.qty * (Number(p?.cost) || 0)
+        }, 0) * 100
+      ) / 100
+    const entries =
+      transferValue > 0
+        ? [
+            {
+              id: uid('man'),
+              businessId: business.id,
+              branchId: fromBranchId,
+              at,
+              desc: `تحويل مخزون لفرع تاني (#${transferId.slice(-4)})`,
+              ref: transferId,
+              lines: [
+                { code: '1250', debit: transferValue, credit: 0 },
+                { code: '1200', debit: 0, credit: transferValue }
+              ],
+              createdAt: at
+            },
+            {
+              id: uid('man'),
+              businessId: business.id,
+              branchId: toBranchId,
+              at,
+              desc: `تحويل مخزون من فرع تاني (#${transferId.slice(-4)})`,
+              ref: transferId,
+              lines: [
+                { code: '1200', debit: transferValue, credit: 0 },
+                { code: '1250', debit: 0, credit: transferValue }
+              ],
+              createdAt: at
+            }
+          ]
+        : []
+    persist({
+      ...data,
+      products,
+      stockMoves: [...moves, ...data.stockMoves],
+      manualEntries: [...entries, ...(data.manualEntries || [])]
+    })
+    return { ok: true }
+  }
+
+  const wasteStock: Ctx['wasteStock'] = ({ kind, id, qty, reason }) => {
+    if (!business || !user || !(qty > 0)) return
+    const at = new Date().toISOString()
+    if (kind === 'product') {
+      const p = data.products.find((x) => x.id === id)
+      if (!p) return
+      persist({
+        ...data,
+        products: data.products.map((x) =>
+          x.id === id
+            ? {
+                ...x,
+                stock: Math.max(0, x.stock - qty),
+                branchStock: withBranchDelta(seedMap(x.branchStock, x.stock, branch?.id, null, data.branches.find((b) => b.businessId === x.businessId)?.id), branch?.id || '', -qty),
+                trackStock: true
+              }
+            : x
+        ),
+        stockMoves: [
+          {
+            id: uid('mv'),
+            businessId: business.id,
+            branchId: branch?.id,
+            productId: p.id,
+            productName: p.name,
+            type: 'waste' as const,
+            qty: -qty,
+            cost: Math.round(qty * (p.cost || 0) * 100) / 100,
+            reason,
+            at,
+            staffName: user.name
+          },
+          ...data.stockMoves
+        ]
+      })
+      return
+    }
+    const item = (data.stockItems || []).find((x) => x.id === id)
+    if (!item) return
+    persist({
+      ...data,
+      stockItems: (data.stockItems || []).map((x) =>
+        x.id === id
+          ? {
+              ...x,
+              qty: Math.max(0, x.qty - qty),
+              stockByBranch: withBranchDelta(seedMap(x.stockByBranch, x.qty, branch?.id, x.branchId, data.branches.find((b) => b.businessId === x.businessId)?.id), branch?.id || x.branchId || '', -qty)
+            }
+          : x
+      ),
+      stockMoves: [
+        {
+          id: uid('mv'),
+          businessId: business.id,
+          branchId: branch?.id,
+          productId: item.id,
+          itemId: item.id,
+          productName: item.name,
+          type: 'waste' as const,
+          qty: -qty,
+          cost: Math.round(qty * (item.cost || 0) * 100) / 100,
+          reason,
+          at,
+          staffName: user.name
+        },
+        ...data.stockMoves
+      ]
+    })
+  }
+
+  const receivePO: Ctx['receivePO'] = (poId) => {
+    const po = data.purchaseOrders.find((p) => p.id === poId)
+    if (!po) return
+    if (po.status === 'received') return
+    // الاستلام بيروح لرصيد الفرع اللي الشاشة بتقرا منه، مش للرقم القديم
+    const atBranch = (po as { branchId?: string }).branchId || branch?.id || ''
+    const at = new Date().toISOString()
+    const reason = `أمر شراء #${po.number}`
+    const mainBranchId = data.branches.find((b) => b.businessId === po.businessId && b.active !== false)?.id
+    const net = Math.round(po.lines.reduce((a, l) => a + l.qty * (Number(l.cost) || 0), 0) * 100) / 100
+    const itemIds = new Set((data.stockItems || []).map((i) => i.id))
+    const productLines = po.lines.filter((l) => !itemIds.has(l.productId))
+    const itemLines = po.lines.filter((l) => itemIds.has(l.productId))
+    persist({
+      ...data,
+      purchaseOrders: data.purchaseOrders.map((p) => (p.id === poId ? { ...p, status: 'received' } : p)),
+      products: data.products.map((p) => {
+        const line = productLines.find((l) => l.productId === p.id)
+        return line
+          ? {
+              ...p,
+              stock: p.stock + line.qty,
+              branchStock: atBranch ? withBranchDelta(seedMap(p.branchStock, p.stock, atBranch, null, mainBranchId), atBranch, line.qty) : p.branchStock,
+              trackStock: true
+            }
+          : p
+      }),
+      stockItems: (data.stockItems || []).map((i) => {
+        const line = itemLines.find((l) => l.productId === i.id)
+        return line
+          ? {
+              ...i,
+              qty: i.qty + line.qty,
+              stockByBranch: atBranch
+                ? withBranchDelta(seedMap(i.stockByBranch, i.qty, atBranch, i.branchId, mainBranchId), atBranch, line.qty)
+                : i.stockByBranch
+            }
+          : i
+      }),
+      // مفيش حركة مخزون من غير قيد: الاستلام بيعمل فاتورة شراء على الحساب
+      // (مدين 1200 المخزون / دائن 2020 ذمم الموردين) فالمخزون مش بيرفع حقوق الملكية
+      purchaseInvoices: [
+        {
+          id: uid('pinv'),
+          businessId: po.businessId,
+          branchId: atBranch || undefined,
+          at,
+          supplierName: po.supplierName || 'مورد',
+          number: String(po.number),
+          net,
+          taxRate: 0,
+          tax: 0,
+          total: net,
+          debitCode: '1200',
+          paidBy: 'account' as const,
+          note: `أمر شراء #${po.number}`,
+          createdAt: at
+        },
+        ...(data.purchaseInvoices || [])
+      ],
+      stockMoves: [
+        ...po.lines.map((l) => ({
+          id: uid('mv'),
+          businessId: po.businessId,
+          branchId: atBranch || undefined,
+          productId: l.productId,
+          ...(itemIds.has(l.productId) ? { itemId: l.productId } : {}),
+          productName: l.name,
+          type: 'receive' as const,
+          qty: l.qty,
+          reason,
+          at,
+          staffName: user?.name,
+          refId: po.id
+        })),
+        ...data.stockMoves
+      ]
+    })
+  }
+
+  // ---- memberships ----
+  const checkInMember: Ctx['checkInMember'] = (memberId) => {
+    const member = data.members.find((m) => m.id === memberId)
+    if (!member) return { ok: false, error: 'العضو غير موجود' }
+    if (member.status === 'frozen') return { ok: false, error: 'العضوية موقوفة' }
+    if (new Date(member.endDate) < new Date(dateKey())) return { ok: false, error: 'العضوية منتهية' }
+    const plan = data.plans.find((p) => p.id === member.planId)
+    if (plan?.quotaPerDay) {
+      const today = dateKey()
+      const used = data.checkIns.filter((c) => c.memberId === memberId && dateKey(c.at) === today).length
+      if (used >= plan.quotaPerDay) {
+        // محاولة مرفوضة بتتسجل — عشان تبان في سجل العمليات مش تختفي في توست
+        audit('رفض حضور — حصة اليوم خلصت', `${member.name} (${used}/${plan.quotaPerDay})`)
+        return { ok: false, error: `حد اليوم خلص — العضو استخدم حصته النهاردة (${used}/${plan.quotaPerDay} · ${plan.quotaLabel || ''})` }
+      }
+    }
+    insert('checkIns', { id: uid('ci'), businessId: member.businessId, memberId, memberName: member.name, at: new Date().toISOString() })
+    return { ok: true }
+  }
+
+  // ---- sessions ----
+  const startSession: Ctx['startSession'] = (deviceId, customerName) => {
+    const device = data.devices.find((d) => d.id === deviceId)
+    if (!device || !business) return
+    const guest = (customerName || '').trim() || undefined
+    const session: Tables['sessions'][number] = {
+      id: uid('ss'),
+      businessId: business.id,
+      // الفرع بيتسجل مع الجلسة: الأرقام بعد كده بتتحسب على فرعها
+      branchId: device.branchId || branch?.id,
+      deviceId,
+      deviceName: device.name,
+      customerName: guest,
+      startedAt: new Date().toISOString(),
+      hourlyRate: device.hourlyRate,
+      status: 'running'
+    }
+    persist({
+      ...data,
+      sessions: [session, ...data.sessions],
+      devices: data.devices.map((d) => (d.id === deviceId ? { ...d, status: 'busy', sessionId: session.id } : d))
+    })
+  }
+
+  const endSession: Ctx['endSession'] = (sessionId) => {
+    const session = data.sessions.find((s) => s.id === sessionId)
+    if (!session || !business || !user) return null
+    const minutes = Math.max(1, Math.round((Date.now() - new Date(session.startedAt).getTime()) / 60000))
+    const total = Math.round((minutes / 60) * session.hourlyRate * 100) / 100
+    const sale: Sale = {
+      id: uid('sale'),
+      businessId: business.id,
+      branchId: branch?.id,
+      number: nextSaleNumber(branch?.id),
+      at: new Date().toISOString(),
+      lines: [
+        {
+          id: uid('ln'),
+          productId: session.deviceId,
+          name: `جلسة ${session.deviceName} — ${minutes} دقيقة`,
+          price: total,
+          cost: 0,
+          qty: 1,
+          mods: []
+        }
+      ],
+      subtotal: total,
+      discount: 0,
+      discountType: 'none',
+      discountValue: 0,
+      tax: 0,
+      tip: 0,
+      total,
+      orderType: 'dine-in',
+      payments: [{ method: 'cash', amount: total }],
+      staffId: user.id,
+      staffName: user.name,
+      status: 'paid',
+      refundedAmount: 0,
+      source: 'pos',
+      synced: online,
+      createdAt: new Date().toISOString()
+    }
+    persist({
+      ...data,
+      sales: [sale, ...data.sales],
+      sessions: data.sessions.map((s) =>
+        s.id === sessionId ? { ...s, endedAt: sale.at, total, saleId: sale.id, status: 'closed' } : s
+      ),
+      devices: data.devices.map((d) => (d.sessionId === sessionId ? { ...d, status: 'free', sessionId: undefined } : d))
+    })
+    return sale
+  }
+
+  // ---- appointments ----
+  const bookAppointment: Ctx['bookAppointment'] = (input) => {
+    const br = data.branches.find((b) => b.id === input.branchId)
+    if (!br) return { ok: false, error: 'الفرع غير موجود' }
+    if (!input.serviceIds.length) return { ok: false, error: 'اختر خدمة واحدة على الأقل' }
+    const duration = servicesDuration(data.products, input.serviceIds)
+    const free = isSlotFree({
+      branch: br,
+      date: input.date,
+      start: input.start,
+      durationMin: duration,
+      appointments: data.appointments,
+      staffId: input.staffId,
+      chairNo: input.chairNo
+    })
+    if (!free) return { ok: false, error: 'الميعاد غير متاح — تعارض في الكرسي أو الموظف أو خارج مواعيد العمل' }
+    const staff = data.users.find((u) => u.id === input.staffId)
+    const appt: Appointment = {
+      id: uid('ap'),
+      businessId: br.businessId,
+      branchId: br.id,
+      serviceIds: input.serviceIds,
+      serviceNames: input.serviceIds
+        .map((id) => data.products.find((p) => p.id === id)?.name || '')
+        .filter(Boolean)
+        .join(' + '),
+      staffId: input.staffId,
+      staffName: staff?.name || '',
+      chairNo: input.chairNo,
+      customerId: input.customerId,
+      customerName: input.customerName,
+      phone: input.phone,
+      date: input.date,
+      start: input.start,
+      end: minutesToHHMM(hhmmToMinutes(input.start) + duration),
+      durationMin: duration,
+      status: 'booked',
+      price: servicesPrice(data.products, input.serviceIds),
+      source: input.source || 'pos',
+      note: input.note,
+      createdAt: new Date().toISOString()
+    }
+    insert('appointments', appt)
+    return { ok: true, appointment: appt }
+  }
+
+  const reload = async () => {
+    const stored = await kvGet<Tables>(DATA_KEY)
+    if (stored && stored.businesses?.length) setData(mergeStored(stored))
+    const ops = await outboxList()
+    setPendingCount(ops.length)
+  }
+
+  const resetDemo = () => {
+    const seed = buildSeed()
+    persist(seed)
+    setBusinessId(seed.businesses[0].id)
+    setBranchId(seed.branches[0].id)
+    localStorage.setItem(BIZ_KEY, seed.businesses[0].id)
+    localStorage.setItem(BRANCH_KEY, seed.branches[0].id)
+  }
+
+  // ---- alerts ----
+  const alerts = useMemo(() => {
+    if (!business) return []
+    const out: { id: string; kind: string; title: string; body: string; at: string }[] = []
+    const tomorrow = dateKey(addDays(new Date(), 1))
+    const bdays = data.customers.filter((c) => c.businessId === business.id && c.birthday && c.birthday.slice(5) === tomorrow.slice(5))
+    if (bdays.length)
+      out.push({
+        id: 'birthday',
+        kind: 'birthday',
+        title: `عندك ${bdays.length} عميل عيد ميلادهم بكرة`,
+        body: bdays.map((c) => c.name).join('، '),
+        at: new Date().toISOString()
+      })
+    const expiring = data.members.filter(
+      (m) => m.businessId === business.id && m.status === 'active' && new Date(m.endDate) <= addDays(new Date(), 7)
+    )
+    if (expiring.length)
+      out.push({
+        id: 'expiry',
+        kind: 'expiry',
+        title: `${expiring.length} اشتراك قرب ينتهي`,
+        body: expiring.map((m) => `${m.name} (${m.endDate})`).join('، '),
+        at: new Date().toISOString()
+      })
+    const low = data.products.filter((p) => p.businessId === business.id && p.trackStock && p.stock <= p.lowStock)
+    if (low.length)
+      out.push({
+        id: 'lowstock',
+        kind: 'lowstock',
+        title: `${low.length} صنف وصل للحد الأدنى`,
+        body: low.map((p) => `${p.name} (${p.stock})`).join('، '),
+        at: new Date().toISOString()
+      })
+    return out
+  }, [data, business])
+
+  const value: Ctx = {
+    ready,
+    data,
+    user,
+    business,
+    branch,
+    businesses,
+    branches,
+    login,
+    logout,
+    switchBusiness,
+    createBusiness,
+    createBusinessOwner,
+    registerBusiness,
+    onlineToSale,
+    setBusinessModules,
+    setBusinessPlan,
+    updatePlatform,
+    setSubscription,
+    savePreset,
+    deletePreset,
+    setTheme,
+    setLocale,
+    setBusinessLocales,
+    setBusinessLimits,
+    persistMany,
+    setBusinessFlags,
+    setPlatformLocales,
+    setBusinessActive,
+    approveAndPublish,
+    deleteBusinessAccount,
+    approveAllPending,
+    switchBranch,
+    can,
+    rows,
+    insert,
+    update,
+    remove,
+    checkout,
+    refundSale,
+    changeOwnPassword,
+    voidSale,
+    setStaffPin,
+    hasStaffPin,
+    checkManager,
+    checkManagerWho,
+    resumeHeld,
+    deleteHeld,
+    nextSaleNumber,
+    openShift,
+    closeShift,
+    currentShift,
+    adjustStock,
+    wasteStock,
+    transferStock,
+    receivePO,
+    checkInMember,
+    startSession,
+    endSession,
+    bookAppointment,
+    online,
+    pendingCount,
+    flushOutbox,
+    demoNotice,
+    ackDemoNotice: () => {
+      if (typeof window !== 'undefined') sessionStorage.setItem('mkp-demo-ack', '1')
+      setDemoNotice(false)
+    },
+    resetDemo,
+    reload,
+    cloud,
+    setCloud,
+    cloudSignIn,
+    cloudSignUp,
+    cloudSignOut,
+    restoreFromCloud,
+    loginWithPin,
+    importCloudAccount,
+    cloudSync: () => runSync(false),
+  forceUpload: async () => {
+    // the menu lives on this device but never reached the cloud: send it again
+    resetSnapshots()
+    return runSync(false)
+  },
+    cloudJoin,
+    alerts
+  }
+
+  return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>
+}
+
+export function useApp(): Ctx {
+  const ctx = useContext(AppCtx)
+  if (!ctx) throw new Error('useApp outside provider')
+  return ctx
+}

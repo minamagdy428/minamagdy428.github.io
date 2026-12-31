@@ -1,0 +1,17 @@
+import { chromium } from 'playwright-core'
+const B='http://127.0.0.1:5301'
+const br=await chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--no-sandbox','--disable-dev-shm-usage']})
+const c=await br.newContext({viewport:{width:1450,height:950},locale:'ar-EG'})
+const p=await c.newPage(); p.setDefaultTimeout(20000)
+const errs=[]; p.on('pageerror',e=>errs.push(String(e).slice(0,200)))
+await p.goto(B+'/',{waitUntil:'domcontentloaded'}); await p.waitForTimeout(900)
+await p.fill('input[autocomplete="username"]','minafoodics@gmail.com'); await p.fill('input[autocomplete="current-password"]','King@2026')
+await p.click('button[type="submit"]'); await p.waitForTimeout(3000)
+await p.goto(B+'/staff',{waitUntil:'domcontentloaded'}); await p.waitForTimeout(1600)
+let t=await p.locator('body').innerText()
+console.log('tabs', /مجموعات الصلاحيات/.test(t))
+await p.locator('button.seg-btn').filter({hasText:'مجموعات الصلاحيات'}).first().click(); await p.waitForTimeout(900)
+t=await p.locator('body').innerText()
+console.log('presets listed', ['مالك','مدير','مشرف','محاسب','كاشير','ويتر','أمين مخزن','مسوق'].filter(x=>t.includes(x)).length, 'errors', errs.slice(0,2))
+await p.screenshot({path:'/tmp/staff-presets.png'})
+await br.close()

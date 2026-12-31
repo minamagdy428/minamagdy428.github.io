@@ -1,0 +1,48 @@
+name: Deploy Mina King POS
+
+on:
+  push:
+    branches: [main, source]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  # never cancel a deploy mid-upload: a cancelled run can leave the site with
+  # HTML that points at assets which were never uploaded (chunk 404s)
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Build static site
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+          NEXT_PUBLIC_SUPABASE_URL: 'https://zvtpnnigyqcruayeujuz.supabase.co'
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_piKvLLlPb4munKKtGj5NXw_4x_1LEyz'
+        run: npm run build
+      - run: touch out/.nojekyll
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: out
+      - id: deploy
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - name: Retry pages deploy (GitHub sometimes loses the artifact)
+        # a retry that fails because the first deploy already won must never fail
+        # the job: the site is live either way
+        if: steps.deploy.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,17 @@
+import { chromium } from 'playwright-core'
+const B='https://minamagdy428.github.io'
+const br=await chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--no-sandbox','--disable-dev-shm-usage']})
+const c=await br.newContext({viewport:{width:1500,height:950},locale:'ar-EG'})
+const p=await c.newPage(); p.setDefaultTimeout(30000)
+await p.goto(B+'/',{waitUntil:'networkidle'}); await p.waitForTimeout(2000)
+await p.fill('input[autocomplete="username"]','minafoodics@gmail.com'); await p.fill('input[autocomplete="current-password"]','King@2026')
+await p.click('button[type="submit"]'); await p.waitForTimeout(4500)
+console.log('url after login:', p.url())
+await p.goto(B+'/orders',{waitUntil:'networkidle'}); await p.waitForTimeout(2500)
+let t=await p.locator('body').innerText()
+console.log('orders rows', await p.locator('table tbody tr').count(), '| pager', /من \d+/.test(t))
+await p.screenshot({path:'/tmp/live/orders3.png'})
+await p.goto(B+'/products',{waitUntil:'networkidle'}); await p.waitForTimeout(2200)
+console.log('products rows', await p.locator('table tbody tr').count(), '| emoji', /[\u{1F300}-\u{1FAFF}]/u.test(await p.locator('body').innerText()))
+await p.screenshot({path:'/tmp/live/products3.png'})
+await br.close()

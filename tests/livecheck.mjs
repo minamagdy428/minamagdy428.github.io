@@ -1,0 +1,16 @@
+import { chromium } from 'playwright-core'
+const B='https://minamagdy428.github.io'
+const br=await chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--no-sandbox','--disable-dev-shm-usage']})
+const p=await (await br.newContext({viewport:{width:390,height:844},locale:'ar-EG'})).newPage()
+const errs=[]; p.on('pageerror',e=>errs.push(String(e).slice(0,200)))
+p.on('console',m=>{ if(m.type()==='error') errs.push('C:'+m.text().slice(0,160)) })
+await p.goto(B+'/',{waitUntil:'domcontentloaded'}); await p.waitForTimeout(2500)
+console.log('title:', await p.title())
+console.log('login inputs:', await p.locator('input').count())
+await p.fill('input[autocomplete="username"]','minafoodics@gmail.com')
+await p.fill('input[autocomplete="current-password"]','King@2026')
+await p.click('button[type="submit"]'); await p.waitForTimeout(3500)
+const t = await p.locator('body').innerText()
+console.log('after login:', t.replace(/\s+/g,' ').slice(0,160))
+console.log('errors:', errs.slice(0,3))
+await br.close()

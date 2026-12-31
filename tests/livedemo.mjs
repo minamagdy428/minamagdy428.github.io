@@ -1,0 +1,13 @@
+import { chromium } from 'playwright-core'
+const br=await chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--no-sandbox','--disable-dev-shm-usage']})
+const ctx=await br.newContext({viewport:{width:390,height:844},locale:'ar-EG'})
+const p=await ctx.newPage(); p.setDefaultTimeout(12000)
+const errs=[]; p.on('pageerror',e=>errs.push(String(e).slice(0,120)))
+const r=await p.goto('https://minamagdy428.github.io/demo',{waitUntil:'domcontentloaded'})
+await p.waitForTimeout(3500)
+const t=(await p.locator('body').innerText()).replace(/\s+/g,' ')
+console.log('status', r.status(), '| url', p.url())
+console.log('banner:', /وضع عرض/.test(t), '| dashboard:', /لوحة التحكم/.test(t))
+await p.screenshot({path:'/downloads/kp-demo-live-mobile.png'})
+console.log('errors', errs)
+await br.close()

@@ -1,0 +1,10 @@
+import { chromium } from 'playwright-core'
+const br=await chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--no-sandbox','--disable-dev-shm-usage']})
+const p=await (await br.newContext({viewport:{width:1440,height:1000},locale:'ar-EG'})).newPage(); p.setDefaultTimeout(25000)
+await p.goto('https://minamagdy428.github.io/',{waitUntil:'domcontentloaded'}); await p.waitForTimeout(2500)
+await p.fill('input[autocomplete="username"]','minafoodics@gmail.com'); await p.fill('input[autocomplete="current-password"]','King@2026')
+await p.click('button[type="submit"]'); await p.waitForTimeout(3500)
+await p.goto('https://minamagdy428.github.io/online',{waitUntil:'domcontentloaded'}); await p.waitForTimeout(3500)
+console.log('ONLINE PANEL:', (await p.locator('body').innerText()).replace(/\s+/g,' ').slice(0,260))
+await p.screenshot({path:'/downloads/kp-online-panel.png'})
+await br.close()

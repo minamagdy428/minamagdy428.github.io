@@ -1,0 +1,377 @@
+@font-face {
+  font-family: 'Cairo';
+  font-style: normal;
+  font-weight: 400 900;
+  font-display: swap;
+  src: url('/fonts/cairo-arabic.woff2') format('woff2');
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0898-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FEFF;
+}
+@font-face {
+  font-family: 'Cairo';
+  font-style: normal;
+  font-weight: 400 900;
+  font-display: swap;
+  src: url('/fonts/cairo-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+
+/* ---------- theme tokens ---------- */
+:root {
+  --white: 255 255 255;
+  --ink-950: 7 12 22;
+  --ink-900: 11 18 32;
+  --ink-850: 15 23 42;
+  --ink-800: 19 30 51;
+  --ink-750: 23 36 60;
+  --ink-700: 29 44 72;
+  --ink-600: 39 57 92;
+  --slate-100: 226 232 240;
+  --slate-200: 203 213 225;
+  --slate-300: 148 163 184;
+  --slate-400: 100 116 139;
+  --slate-500: 100 116 139;
+  --slate-600: 71 85 105;
+  --gold-50: 253 248 236;
+  --gold-100: 249 237 207;
+  --gold-200: 242 218 158;
+  --gold-300: 232 193 105;
+  --gold-400: 220 170 69;
+  --gold-500: 201 143 43;
+  --gold-600: 169 114 32;
+  --gold-700: 133 87 28;
+  --mint: 52 211 153;
+  --coral: 248 113 113;
+  --sky2: 96 165 250;
+  --accent-ink: 7 12 22;
+  color-scheme: dark;
+}
+
+/* light theme */
+html[data-theme='light'] {
+  --white: 15 23 42;
+  --ink-950: 241 245 249;
+  --ink-900: 248 250 252;
+  --ink-850: 255 255 255;
+  --ink-800: 244 247 251;
+  --ink-750: 238 242 247;
+  --ink-700: 226 232 240;
+  --ink-600: 203 213 225;
+  --slate-100: 15 23 42;
+  --slate-200: 30 41 59;
+  --slate-300: 51 65 85;
+  --slate-400: 71 85 105;
+  --slate-500: 100 116 139;
+  --slate-600: 148 163 184;
+  --mint: 5 150 105;
+  --coral: 220 38 38;
+  --sky2: 37 99 235;
+  --gold-50: 255 251 235;
+  --gold-100: 254 243 199;
+  --gold-200: 146 64 14;
+  --gold-300: 180 83 9;
+  --gold-400: 180 83 9;
+  --gold-500: 146 64 14;
+  --gold-600: 120 53 15;
+  --gold-700: 90 40 10;
+  --accent-ink: 255 255 255;
+  color-scheme: light;
+}
+
+html[data-theme='light'] .btn-gold { color: #fff; }
+html[data-theme='light'][data-accent='blue'] { --gold-200: 30 58 138; --gold-300: 29 78 216; --gold-400: 37 99 235; --gold-500: 29 78 216; --gold-600: 30 58 138; }
+html[data-theme='light'][data-accent='emerald'] { --gold-200: 6 78 59; --gold-300: 4 120 87; --gold-400: 5 150 105; --gold-500: 4 120 87; --gold-600: 6 78 59; }
+html[data-theme='light'][data-accent='violet'] { --gold-200: 76 29 149; --gold-300: 109 40 217; --gold-400: 124 58 237; --gold-500: 109 40 217; --gold-600: 76 29 149; }
+html[data-theme='light'][data-accent='rose'] { --gold-200: 136 19 55; --gold-300: 190 18 60; --gold-400: 225 29 72; --gold-500: 190 18 60; --gold-600: 136 19 55; }
+html[data-theme='light'][data-accent='teal'] { --gold-200: 17 94 89; --gold-300: 15 118 110; --gold-400: 13 148 136; --gold-500: 15 118 110; --gold-600: 17 94 89; }
+
+/* accent presets (override gold ramp) */
+html[data-accent='blue'] { --gold-200: 191 219 254; --gold-300: 147 197 253; --gold-400: 96 165 250; --gold-500: 59 130 246; --gold-600: 37 99 235; --gold-700: 29 78 216; }
+html[data-accent='emerald'] { --gold-200: 167 243 208; --gold-300: 110 231 183; --gold-400: 52 211 153; --gold-500: 16 185 129; --gold-600: 5 150 105; --gold-700: 4 120 87; }
+html[data-accent='violet'] { --gold-200: 221 214 254; --gold-300: 196 181 253; --gold-400: 167 139 250; --gold-500: 139 92 246; --gold-600: 124 58 237; --gold-700: 109 40 217; }
+html[data-accent='rose'] { --gold-200: 254 205 211; --gold-300: 253 164 175; --gold-400: 251 113 133; --gold-500: 244 63 94; --gold-600: 225 29 72; --gold-700: 190 18 60; }
+html[data-accent='teal'] { --gold-200: 153 246 228; --gold-300: 94 234 212; --gold-400: 45 212 191; --gold-500: 20 184 166; --gold-600: 13 148 136; --gold-700: 15 118 110; }
+
+/* accent presets (override gold ramp) */
+html[data-accent='red'] { --gold-200: 254 202 202; --gold-300: 252 165 165; --gold-400: 248 113 113; --gold-500: 239 68 68; --gold-600: 220 38 38; --gold-700: 185 28 28; }
+html[data-accent='orange'] { --gold-200: 254 215 170; --gold-300: 253 186 116; --gold-400: 251 146 60; --gold-500: 249 115 22; --gold-600: 234 88 12; --gold-700: 194 65 12; }
+html[data-accent='amber'] { --gold-200: 253 230 138; --gold-300: 252 211 77; --gold-400: 251 191 36; --gold-500: 245 158 11; --gold-600: 217 119 6; --gold-700: 180 83 9; }
+html[data-accent='yellow'] { --gold-200: 254 240 138; --gold-300: 253 224 71; --gold-400: 250 204 21; --gold-500: 234 179 8; --gold-600: 202 138 4; --gold-700: 161 98 7; }
+html[data-accent='lime'] { --gold-200: 217 249 157; --gold-300: 190 242 100; --gold-400: 163 230 53; --gold-500: 132 204 22; --gold-600: 101 163 13; --gold-700: 77 124 15; }
+html[data-accent='green'] { --gold-200: 187 247 208; --gold-300: 134 239 172; --gold-400: 74 222 128; --gold-500: 34 197 94; --gold-600: 22 163 74; --gold-700: 21 128 61; }
+html[data-accent='sky'] { --gold-200: 186 230 253; --gold-300: 125 211 252; --gold-400: 56 189 248; --gold-500: 14 165 233; --gold-600: 2 132 199; --gold-700: 3 105 161; }
+html[data-accent='indigo'] { --gold-200: 199 210 254; --gold-300: 165 180 252; --gold-400: 129 140 248; --gold-500: 99 102 241; --gold-600: 79 70 229; --gold-700: 67 56 202; }
+html[data-accent='pink'] { --gold-200: 251 207 232; --gold-300: 249 168 212; --gold-400: 244 114 182; --gold-500: 236 72 153; --gold-600: 219 39 119; --gold-700: 190 24 93; }
+html[data-accent='brown'] { --gold-200: 231 213 197; --gold-300: 214 187 160; --gold-400: 190 152 116; --gold-500: 168 122 78; --gold-600: 140 98 60; --gold-700: 115 78 45; }
+html[data-accent='gray'] { --gold-200: 226 232 240; --gold-300: 203 213 225; --gold-400: 148 163 184; --gold-500: 120 133 152; --gold-600: 100 116 139; --gold-700: 71 85 105; }
+
+/* accent presets in light theme: deep ramps so white text on the accent stays readable */
+html[data-theme='light'][data-accent='red'] { --gold-200: 153 27 27; --gold-300: 185 28 28; --gold-400: 220 38 38; --gold-500: 185 28 28; --gold-600: 153 27 27; --gold-700: 127 29 29; }
+html[data-theme='light'][data-accent='orange'] { --gold-200: 124 45 18; --gold-300: 154 52 18; --gold-400: 194 65 12; --gold-500: 154 52 18; --gold-600: 124 45 18; --gold-700: 106 38 14; }
+html[data-theme='light'][data-accent='amber'] { --gold-200: 120 53 15; --gold-300: 146 64 14; --gold-400: 180 83 9; --gold-500: 146 64 14; --gold-600: 120 53 15; --gold-700: 100 44 12; }
+html[data-theme='light'][data-accent='yellow'] { --gold-200: 113 63 18; --gold-300: 133 77 14; --gold-400: 161 98 7; --gold-500: 133 77 14; --gold-600: 113 63 18; --gold-700: 96 54 16; }
+html[data-theme='light'][data-accent='lime'] { --gold-200: 54 83 20; --gold-300: 63 98 18; --gold-400: 77 124 15; --gold-500: 63 98 18; --gold-600: 54 83 20; --gold-700: 44 68 16; }
+html[data-theme='light'][data-accent='green'] { --gold-200: 20 83 45; --gold-300: 21 128 61; --gold-400: 22 163 74; --gold-500: 21 128 61; --gold-600: 20 83 45; --gold-700: 16 66 36; }
+html[data-theme='light'][data-accent='sky'] { --gold-200: 12 74 110; --gold-300: 3 105 161; --gold-400: 2 132 199; --gold-500: 3 105 161; --gold-600: 12 74 110; --gold-700: 10 60 90; }
+html[data-theme='light'][data-accent='indigo'] { --gold-200: 49 46 129; --gold-300: 67 56 202; --gold-400: 79 70 229; --gold-500: 67 56 202; --gold-600: 49 46 129; --gold-700: 40 38 105; }
+html[data-theme='light'][data-accent='pink'] { --gold-200: 131 24 67; --gold-300: 190 24 93; --gold-400: 219 39 119; --gold-500: 190 24 93; --gold-600: 131 24 67; --gold-700: 110 20 58; }
+html[data-theme='light'][data-accent='brown'] { --gold-200: 92 62 36; --gold-300: 115 78 45; --gold-400: 140 98 60; --gold-500: 115 78 45; --gold-600: 92 62 36; --gold-700: 76 52 30; }
+html[data-theme='light'][data-accent='gray'] { --gold-200: 51 65 85; --gold-300: 71 85 105; --gold-400: 100 116 139; --gold-500: 71 85 105; --gold-600: 51 65 85; --gold-700: 40 52 68; }
+
+html[data-theme='light'] body {
+  background-image: radial-gradient(1200px 600px at 100% -10%, rgba(220, 170, 69, 0.10), transparent 60%),
+    radial-gradient(900px 500px at 0% 110%, rgba(96, 165, 250, 0.08), transparent 60%);
+}
+html[data-theme='light'] .card { box-shadow: 0 8px 24px -18px rgba(15, 23, 42, .35); }
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    scroll-behavior: smooth;
+  }
+  body {
+    @apply bg-ink-900 text-slate-100 font-sans antialiased;
+    background-image: radial-gradient(1200px 600px at 100% -10%, rgba(220, 170, 69, 0.07), transparent 60%),
+      radial-gradient(900px 500px at 0% 110%, rgba(96, 165, 250, 0.06), transparent 60%);
+    min-height: 100vh;
+  }
+  * {
+    -webkit-tap-highlight-color: transparent;
+  }
+  input,
+  select,
+  textarea,
+  button {
+    font-family: inherit;
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #26374f;
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #33496b;
+  }
+  input[type='number']::-webkit-outer-spin-button,
+  input[type='number']::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+}
+
+@layer components {
+  .card {
+    @apply bg-ink-850/90 border border-white/[0.06] rounded-2xl shadow-card;
+  }
+  .card-pad {
+    @apply p-4 sm:p-5;
+  }
+  .label {
+    @apply block text-[13px] font-semibold text-slate-300 mb-1.5;
+  }
+  .input {
+    @apply w-full rounded-xl bg-ink-900/80 border border-white/10 px-3.5 py-2.5 text-[15px] text-slate-100
+      placeholder:text-slate-500 outline-none transition
+      focus:border-gold-400/70 focus:ring-2 focus:ring-gold-400/15;
+  }
+  .input-sm {
+    @apply px-3 py-2 text-[13px] rounded-lg;
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold
+      transition active:scale-[.98] disabled:opacity-40 disabled:pointer-events-none select-none;
+  }
+  .on-accent {
+    color: rgb(var(--accent-ink));
+  }
+  .btn-gold {
+    @apply btn;
+    color: rgb(var(--accent-ink));
+    background-image: linear-gradient(180deg, rgb(var(--gold-300)), rgb(var(--gold-400)) 55%, rgb(var(--gold-500)));
+    box-shadow: 0 10px 24px -14px rgb(var(--gold-500) / 0.75);
+  }
+  .btn-gold:hover {
+    filter: brightness(1.05);
+  }
+  .btn-dark {
+    @apply btn bg-ink-750 text-slate-100 border border-white/10 hover:bg-ink-700;
+  }
+  .btn-ghost {
+    @apply btn text-slate-300 hover:bg-white/5;
+  }
+  .btn-danger {
+    @apply btn bg-coral/15 text-coral border border-coral/30 hover:bg-coral/25;
+  }
+  .btn-soft {
+    @apply btn bg-gold-400/10 text-gold-300 border border-gold-400/25 hover:bg-gold-400/20;
+  }
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-semibold
+      bg-ink-800 border border-white/10 text-slate-300 hover:border-gold-400/40 transition cursor-pointer whitespace-nowrap;
+  }
+  .chip-on {
+    @apply bg-gold-400/15 border-gold-400/50 text-gold-200;
+  }
+  .badge {
+    @apply inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-bold;
+  }
+  .th {
+    @apply text-right text-[12px] font-bold text-slate-400 px-3 py-2.5 whitespace-nowrap;
+  }
+  .td {
+    @apply px-3 py-2.5 text-[13.5px] text-slate-200 align-middle;
+  }
+  .row-hover {
+    @apply hover:bg-white/[0.03] transition;
+  }
+  .seg {
+    @apply flex rounded-xl bg-ink-900/70 border border-white/10 p-1 gap-1;
+  }
+  .seg-btn {
+    @apply flex-1 rounded-lg px-3 py-2 text-[13px] font-bold text-slate-400 transition;
+  }
+  .seg-btn-on {
+    @apply bg-ink-700 text-gold-200 shadow;
+  }
+  .stat-num {
+    @apply text-2xl font-extrabold tracking-tight;
+  }
+  .link {
+    @apply text-gold-300 hover:text-gold-200 underline-offset-4 hover:underline;
+  }
+}
+
+@layer utilities {
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  .animate-in {
+    animation: fadeUp 0.25s ease-out both;
+  }
+  .safe-bottom {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}
+
+@keyframes fadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ===== Receipt print ===== */
+.print-area {
+  display: none;
+}
+@media print {
+  @page {
+    size: 80mm auto;
+    margin: 3mm;
+  }
+  body {
+    background: #fff !important;
+    color: #000 !important;
+  }
+  /* Only .print-area content is printed; everything else is hidden but keeps layout. */
+  body * {
+    visibility: hidden !important;
+  }
+  .print-area,
+  .print-area * {
+    visibility: visible !important;
+  }
+  .print-area {
+    position: fixed;
+    inset: 0;
+    width: auto;
+    padding: 0 4mm;
+    box-sizing: border-box;
+    overflow: visible;
+  }
+  .print-area[dir='rtl'] {
+    direction: rtl;
+  }
+  .print-area {
+    display: block !important;
+    color: #000;
+    font-family: 'Cairo', Tahoma, sans-serif;
+    width: var(--paper-w, 74mm);
+    font-size: var(--print-fs, 12px);
+  }
+  .print-area .r-center {
+    text-align: center;
+  }
+  .print-area .r-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .print-area hr {
+    border: none;
+    border-top: 1px dashed #000;
+    margin: 6px 0;
+  }
+  .print-area h1 {
+    font-size: 18px;
+    font-weight: 800;
+    margin: 0;
+  }
+}
+
+/* iOS notch / status bar: the app header keeps its content below the inset */
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+}
+.app-header {
+  padding-top: var(--safe-top);
+}
+
+/* Latin numerals everywhere, even inside an Arabic (ar) document */
+html {
+  font-variant-numeric: lining-nums tabular-nums;
+}
+input, select, textarea, table, .num {
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+
+/* the same receipt, visible on screen inside the post-payment modal */
+.receipt-preview .print-area {
+  display: block !important;
+  background: #fff;
+  color: #111;
+  padding: 14px;
+  border-radius: 12px;
+  font-size: 12.5px;
+}
+
+/* the preview uses the same row layout as the printed receipt */
+.receipt-preview .r-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 3px;
+}
+.receipt-preview bdi,
+.print-area bdi {
+  unicode-bidi: isolate;
+}

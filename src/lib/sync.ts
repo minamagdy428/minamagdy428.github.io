@@ -1,0 +1,975 @@
+/**
+ * Cloud sync (Supabase REST + Auth, free tier).
+ *
+ * Model: local-first. IndexedDB stays the source of truth on the device; this
+ * layer mirrors every row to `sync_rows` in Supabase and pulls other devices'
+ * changes. Rows are scoped by `cloud_key` (the business account number, e.g.
+ * MK-1001) and guarded by RLS through `sync_members`.
+ *
+ * No SDK: plain fetch, so the static bundle stays small.
+ */
+import type { AuditRow, Tables } from './types'
+import { ENTITY_PERM, isSalesCritical } from './entity-perms'
+
+const CFG_KEY = 'mkp-cloud-cfg'
+const SESSION_KEY = 'mkp-cloud-session'
+const STATE_KEY = 'mkp-sync-state'
+const SNAP_KEY = 'mkp-sync-snap'
+const DEVICE_KEY = 'mkp-device-id'
+
+export type CloudCfg = { url: string; key: string }
+export type CloudSession = {
+  access_token: string
+  refresh_token: string
+  expires_at: number
+  user_id: string
+  email: string
+}
+export type SyncState = { lastPull: string; lastPush: string; cloudKey: string; lastMoney?: string }
+export type SyncStatus = 'off' | 'signed-out' | 'idle' | 'syncing' | 'ok' | 'error'
+
+/** Entities mirrored to the cloud (every table whose rows carry businessId, plus businesses). */
+export const ENTITIES = [
+  'businesses',
+  'branches',
+  'users',
+  'categories',
+  'products',
+  'modifierGroups',
+  'combos',
+  'customers',
+  'suppliers',
+  'expenses',
+  'sales',
+  'paymentAccounts',
+  'paymentTxns',
+  'auditLog',
+  'shifts',
+  'stockMoves',
+  'purchaseOrders',
+  'tables',
+  'tableSections',
+  'brands',
+  'reservations',
+  'waitlist',
+  'appointments',
+  'plans',
+  'members',
+  'checkIns',
+  'devices',
+  'sessions',
+  'coupons',
+  'alerts',
+  'rolePresets',
+  'priceLists',
+  'wholesaleOrders',
+  'workShifts',
+  'attendance',
+  'advances',
+  'payroll',
+  'stockItems',
+  'stockCategories',
+  'recipes'
+] as const
+
+type Entity = (typeof ENTITIES)[number]
+
+const envUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim()
+const envKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim()
+
+export function getCloudCfg(): CloudCfg | null {
+  if (typeof window === 'undefined') return envUrl && envKey ? { url: envUrl, key: envKey } : null
+  try {
+    const raw = localStorage.getItem(CFG_KEY)
+    if (raw) {
+      const c = JSON.parse(raw) as CloudCfg
+      if (c.url && c.key) return { url: c.url.replace(/\/+$/, ''), key: c.key }
+    }
+  } catch {
+    /* ignore */
+  }
+  return envUrl && envKey ? { url: envUrl.replace(/\/+$/, ''), key: envKey } : null
+}
+
+export function setCloudCfg(cfg: CloudCfg | null) {
+  if (typeof window === 'undefined') return
+  if (!cfg || !cfg.url || !cfg.key) localStorage.removeItem(CFG_KEY)
+  else localStorage.setItem(CFG_KEY, JSON.stringify({ url: cfg.url.replace(/\/+$/, ''), key: cfg.key }))
+}
+
+export function getSession(): CloudSession | null {
+  if (typeof window === 'undefined') return null
+  try {
+    const raw = localStorage.getItem(SESSION_KEY)
+    return raw ? (JSON.parse(raw) as CloudSession) : null
+  } catch {
+    return null
+  }
+}
+
+export function saveSession(s: CloudSession | null) {
+  if (typeof window === 'undefined') return
+  if (!s) localStorage.removeItem(SESSION_KEY)
+  else localStorage.setItem(SESSION_KEY, JSON.stringify(s))
+}
+
+export function getState(): SyncState {
+  if (typeof window === 'undefined') return { lastPull: '', lastPush: '', cloudKey: '' }
+  try {
+    const raw = localStorage.getItem(STATE_KEY)
+    if (raw) return JSON.parse(raw) as SyncState
+  } catch {
+    /* ignore */
+  }
+  return { lastPull: '', lastPush: '', cloudKey: '' }
+}
+
+function setState(s: SyncState) {
+  if (typeof window === 'undefined') return
+  localStorage.setItem(STATE_KEY, JSON.stringify(s))
+}
+
+function getSnap(): Record<string, Record<string, string>> {
+  if (typeof window === 'undefined') return {}
+  try {
+    const raw = localStorage.getItem(SNAP_KEY)
+    return raw ? (JSON.parse(raw) as Record<string, Record<string, string>>) : {}
+  } catch {
+    return {}
+  }
+}
+
+function setSnap(s: Record<string, Record<string, string>>) {
+  if (typeof window === 'undefined') return
+  localStorage.setItem(SNAP_KEY, JSON.stringify(s))
+}
+
+export function deviceId(): string {
+  if (typeof window === 'undefined') return 'server'
+  let id = localStorage.getItem(DEVICE_KEY)
+  if (!id) {
+    id = 'dev-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4)
+    localStorage.setItem(DEVICE_KEY, id)
+  }
+  return id
+}
+
+// ---------------------------------------------------------------- auth
+async function authCall<T>(path: string, body: unknown, cfg: CloudCfg): Promise<T> {
+  const res = await fetch(`${cfg.url}/auth/v1/${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', apikey: cfg.key },
+    body: JSON.stringify(body)
+  })
+  const text = await res.text()
+  const json = text ? JSON.parse(text) : {}
+  if (!res.ok) {
+    const msg = (json && (json.msg || json.error_description || json.error || json.message)) || `HTTP ${res.status}`
+    throw new Error(String(msg))
+  }
+  return json as T
+}
+
+type AuthReply = { access_token: string; refresh_token: string; expires_in: number; user?: { id: string; email?: string } }
+
+export async function signIn(email: string, password: string): Promise<CloudSession> {
+  const cfg = getCloudCfg()
+  if (!cfg) throw new Error('cloud-not-configured')
+  const r = await authCall<AuthReply>('token?grant_type=password', { email, password }, cfg)
+  const s: CloudSession = {
+    access_token: r.access_token,
+    refresh_token: r.refresh_token,
+    expires_at: Date.now() + (r.expires_in || 3600) * 1000,
+    user_id: r.user?.id || '',
+    email: r.user?.email || email
+  }
+  saveSession(s)
+  return s
+}
+
+export async function signUp(email: string, password: string): Promise<CloudSession> {
+  const cfg = getCloudCfg()
+  if (!cfg) throw new Error('cloud-not-configured')
+  const r = await authCall<AuthReply>('signup', { email, password }, cfg)
+  if (!r.access_token) throw new Error('confirm-email')
+  const s: CloudSession = {
+    access_token: r.access_token,
+    refresh_token: r.refresh_token,
+    expires_at: Date.now() + (r.expires_in || 3600) * 1000,
+    user_id: r.user?.id || '',
+    email: r.user?.email || email
+  }
+  saveSession(s)
+  return s
+}
+
+async function accessToken(): Promise<string> {
+  const cfg = getCloudCfg()
+  if (!cfg) throw new Error('cloud-not-configured')
+  const s = getSession()
+  if (!s) throw new Error('signed-out')
+  if (s.expires_at - 60_000 > Date.now()) return s.access_token
+  try {
+    const r = await authCall<AuthReply>('token?grant_type=refresh_token', { refresh_token: s.refresh_token }, cfg)
+    const next: CloudSession = {
+      ...s,
+      access_token: r.access_token,
+      refresh_token: r.refresh_token || s.refresh_token,
+      expires_at: Date.now() + (r.expires_in || 3600) * 1000
+    }
+    saveSession(next)
+    return next.access_token
+  } catch {
+    saveSession(null)
+    throw new Error('signed-out')
+  }
+}
+
+export function signOutCloud() {
+  saveSession(null)
+  setState({ lastPull: '', lastPush: '', cloudKey: '' })
+}
+
+// ---------------------------------------------------------------- rest
+async function rest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const cfg = getCloudCfg()
+  if (!cfg) throw new Error('cloud-not-configured')
+  const token = await accessToken()
+  const res = await fetch(`${cfg.url}/rest/v1/${path}`, {
+    ...init,
+    headers: {
+      apikey: cfg.key,
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      ...(init.headers || {})
+    }
+  })
+  const text = await res.text()
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`
+    try {
+      const j = JSON.parse(text)
+      msg = j.message || j.hint || j.details || msg
+    } catch {
+      if (text) msg = text.slice(0, 200)
+    }
+    // 333: the caller has to know *why* a write was refused (403 = الصلاحيات،
+    // 0 = الشبكة) عشان يقول للمستخدم الحقيقة بدل ما يقول «تم»
+    const err = new Error(msg) as Error & { status?: number; code?: string }
+    err.status = res.status
+    try {
+      const j = JSON.parse(text)
+      if (j && j.code) err.code = String(j.code)
+    } catch {
+      /* body was not json */
+    }
+    throw err
+  }
+  return (text ? JSON.parse(text) : []) as T
+}
+
+type SyncRow = {
+  cloud_key: string
+  entity: string
+  row_id: string
+  payload: Record<string, unknown> | null
+  deleted: boolean
+  updated_at: string
+  updated_by: string
+}
+
+const CODE_KEY = 'mkp-claim-code'
+
+/** The join code for a business: the first device creates one, others type it in. */
+export function getClaimCode(cloudKey: string): string {
+  if (typeof window === 'undefined') return ''
+  try {
+    const map = JSON.parse(localStorage.getItem(CODE_KEY) || '{}') as Record<string, string>
+    return map[cloudKey] || ''
+  } catch {
+    return ''
+  }
+}
+
+export function setClaimCode(cloudKey: string, code: string) {
+  if (typeof window === 'undefined') return
+  let map: Record<string, string> = {}
+  try {
+    map = JSON.parse(localStorage.getItem(CODE_KEY) || '{}')
+  } catch {
+    map = {}
+  }
+  map[cloudKey] = code
+  localStorage.setItem(CODE_KEY, JSON.stringify(map))
+}
+
+/** Reads this business's join code from the server so a new device can always see it. */
+export async function refreshClaimCode(cloudKey: string): Promise<string> {
+  try {
+    const rows = await rest<{ claim_code: string | null }[]>(
+      `sync_members?cloud_key=eq.${encodeURIComponent(cloudKey)}&select=claim_code&limit=1`
+    )
+    const code = rows?.[0]?.claim_code || ''
+    if (code && getClaimCode(cloudKey) !== code) setClaimCode(cloudKey, code)
+    return code || getClaimCode(cloudKey)
+  } catch {
+    return getClaimCode(cloudKey)
+  }
+}
+
+function newCode(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+  let out = ''
+  const bytes = new Uint32Array(8)
+  crypto.getRandomValues(bytes)
+  for (let i = 0; i < 8; i++) out += alphabet[bytes[i] % alphabet.length]
+  return out.slice(0, 4) + '-' + out.slice(4)
+}
+
+/**
+ * Claims/joins the business cloud key. First device creates it with a fresh
+ * join code; any other device must present the same code.
+ */
+async function ensureMembership(cloudKey: string): Promise<'created' | 'joined'> {
+  let code = getClaimCode(cloudKey)
+  const madeUp = !code
+  if (!code) code = newCode()
+  const res = await rest<string>('rpc/join_cloud', {
+    method: 'POST',
+    body: JSON.stringify({ p_key: cloudKey, p_code: code })
+  })
+  const status = String(res)
+  if (status === 'denied') throw new Error('need-join-code')
+  if (status === 'created' || status === 'joined' || status === 'owner-joined') {
+    setClaimCode(cloudKey, code)
+    return status
+  }
+  if (madeUp) throw new Error('join-failed')
+  return 'joined'
+}
+
+/** Tries the join code a person typed on this device. */
+export async function joinWithCode(cloudKey: string, code: string): Promise<boolean> {
+  const clean = code.trim().toUpperCase()
+  if (!clean) return false
+  const res = await rest<string>('rpc/join_cloud', {
+    method: 'POST',
+    body: JSON.stringify({ p_key: cloudKey, p_code: clean })
+  })
+  if (String(res) === 'denied') return false
+  setClaimCode(cloudKey, clean)
+  return true
+}
+
+function rowsOf(data: Tables, entity: Entity, businessId: string): Record<string, unknown>[] {
+  const list = (data as unknown as Record<string, unknown[]>)[entity]
+  if (!Array.isArray(list)) return []
+  if (entity === 'businesses') {
+    const own = list.filter((r) => (r as { id?: string }).id === businessId) as Record<string, unknown>[]
+    if (!own.length) return own
+    // every account carries its owner's email in the cloud: that email is what
+    // lets the same person open the shop from a brand-new device without a code.
+    // Older accounts were saved before this field existed, so fill it on the way up.
+    const owners = (data as unknown as { users?: { businessIds?: string[]; role?: string; email?: string }[] }).users || []
+    const ownerEmail = owners.find(
+      (u) => (u.businessIds || []).includes(businessId) && u.role === 'owner' && !!u.email
+    )?.email
+    return own.map((b) => {
+      const row: Record<string, unknown> = b.email || !ownerEmail ? { ...b } : { ...b, email: String(ownerEmail).toLowerCase() }
+      // the ZATCA signing key never leaves the device: a tax key in a synced row
+      // would let anyone who can read the row sign invoices as this business
+      const z = row.zatca as Record<string, unknown> | undefined
+      if (z && typeof z === 'object') {
+        const { privateKey: _k, certificate: _c, ...safe } = z
+        row.zatca = { ...safe, privateKey: '', certificate: '' }
+      }
+      return row
+    })
+  }
+  if (entity === 'users') {
+    // staff accounts belong to a business through businessIds. The platform
+    // owner's own record is never pushed into a customer's key.
+    return list.filter((r) => {
+      const u = r as { businessIds?: string[]; isPlatformOwner?: boolean }
+      return !u.isPlatformOwner && Array.isArray(u.businessIds) && u.businessIds.includes(businessId)
+    })
+  }
+  return list.filter((r) => (r as { businessId?: string }).businessId === businessId)
+}
+
+function signature(row: Record<string, unknown>): string {
+  return JSON.stringify(row)
+}
+
+/**
+ * What actually leaves the device for a row.
+ *
+ * الباسورد النص الصريح **عمره ما بيتزامن** ولا بيتخزن. الـ`passwordHash`
+ * (pbkdf2$iter$salt$hash) بيتزامن عمدًا: من غيره المستخدم اللي اتعمل على جهاز
+ * مايقدرش يدخل من جهاز تاني، لأن التحقق محلي. الهاش مش سر بيفتح الباسورد،
+ * لكنه بيمنع أي حد من قراءة الباسورد نفسه. أي حقل سري تاني (مفاتيح ZATCA،
+ * توكنات) مش بيتزامن.
+ */
+const USER_SECRET_FIELDS = ['password'] as const
+
+function syncableRow(entity: string, row: Record<string, unknown>): Record<string, unknown> {
+  if (entity !== 'users') return row
+  const copy = { ...row }
+  for (const f of USER_SECRET_FIELDS) delete copy[f]
+  return copy
+}
+
+export type PushResult = { pushed: number; deleted: number }
+
+/**
+ * الحسابات اللي اتمسحت نهائيًا. أي جهاز عنده نسخة قديمة بيمتنع إنه يرفعها،
+ * وإلا الحساب بيرجع شبح في السحابة بعد المسح.
+ */
+let deletedKeys: Set<string> = new Set()
+
+export function setDeletedAccounts(keys: string[]) {
+  deletedKeys = new Set(keys.map((k) => String(k || '').toUpperCase()))
+}
+
+export function isDeletedAccount(cloudKey: string): boolean {
+  return deletedKeys.has(String(cloudKey || '').toUpperCase())
+}
+
+/**
+ * قاعدة ثابتة (375): **الفقدان مش حذف.** الحذف بيتبعت للسيرفر بس لما المستخدم
+ * يمسح الصف بنفسه — بيتسجل هنا كـtombstone. أي صف «مش موجود» على الجهاز
+ * مابيتحوّلش لحذف أبدًا، لأن جهاز فقد بياناته مش دليل إن حد مسح حاجة.
+ */
+const TOMB_KEY = 'mkp-tombstones'
+
+type Tombstones = Record<string, Record<string, string>>
+
+export function getTombstones(): Tombstones {
+  try {
+    const raw = localStorage.getItem(TOMB_KEY)
+    const all = raw ? (JSON.parse(raw) as Tombstones) : {}
+    return all && typeof all === 'object' ? all : {}
+  } catch {
+    return {}
+  }
+}
+
+function setTombstones(t: Tombstones): void {
+  try {
+    if (Object.keys(t).length) localStorage.setItem(TOMB_KEY, JSON.stringify(t))
+    else localStorage.removeItem(TOMB_KEY)
+  } catch {
+    /* ignore */
+  }
+}
+
+/** المستخدم مسح الصف بنفسه — ده الحذف الوحيد اللي بيترفع */
+export function markDeleted(entity: string, rowId: string): void {
+  if (!entity || !rowId) return
+  const t = getTombstones()
+  t[entity] = { ...(t[entity] || {}), [rowId]: new Date().toISOString() }
+  setTombstones(t)
+}
+
+function clearDeleted(entity: string, ids: string[]): void {
+  const t = getTombstones()
+  if (!t[entity]) return
+  for (const id of ids) delete t[entity][id]
+  if (!Object.keys(t[entity]).length) delete t[entity]
+  setTombstones(t)
+}
+
+/** Uploads local changes since the last push. */
+export async function pushChanges(
+  data: Tables,
+  businessId: string,
+  cloudKey: string,
+  canWrite?: (perm: string) => boolean
+): Promise<PushResult> {
+  if (isDeletedAccount(cloudKey)) throw new Error('account-deleted')
+  const s = getSession()
+  if (!s) throw new Error('signed-out')
+  const snap = getSnap()
+  // 333: نبني نسخة جديدة من اللقطة ومش بنستبدلها غير بعد ما الرفع ينجح.
+  // قبل كده كان الرفع المرفوض (403) بيسجّل الصفوف كأنها اترفعت، فالتعديل
+  // كان بيضيع للأبد من غير أي رسالة.
+  const nextSnap: Record<string, Record<string, string>> = { ...snap }
+  const now = new Date().toISOString()
+  const out: SyncRow[] = []
+  let deleted = 0
+
+  for (const entity of ENTITIES) {
+    // 345: الكيانات اللي مش من صلاحية المستخدم ماتتبعتش من الأصل
+    const need = ENTITY_PERM[entity]
+    if (canWrite && need && !canWrite(need)) continue
+    const prev = snap[entity] || {}
+    const next: Record<string, string> = {}
+    const rows = rowsOf(data, entity, businessId)
+    for (const row of rows) {
+      const id = String((row as { id?: string }).id || '')
+      if (!id) continue
+      const payload = syncableRow(entity, row as Record<string, unknown>)
+      const sig = signature(payload)
+      next[id] = sig
+      if (prev[id] !== sig) {
+        out.push({
+          cloud_key: cloudKey,
+          entity,
+          row_id: id,
+          payload,
+          deleted: false,
+          updated_at: now,
+          updated_by: deviceId()
+        })
+      }
+    }
+    // الحذف بيتبعت بس للصفوف اللي المستخدم مسحها بنفسه (tombstones)، وبس لو
+    // الجهاز كان عارفها قبل كده. أي صف ناقص غير كده = فقدان بيانات، مش حذف.
+    const tombs = getTombstones()[entity] || {}
+    const ids = Object.keys(tombs)
+    if (ids.length) {
+      // شبكة أمان: حذف جماعي (أكتر من 30% من صفوف الكيان) بيتوقف لحد تأكيد
+      const share = Object.keys(prev).length ? ids.length / Object.keys(prev).length : 0
+      if (ids.length > 3 && share > 0.3) {
+        console.warn('sync: mass deletion blocked for', entity, ids.length, 'of', Object.keys(prev).length)
+        continue
+      }
+      for (const id of ids) {
+        if (!prev[id]) continue
+        out.push({ cloud_key: cloudKey, entity, row_id: id, payload: null, deleted: true, updated_at: now, updated_by: deviceId() })
+        deleted += 1
+      }
+    }
+    nextSnap[entity] = next
+  }
+
+  if (!out.length) return { pushed: 0, deleted: 0 }
+
+  // 338: الرفع بقى **لكل كيان على حدة**. قبل كده الدفعة كلها كانت بتروح في
+  // طلب واحد، فكيان واحد مرفوع بالصلاحية (زي «الحسابات») كان بيسقّط معاه
+  // الفواتير كلها. دلوقتي الفاتورة بتترفع حتى لو كيان تاني اترفض.
+  const CHUNK = 200
+  const byEntity = new Map<string, SyncRow[]>()
+  for (const row of out) {
+    const list = byEntity.get(row.entity) || []
+    list.push(row)
+    byEntity.set(row.entity, list)
+  }
+  const refused: string[] = []
+  let firstError: (Error & { status?: number }) | null = null
+  const sent: Record<string, Record<string, string>> = {}
+  for (const [entity, rows] of byEntity) {
+    try {
+      for (let i = 0; i < rows.length; i += CHUNK) {
+        await rest('sync_rows?on_conflict=cloud_key,entity,row_id', {
+          method: 'POST',
+          headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+          body: JSON.stringify(rows.slice(i, i + CHUNK))
+        })
+      }
+      sent[entity] = nextSnap[entity] || {}
+      const pushedDeletes = rows.filter((r) => r.deleted).map((r) => r.row_id)
+      if (pushedDeletes.length) clearDeleted(entity, pushedDeletes)
+    } catch (err) {
+      refused.push(entity)
+      if (!firstError) firstError = err as Error & { status?: number }
+    }
+  }
+  // اللقطة بتتقدم للكيانات اللي اترفعت بس — المرفوضة تفضل مستنية ترفع تاني
+  const committed: Record<string, Record<string, string>> = { ...snap }
+  for (const entity of Object.keys(sent)) committed[entity] = sent[entity]
+  setSnap(committed)
+  setState({ ...getState(), lastPush: now, cloudKey })
+  const critical = refused.filter(isSalesCritical)
+  if (firstError && critical.length) {
+    const e = firstError as Error & { refused?: string[] }
+    e.refused = critical
+    throw e
+  }
+  return { pushed: out.length - deleted, deleted }
+}
+
+export type PullResult = { applied: number; removed: number; tables: Tables | null }
+
+/**
+ * Rows merged into the local copy. Shared by the incremental pull and the money
+ * reconcile so both follow exactly the same rules.
+ */
+/** 372: تعارض مزامنة بيتسجل في سجل العمليات بدل ما يضيع في السكوت */
+function logConflict(tables: Tables, entity: string, rowId: string) {
+  const log = (tables as unknown as { auditLog?: AuditRow[] }).auditLog
+  if (!Array.isArray(log)) return
+  const bizId = (tables.businesses && tables.businesses[0]?.id) || ''
+  log.push({
+    id: 'cf' + rowId + Math.random().toString(36).slice(2, 6),
+    businessId: bizId,
+    at: new Date().toISOString(),
+    who: 'المزامنة',
+    action: 'تعارض مزامنة',
+    target: entity + ' · ' + rowId,
+    extra: 'السيرفر عنده نسخة أحدث — التعديل المحلي اتحفظ وهيرتفع في الجولة الجاية'
+  })
+}
+
+function applyRows(
+  rows: SyncRow[],
+  next: Tables,
+  snap: Record<string, Record<string, string>>,
+  me: string
+): { applied: number; removed: number; maxSeen: string } {
+  let applied = 0
+  let removed = 0
+  let maxSeen = ''
+  for (const r of rows) {
+    if (r.updated_at && r.updated_at > maxSeen) maxSeen = r.updated_at
+    if (!(ENTITIES as readonly string[]).includes(r.entity)) continue
+    // 372: النسخة هي الحكم مش الفاعل. قبل كده أي صف كتبه نفس الجهاز كان بيتخطى
+    // للأبد، فتغيير من لوحة المنصة أو جهاز تاني أو الداتابيز ماكانش بيوصل.
+    // دلوقتي بنقارن updated_at بآخر نسخة شفناها لهذا الصف.
+    const atBucket = '@at:' + r.entity
+    const seenAt = (snap[atBucket] || {})[r.row_id] || ''
+    if (r.updated_at && seenAt && r.updated_at <= seenAt) continue
+    const entity = r.entity as Entity
+    const list = (next as unknown as Record<string, Record<string, unknown>[]>)[entity]
+    if (!Array.isArray(list)) continue
+    const idx = list.findIndex((x) => String(x.id) === r.row_id)
+      // قاعدة ثابتة: الـsync مايرفضش أبدًا بيانات اتعملت على الجهاز.
+  // الفاتورة اللي اتعملت حصلت — لو رفضنا رفعها تبقى حبيسة الجهاز وتضيع من
+  // حسابات المطعم. المنع بيبقى قبل العملية (checkout / شاشة الموديول)،
+  // والحالة بتتعلّم لصاحب المنصة في /admin — مش بنرفض الرفع.
+    const localSig = idx >= 0 ? signature(list[idx]) : ''
+    const snapSig = (snap[entity] || {})[r.row_id] || ''
+    // no snapshot entry = this device never synced this row, so the cloud copy wins
+    const locallyChanged = snapSig !== '' && localSig !== snapSig
+    // 366: حقول الاشتراك ملك السيرفر — تعديلها محليًا مايصحّش يمدّد تجربة
+    // ولا يفتح باقة. بتتاخد من السحابة دايمًا، وباقي الحقول تفضل للمحرر المحلي.
+    if (entity === 'businesses' && idx >= 0 && r.payload) {
+      const SRV = ['approval', 'active', 'plan', 'trialEndsAt', 'maxBranches', 'maxUsers', 'maxBrands', 'subscriptionEnd', 'modules']
+      const local = list[idx] as Record<string, unknown>
+      const inc = r.payload as Record<string, unknown>
+      let touched = false
+      for (const k of SRV) {
+        if (inc[k] !== undefined && JSON.stringify(local[k]) !== JSON.stringify(inc[k])) {
+          local[k] = inc[k]
+          touched = true
+        }
+      }
+      if (touched) {
+        list[idx] = local
+        next[entity] = list as never
+        applied += 1
+      }
+      if (locallyChanged) {
+        logConflict(next, entity, r.row_id)
+        continue
+      }
+    }
+    if (locallyChanged) {
+      // تعديل محلي مش مرفوع + نسخة أحدث على السيرفر: مانرميش تعديل الجهاز في
+      // السكوت — بنسيبه يتنشر ونسجّل التعارض في سجل العمليات
+      logConflict(next, entity, r.row_id)
+      continue
+    }
+    if (r.deleted) {
+      if (idx >= 0) {
+        next[entity] = list.filter((x) => String(x.id) !== r.row_id) as never
+        removed += 1
+      }
+      if (snap[entity]) delete snap[entity][r.row_id]
+      if (r.updated_at) snap[atBucket] = { ...(snap[atBucket] || {}), [r.row_id]: r.updated_at }
+      continue
+    }
+    if (!r.payload) continue
+    const row = { ...r.payload, id: r.row_id } as Record<string, unknown>
+    // a closed shift never reopens: a device that went stale must not put the
+    // drawer back to "open" in the cloud (it then blocks deleting the account)
+    if (entity === 'shifts' && idx >= 0) {
+      const local = list[idx] as { closedAt?: string }
+      const incoming = row as { closedAt?: string }
+      if (local.closedAt && !incoming.closedAt) continue
+    }
+    if (idx >= 0) {
+      // identical row: nothing to write, and no re-render on every sync round
+      if (signature(list[idx]) === signature(row)) {
+        snap[entity] = { ...(snap[entity] || {}), [r.row_id]: signature(row) }
+        if (r.updated_at) snap[atBucket] = { ...(snap[atBucket] || {}), [r.row_id]: r.updated_at }
+        continue
+      }
+      list[idx] = row
+    } else list.push(row)
+    next[entity] = list as never
+    snap[entity] = { ...(snap[entity] || {}), [r.row_id]: signature(row) }
+    if (r.updated_at) snap[atBucket] = { ...(snap[atBucket] || {}), [r.row_id]: r.updated_at }
+    applied += 1
+  }
+  return { applied, removed, maxSeen }
+}
+
+/**
+ * The money tables are pulled in full, not incrementally: an invoice or a shift
+ * that one device missed used to stay missing forever (the pull cursor was the
+ * device's own clock, so any clock difference hid rows for good). A shop has a
+ * few hundred invoices, so reading them is cheap and the drawer always matches.
+ */
+const MONEY_ENTITIES = ['sales', 'shifts', 'paymentTxns', 'paymentAccounts'] as const
+
+/** Pulls other devices' changes since the last pull and merges them into `data`. */
+export async function pullChanges(data: Tables, businessId: string, cloudKey: string): Promise<PullResult> {
+  const st = getState()
+  const key = encodeURIComponent(cloudKey)
+  const sameAccount = st.cloudKey === cloudKey
+  // a cursor from the device clock can sit ahead of the server clock, so each
+  // round re-reads a minute of overlap instead of trusting the exact instant
+  const OVERLAP_MS = 60_000
+  const since = sameAccount && st.lastPull ? new Date(new Date(st.lastPull).getTime() - OVERLAP_MS).toISOString() : '1970-01-01T00:00:00Z'
+
+  const me = deviceId()
+  const snap = getSnap()
+  const next: Tables = { ...data }
+  let applied = 0
+  let removed = 0
+  let maxSeen = ''
+
+  // 1) incremental pull, paged: a truncated page must never advance the cursor
+  // past rows it did not deliver
+  const PAGE = 1000
+  let cursor = since
+  for (let page = 0; page < 20; page++) {
+    const rows = await rest<SyncRow[]>(
+      `sync_rows?cloud_key=eq.${key}&updated_at=gte.${encodeURIComponent(cursor)}&order=updated_at.asc&limit=${PAGE}`
+    )
+    if (!rows.length) break
+    const r = applyRows(rows, next, snap, me)
+    applied += r.applied
+    removed += r.removed
+    if (r.maxSeen > maxSeen) maxSeen = r.maxSeen
+    if (rows.length < PAGE) break
+    const last = rows[rows.length - 1].updated_at
+    if (!last || last === cursor) break
+    cursor = last
+  }
+
+  // 2) money reconcile: every 5 minutes the invoices and shifts are read whole
+  const MONEY_EVERY_MS = 5 * 60 * 1000
+  const moneyStale = !st.lastMoney || Date.now() - new Date(st.lastMoney).getTime() > MONEY_EVERY_MS
+  if (moneyStale) {
+    const money = await rest<SyncRow[]>(
+      `sync_rows?cloud_key=eq.${key}&entity=in.(${MONEY_ENTITIES.join(',')})&order=updated_at.asc&limit=5000`
+    )
+    if (money.length) {
+      const r = applyRows(money, next, snap, me)
+      applied += r.applied
+      removed += r.removed
+    }
+  }
+
+  setSnap(snap)
+  setState({
+    ...getState(),
+    // the cursor is the newest server timestamp actually received, never "now"
+    lastPull: maxSeen || st.lastPull || '',
+    lastMoney: moneyStale ? new Date().toISOString() : st.lastMoney,
+    cloudKey
+  })
+  return { applied, removed, tables: applied || removed ? next : null }
+}
+
+/** Forgets what was already uploaded, so the next push sends everything again. */
+export function resetSnapshots(entities?: readonly string[]) {
+  if (entities && entities.length) {
+    const snap = getSnap()
+    entities.forEach((e) => delete snap[e])
+    setSnap(snap)
+    return
+  }
+  setSnap({})
+}
+
+/** Full sync round: push local changes, then pull others'. */
+export async function syncNow(
+  data: Tables,
+  businessId: string,
+  cloudKey: string,
+  canWrite?: (perm: string) => boolean
+): Promise<{ pushed: number; deleted: number; applied: number; removed: number; tables: Tables | null }> {
+  await ensureMembership(cloudKey)
+  await refreshClaimCode(cloudKey)
+  // the "already uploaded" snapshot is per account: after the platform owner
+  // switches accounts it would otherwise send the previous shop's row ids as
+  // deletions into the new account's key
+  const st = getState()
+  if (st.cloudKey && st.cloudKey !== cloudKey) resetSnapshots()
+  // pull first: a device that has never synced must adopt the cloud copy before
+  // it uploads its own seed data, otherwise a new device overwrites everyone.
+  const q = await pullChanges(data, businessId, cloudKey)
+  const merged = q.tables || data
+  const p = await pushChanges(merged, businessId, cloudKey, canWrite)
+  return { ...p, applied: q.applied, removed: q.removed, tables: q.tables }
+}
+
+/** Checks that the configured project answers and that our tables exist. */
+export async function checkCloud(cfg: CloudCfg): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch(`${cfg.url}/rest/v1/sync_rows?select=cloud_key&limit=1`, {
+      headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` }
+    })
+    if (res.status === 404) return { ok: false, error: 'tables-missing' }
+    if (res.status === 401 || res.status === 403) return { ok: false, error: 'key-rejected' }
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` }
+    return { ok: true }
+  } catch (e) {
+    return { ok: false, error: String((e as Error).message || e).slice(0, 120) }
+  }
+}
+
+/** Sends the "reset your password" email through Supabase auth. */
+export async function requestPasswordReset(email: string): Promise<boolean> {
+  const cfg = getCloudCfg()
+  if (!cfg) throw new Error('cloud-not-configured')
+  const res = await fetch(`${cfg.url}/auth/v1/recover`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', apikey: cfg.key },
+    body: JSON.stringify({ email })
+  })
+  if (!res.ok) {
+    const text = await res.text()
+    throw new Error(text.slice(0, 160) || `HTTP ${res.status}`)
+  }
+  return true
+}
+
+/**
+ * صلاحيات الموظف على السيرفر: المالك بيكتب دور العضو وصلاحياته في sync_members،
+ * وبعد كده سياسة الكتابة بتتحقق من الصلاحية قبل أي تعديل على الصفوف.
+ * الدالة security definer وبتتحقق من مالك النشاط جواها.
+ */
+export async function setMemberPerms(
+  cloudKey: string,
+  email: string,
+  role: string,
+  perms: string[]
+): Promise<boolean> {
+  if (!cloudKey || !email) return false
+  try {
+    const r = await rest<boolean>('rpc/set_member_perms', {
+      method: 'POST',
+      body: JSON.stringify({ p_cloud_key: cloudKey.trim().toUpperCase(), p_email: email.trim(), p_role: role, p_perms: perms })
+    })
+    return r === true
+  } catch {
+    return false
+  }
+}
+
+/** Everything one business has in the cloud — used to rebuild an account on a new device. */
+/**
+ * دخول جهاز نضيف بحساب موظف/مالك اتعمل من لوحة المنصة (مالوش مستخدم Supabase).
+ *
+ * السيرفر بيتحقق من الباسورد بنفسه (crypt/bcrypt) وبعد كده بيرجّع صفوف الحساب
+ * — فالجهاز بيقدر يدخل من غير جلسة سحابية، ومفيش أي بيانات بتطلع لحد ما
+ * الباسورد يتحقق.
+ */
+export async function staffRestore(
+  email: string,
+  password: string
+): Promise<{ ok: boolean; error?: string; cloudKey?: string; rows?: Record<string, Record<string, unknown>[]> }> {
+  const cfg = getCloudCfg()
+  if (!cfg) return { ok: false, error: 'cloud-not-configured' }
+  const res = await fetch(`${cfg.url}/rest/v1/rpc/staff_restore`, {
+    method: 'POST',
+    headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ p_email: email.trim().toLowerCase(), p_password: password })
+  })
+  if (!res.ok) return { ok: false, error: `HTTP ${res.status}` }
+  const data = (await res.json()) as {
+    ok?: boolean
+    error?: string
+    cloud_key?: string
+    rows?: { entity: string; row_id: string; payload: Record<string, unknown> | null }[]
+  }
+  if (!data?.ok) return { ok: false, error: data?.error || 'no-user' }
+  const rows: Record<string, Record<string, unknown>[]> = {}
+  for (const r of data.rows || []) {
+    if (!r.payload) continue
+    if (!(ENTITIES as readonly string[]).includes(r.entity)) continue
+    ;(rows[r.entity] = rows[r.entity] || []).push({ ...r.payload, id: r.row_id })
+  }
+  return { ok: true, cloudKey: data.cloud_key, rows }
+}
+
+export async function fetchAllRows(cloudKey: string): Promise<Record<string, Record<string, unknown>[]>> {
+  const rows = await rest<{ entity: string; row_id: string; payload: Record<string, unknown> | null; deleted: boolean }[]>(
+    `sync_rows?cloud_key=eq.${encodeURIComponent(cloudKey)}&deleted=eq.false&select=entity,row_id,payload&limit=5000`
+  )
+  const out: Record<string, Record<string, unknown>[]> = {}
+  rows.forEach((r) => {
+    if (!r.payload) return
+    if (!(ENTITIES as readonly string[]).includes(r.entity)) return
+    ;(out[r.entity] = out[r.entity] || []).push({ ...r.payload, id: r.row_id })
+  })
+  return out
+}
+
+/**
+ * Every account this signed-in person owns: membership rows, plus any business
+ * whose record carries their email. A device that never synced (or an account
+ * the platform created) has no membership row yet, so the server function is
+ * what lets a fresh browser find the shop instead of showing an empty app.
+ */
+export async function findMyAccounts(): Promise<string[]> {
+  try {
+    const r = await rest<string[]>('rpc/find_my_accounts', { method: 'POST', body: '{}' })
+    return Array.isArray(r) ? r.filter(Boolean) : []
+  } catch {
+    return []
+  }
+}
+
+/**
+ * دور هذا المستخدم وصلاحياته على السيرفر (من sync_members).
+ * الجلسة بتاخد الدور من هنا — مش من صف النشاط — عشان الكاشير يبقى كاشير.
+ */
+export async function myMember(cloudKey: string): Promise<{ role: string | null; perms: string[] | null } | null> {
+  const key = String(cloudKey || '').trim().toUpperCase()
+  if (!key) return null
+  try {
+    // الدالة على السيرفر بتطابق العضو بالـuid أو بالإيميل من الـJWT، فالجهاز
+    // مش لازم يكون مربوط ولا صف العضوية لازم يكون بنفس uid
+    const rows = await rest<{ role: string | null; perms: string[] | null }[]>('rpc/my_member', {
+      method: 'POST',
+      body: JSON.stringify({ p_cloud_key: key })
+    })
+    return Array.isArray(rows) && rows.length ? rows[0] : null
+  } catch {
+    return null
+  }
+}
+
+/** The cloud keys this signed-in user belongs to. */
+export async function myCloudKeys(): Promise<{ cloud_key: string; email: string | null }[]> {
+  try {
+    return await rest<{ cloud_key: string; email: string | null }[]>('sync_members?select=cloud_key,email')
+  } catch {
+    return []
+  }
+}
+
+/**
+ * True when the signed-in account is a platform admin. Asks the security-definer
+ * function first: reading the table depends on a row-level policy, and a policy
+ * miss on a fresh device silently demoted the owner to a normal account.
+ */
+export async function amIPlatformAdmin(): Promise<boolean> {
+  try {
+    const r = await rest<boolean>('rpc/is_platform_admin', { method: 'POST', body: '{}' })
+    if (r === true) return true
+  } catch {
+    /* fall through to the table read */
+  }
+  try {
+    const rows = await rest<{ user_id: string }[]>('platform_admins?select=user_id&limit=1')
+    return rows.length > 0
+  } catch {
+    return false
+  }
+}

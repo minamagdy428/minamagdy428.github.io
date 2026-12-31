@@ -394,17 +394,31 @@ export default function POSPage() {
       return
     }
     if (c.categoryId) {
-      const inCat = lines.some((l) => {
-        const prod = data.products.find((x) => x.id === l.productId)
-        return prod?.categoryId === c.categoryId
-      })
-      if (!inCat) {
+      const catLines = lines.filter((l) => data.products.find((x) => x.id === l.productId)?.categoryId === c.categoryId)
+      if (!catLines.length) {
         const catName = data.categories.find((x) => x.id === c.categoryId)?.name || ''
         const msg = tx('الكوبون ده على تصنيف') + ' ' + catName + ' ' + tx('بس')
         setCouponErr(msg)
         toast.push(msg, 'err')
         return
       }
+      // 431: الخصم على أصناف التصنيف بس — بنحوّله مبلغ ثابت عشان الرقم اللي
+      // الكاشير شايفه هو نفسه اللي بيتحاسب عليه
+      const catTotal =
+        Math.round(
+          catLines.reduce(
+            (a, l) => a + (Number(l.price) + (l.mods || []).reduce((x, m) => x + (Number(m.price) || 0), 0)) * (Number(l.qty) || 0),
+            0
+          ) * 100
+        ) / 100
+      setCouponErr('')
+      setAppliedCoupon(c.code)
+      setDiscountType('fixed')
+      setDiscountValue(
+        c.type === 'percent' ? Math.round(catTotal * (Math.min(100, c.value) / 100) * 100) / 100 : Math.min(catTotal, c.value)
+      )
+      toast.push(tx('تم تطبيق') + (c.code) + ' — ' + money(c.type === 'percent' ? Math.round(catTotal * (Math.min(100, c.value) / 100) * 100) / 100 : Math.min(catTotal, c.value), cur))
+      return
     }
     setCouponErr('')
     setAppliedCoupon(c.code)

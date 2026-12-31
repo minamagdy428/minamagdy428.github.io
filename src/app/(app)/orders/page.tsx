@@ -487,7 +487,9 @@ export default function OrdersPage() {
               <span className="label">{tx('PIN المدير أو باسورده')}</span>
               <input className="input" type="password" dir="ltr" value={askSecret} onChange={(e) => setAskSecret(e.target.value)} placeholder="••••" />
               <div className="text-[11px] text-slate-500 mt-1">
-                {tx('الإلغاء والاسترجاع محتاجين اعتماد مدير — PIN لو متظبط، أو باسورد المدير.')}
+                {hasStaffPin()
+                  ? tx('الإلغاء والاسترجاع محتاجين اعتماد مدير — PIN المدير أو باسورده.')
+                  : tx('مفيش PIN متظبط على الجهاز — اكتب باسورد المالك أو المدير.')}
               </div>
             </div>
             {askErr ? (

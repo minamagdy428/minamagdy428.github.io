@@ -2780,7 +2780,29 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     if (!user.isPlatformOwner && !isDemo() && sellingBlocked(business)) {
       throw new Error('تجربتك خلصت — كمّل الاشتراك عشان تكمّل بيع')
     }
-    const { subtotal, discount, tax, total } = computeTotals(input.lines, input.discountType, input.discountValue, input.tip)
+    // 431: كوبون التصنيف بيتحسب على **أصناف التصنيف بس**، مش على السلة كلها.
+    // الكاشير كان بيطبّق 15% على 133 (برجر + تشيز كيك) بدل 15% على 45.
+    let effDiscountType = input.discountType
+    let effDiscountValue = input.discountValue
+    const couponForLines = input.couponCode
+      ? data.coupons.find((c) => c.businessId === business.id && c.code === input.couponCode)
+      : undefined
+    if (couponForLines?.categoryId) {
+      const catTotal =
+        Math.round(
+          sum(
+            input.lines
+              .filter((l) => data.products.find((p) => p.id === l.productId)?.categoryId === couponForLines.categoryId)
+              .map((l) => (Number(l.price) + sum((l.mods || []).map((m) => Number(m.price) || 0))) * (Number(l.qty) || 0))
+          ) * 100
+        ) / 100
+      effDiscountType = 'fixed'
+      effDiscountValue =
+        couponForLines.type === 'percent'
+          ? Math.round(catTotal * (Math.min(100, Number(couponForLines.value) || 0) / 100) * 100) / 100
+          : Math.min(catTotal, Number(couponForLines.value) || 0)
+    }
+    const { subtotal, discount, tax, total } = computeTotals(input.lines, effDiscountType, effDiscountValue, input.tip)
     const table = input.tableId ? data.tables.find((t) => t.id === input.tableId) : undefined
     const customer = input.customerId ? data.customers.find((c) => c.id === input.customerId) : undefined
     // 424: «على الحساب» = مديونية على العميل — لازم عميل، وبيتحسب على الحد الائتماني
@@ -2830,8 +2852,8 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       lines: input.lines,
       subtotal,
       discount,
-      discountType: input.discountType,
-      discountValue: input.discountValue,
+      discountType: effDiscountType,
+      discountValue: effDiscountValue,
       couponCode: input.couponCode,
       tax,
       tip: input.tip,

@@ -1186,7 +1186,8 @@ export async function pullChanges(data: Tables, businessId: string, cloudKey: st
       `sync_rows?cloud_key=eq.${key}&updated_at=gte.${encodeURIComponent(cursor)}&order=updated_at.asc&limit=${PAGE}`
     )
     if (!rows.length) break
-    const r = applyRows(rows, next, snap, me)
+    // 410: السجل يفضل على السيرفر — مابنزّلوش للجهاز
+    const r = applyRows(rows.filter((x) => x.entity !== 'auditLog'), next, snap, me)
     applied += r.applied
     removed += r.removed
     if (r.maxSeen > maxSeen) maxSeen = r.maxSeen
@@ -1369,6 +1370,15 @@ export async function fetchEntityRows(cloudKey: string, entity: string): Promise
   }
 }
 
+/** 410: سجل العمليات محليًا محدود — آخر 300 سطر بس (النسخة الكاملة على السيرفر). */
+export function capAuditLog<T extends Record<string, unknown>>(rows: T[]): T[] {
+  if (!Array.isArray(rows) || rows.length <= 300) return rows
+  return rows
+    .slice()
+    .sort((a, b) => String((a as { at?: string }).at || '').localeCompare(String((b as { at?: string }).at || '')))
+    .slice(-300)
+}
+
 export async function fetchAllRows(cloudKey: string): Promise<Record<string, Record<string, unknown>[]>> {
   // 410: **مفيش سقف ثابت**. قبل كده كنا بنقرا 5000 صف وبس، فأي حساب كبير (سجل
   // عمليات بالآلاف) كان بيفقد الصفوف اللي بعد الحد بصمت — بما فيها مبيعات وأصناف.
@@ -1386,6 +1396,8 @@ export async function fetchAllRows(cloudKey: string): Promise<Record<string, Rec
     rows.forEach((r) => {
       if (!r.payload) return
       if (!(ENTITIES as readonly string[]).includes(r.entity)) return
+      // 410: سجل العمليات مش بيتسحب للجهاز (أكبر كيان وأقلهم فايدة محليًا)
+      if (r.entity === 'auditLog') return
       ;(out[r.entity] = out[r.entity] || []).push({ ...r.payload, id: r.row_id })
     })
     total += rows.length

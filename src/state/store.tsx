@@ -22,7 +22,7 @@ import { migrateDeviceBranches, migrateProductBranchStock, migrateStockByBranch,
 import { PERMISSIONS } from '@/lib/types'
 import { buildSeed, emptySeed } from '@/lib/seed'
 import { expectedCashOf } from '@/lib/metrics'
-import { markDeleted, markLocalEdit, pendingEditCount, purgeSecretFields } from '@/lib/sync'
+import { capAuditLog, markDeleted, markLocalEdit, pendingEditCount, purgeSecretFields } from '@/lib/sync'
 import { sellingBlocked } from '@/lib/trial'
 import { checkPassword } from '@/lib/password'
 import { buildReceipt, etaConfigured, etaDrain, etaEnqueue, etaNextNumber, etaPrevUuid } from '@/lib/eta'
@@ -578,6 +578,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const liveLog = dataRef.current?.auditLog
     if (liveLog && (!next.auditLog || next.auditLog.length < liveLog.length)) {
       next = { ...next, auditLog: liveLog }
+    }
+    // 410: السجل محليًا آخر 300 سطر بس — النسخة الكاملة على السيرفر
+    if (Array.isArray(next.auditLog) && next.auditLog.length > 300) {
+      next = { ...next, auditLog: capAuditLog(next.auditLog as unknown as Record<string, unknown>[]) as unknown as Tables['auditLog'] }
     }
     next = stampChanges(dataRef.current, next)
     dataRef.current = next

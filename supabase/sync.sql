@@ -171,3 +171,25 @@ begin
   return NEW;
 end
 $function$;
+
+-- 401: pgcrypto `crypt()` بيفهم `$2a$` مش `$2b$` (bcryptjs بيطلع `$2b$`)، فكان
+-- أي دخول من جهاز نضيف (بيتحقق على السيرفر) بيرجع «الباسورد مش صح».
+create or replace function public.staff_restore(p_email text, p_password text) returns jsonb
+language plpgsql security definer set search_path to 'public','extensions' as $function$
+declare k text; h text; h2 text; rows jsonb;
+begin
+  if coalesce(trim(p_email),'') = '' or coalesce(p_password,'') = '' then return jsonb_build_object('error','no-user'); end if;
+  select s.cloud_key, s.payload->>'passwordHash' into k, h
+    from public.sync_rows s
+   where s.entity='users' and s.deleted=false
+     and lower(coalesce(s.payload->>'email','')) = lower(trim(p_email))
+     and coalesce(s.payload->>'passwordHash','') <> ''
+   order by s.updated_at desc limit 1;
+  if k is null then return jsonb_build_object('error','no-user'); end if;
+  if h not like '$2%' then return jsonb_build_object('error','legacy-hash'); end if;
+  h2 := replace(replace(h, '$2b$', '$2a$'), '$2y$', '$2a$');
+  if extensions.crypt(p_password, h2) <> h2 then return jsonb_build_object('error','bad-password'); end if;
+  select coalesce(jsonb_agg(jsonb_build_object('entity', s.entity, 'row_id', s.row_id, 'payload', s.payload)), '[]'::jsonb) into rows
+    from public.sync_rows s where s.cloud_key = k and s.deleted = false;
+  return jsonb_build_object('ok', true, 'cloud_key', k, 'rows', rows);
+end $function$;

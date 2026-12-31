@@ -596,7 +596,7 @@ export type PullResult = { applied: number; removed: number; tables: Tables | nu
  * reconcile so both follow exactly the same rules.
  */
 /** 372: تعارض مزامنة بيتسجل في سجل العمليات بدل ما يضيع في السكوت */
-function logConflict(tables: Tables, entity: string, rowId: string) {
+function logConflict(tables: Tables, entity: string, rowId: string, winner: 'local' | 'server' = 'server') {
   const log = (tables as unknown as { auditLog?: AuditRow[] }).auditLog
   if (!Array.isArray(log)) return
   const bizId = (tables.businesses && tables.businesses[0]?.id) || ''
@@ -607,7 +607,10 @@ function logConflict(tables: Tables, entity: string, rowId: string) {
     who: 'المزامنة',
     action: 'تعارض مزامنة',
     target: entity + ' · ' + rowId,
-    extra: 'السيرفر عنده نسخة أحدث — التعديل المحلي اتحفظ وهيرتفع في الجولة الجاية'
+    extra:
+      winner === 'local'
+        ? 'نسخة الجهاز أحدث — المحلي كسب وهيرتفع في الجولة الجاية'
+        : 'نسخة السيرفر أحدث — اتطبقت على الجهاز، والتعديل المحلي الأقدم اتسجل هنا'
   })
 }
 
@@ -639,8 +642,14 @@ function applyRows(
   // والحالة بتتعلّم لصاحب المنصة في /admin — مش بنرفض الرفع.
     const localSig = idx >= 0 ? signature(list[idx]) : ''
     const snapSig = (snap[entity] || {})[r.row_id] || ''
-    // no snapshot entry = this device never synced this row, so the cloud copy wins
-    const locallyChanged = snapSig !== '' && localSig !== snapSig
+    const locallyChanged = localSig !== '' && localSig !== snapSig
+    // 388: الحكم **بالوقت** مش ببصمة المزامنة. صف محلي أحدث من نسخة السيرفر بيكسب،
+    // و«مفيش بصمة» مبقاش معناه إن السحابة تكسب — ده كان بيضيّع أي تعديل على جهاز
+    // نضيف أو بعد مسح التخزين. صف قديم مالوش وقت محلي = السحابة تكسب.
+    const localAt = idx >= 0 ? String((list[idx] as { updatedAt?: string }).updatedAt || '') : ''
+    const serverAt = String(r.updated_at || '')
+    const localNewer = !!localAt && !!serverAt && localAt > serverAt
+    const tieLocalWins = !!localAt && !!serverAt && localAt === serverAt && localSig !== signature({ ...(r.payload || {}), id: r.row_id })
     // 366: حقول الاشتراك ملك السيرفر — تعديلها محليًا مايصحّش يمدّد تجربة
     // ولا يفتح باقة. بتتاخد من السحابة دايمًا، وباقي الحقول تفضل للمحرر المحلي.
     if (entity === 'businesses' && idx >= 0 && r.payload) {
@@ -659,16 +668,19 @@ function applyRows(
         next[entity] = list as never
         applied += 1
       }
-      if (locallyChanged) {
-        logConflict(next, entity, r.row_id)
+      if (localNewer || tieLocalWins) {
+        logConflict(next, entity, r.row_id, 'local')
         continue
       }
     }
-    if (locallyChanged) {
-      // تعديل محلي مش مرفوع + نسخة أحدث على السيرفر: مانرميش تعديل الجهاز في
-      // السكوت — بنسيبه يتنشر ونسجّل التعارض في سجل العمليات
-      logConflict(next, entity, r.row_id)
+    if (localNewer || tieLocalWins) {
+      // نسخة الجهاز أحدث (أو متعادلة باختلاف): بنحتفظ بيها ونسجّل السطر
+      logConflict(next, entity, r.row_id, 'local')
       continue
+    }
+    if (locallyChanged && localAt && serverAt && serverAt > localAt) {
+      // السيرفر أحدث فعلًا: بيتطبق، وبنسجّل إن تعديل محلي أقدم اتحفظ في السجل
+      logConflict(next, entity, r.row_id, 'server')
     }
     if (r.deleted) {
       if (idx >= 0) {
@@ -799,11 +811,20 @@ export async function syncNow(
   // deletions into the new account's key
   const st = getState()
   if (st.cloudKey && st.cloudKey !== cloudKey) resetSnapshots()
-  // pull first: a device that has never synced must adopt the cloud copy before
-  // it uploads its own seed data, otherwise a new device overwrites everyone.
+  // 388: جهاز **لسه ما سحبش** الحساب ده لازم ياخد نسخة السحابة الأول، وإلا
+  // بياناته الابتدائية تغطي على كل الأجهزة. غير كده: **ادفع الأول وبعدين اسحب** —
+  // عشان أي تعديل محلي يتدفع قبل ما أي سحب يلمسه (كان فيه نافذة 2.5 ثانية/60 ثانية
+  // بيضيع فيها التعديل ويرجع نسخة السيرفر).
+  const st0 = getState()
+  const firstTime = !(st0.cloudKey === cloudKey && st0.lastPull)
+  if (firstTime) {
+    const q0 = await pullChanges(data, businessId, cloudKey)
+    const merged0 = q0.tables || data
+    const p0 = await pushChanges(merged0, businessId, cloudKey, canWrite)
+    return { ...p0, applied: q0.applied, removed: q0.removed, tables: q0.tables }
+  }
+  const p = await pushChanges(data, businessId, cloudKey, canWrite)
   const q = await pullChanges(data, businessId, cloudKey)
-  const merged = q.tables || data
-  const p = await pushChanges(merged, businessId, cloudKey, canWrite)
   return { ...p, applied: q.applied, removed: q.removed, tables: q.tables }
 }
 

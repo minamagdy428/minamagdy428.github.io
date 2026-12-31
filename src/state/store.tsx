@@ -526,6 +526,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // every mutation reads the newest snapshot, so two calls in the same tick
   // (create business → create its owner) can't overwrite each other
   const dataRef = useRef<Tables>(data)
+  // 388: تعديل الإعدادات (بيانات النشاط/الفرع/البراند/الضريبة/ETA…) بيترفع فورًا،
+  // مش بعد 2.5 ثانية — النافذة دي كانت كفاية إن سحب يغطي التعديل قبل رفعه.
+  const urgentSync = useRef(false)
+  const SETTINGS_TABLES = ['businesses', 'branches', 'brands']
   dataRef.current = data
   const persist = (next: Tables) => {
     // 349: أي persist بيتنادى بنسخة بيانات قديمة (منيو/فواتير) مايمسحش سجل
@@ -683,7 +687,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!silent) setCloudState((c) => ({ ...c, status: 'syncing', error: '' }))
     try {
       // 345: منع رفع كيانات مش من صلاحية المستخدم (زي users للكاشير)
-      const res = await syncNow(data, business.id, cloudKeyOf(business), (perm) => can(perm as never))
+      // 388: الحالة من المصدر وقت الدفع نفسه — مش من closure الرندر، وإلا تعديل
+      // اتعمل بعد بداية الدورة يتحسب غلط ويتمسح
+      const res = await syncNow(dataRef.current, business.id, cloudKeyOf(business), (perm) => can(perm as never))
       if (res.tables) {
         // the pull was computed from a snapshot taken before this round: keep any
         // account/branch added meanwhile, otherwise a sync silently drops the
@@ -827,12 +833,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, user?.id, business?.id, cloud.configured, cloud.email])
 
-  // push local edits shortly after they happen
+  // push local edits shortly after they happen (settings changes go out at once)
   useEffect(() => {
     if (!cloud.configured || !cloud.email || !business) return
+    const urgent = urgentSync.current
+    urgentSync.current = false
     const t = setTimeout(() => {
       runSync(true)
-    }, 2500)
+    }, urgent ? 300 : 2500)
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, cloud.configured, cloud.email, business?.id])
@@ -2124,7 +2132,10 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     // a browser that saved data before a table existed has no key for it: never spread undefined
     const all = (live[table] as unknown as { id: string }[] | undefined) || []
     audit('إضافة ' + label(table, row as { name?: string; number?: number }), String((row as { id: string }).id))
-    persist({ ...live, [table]: [row, ...all] } as Tables)
+    const at = new Date().toISOString()
+    if (SETTINGS_TABLES.includes(table)) urgentSync.current = true
+    const stamped = { ...(row as Record<string, unknown>), createdAt: (row as { createdAt?: string }).createdAt || at, updatedAt: at }
+    persist({ ...live, [table]: [stamped, ...all] } as Tables)
   }
 
   const update: Ctx['update'] = (table, id, patch) => {
@@ -2140,7 +2151,14 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     const all = (live[table] as unknown as { id: string }[] | undefined) || []
     const row = all.find((r) => r.id === id) as { name?: string; number?: number } | undefined
     audit('تعديل ' + label(table, row), String(id))
-    persist({ ...live, [table]: all.map((r) => (r.id === id ? { ...r, ...patch } : r)) } as Tables)
+    // 388: وقت التعديل المحلي هو الحكم في المزامنة — بدون الطابع ده السحب
+    // مايعرفش مين أحدث فيغطي على التعديل
+    const at = new Date().toISOString()
+    if (SETTINGS_TABLES.includes(table)) urgentSync.current = true
+    persist({
+      ...live,
+      [table]: all.map((r) => (r.id === id ? { ...r, ...patch, updatedAt: at } : r))
+    } as Tables)
   }
 
   /** Manager PIN: hashed locally, verified on the server too when cloud is on. */

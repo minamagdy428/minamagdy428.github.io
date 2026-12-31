@@ -841,9 +841,11 @@ function applyRows(
     // و«مفيش بصمة» مبقاش معناه إن السحابة تكسب — ده كان بيضيّع أي تعديل على جهاز
     // نضيف أو بعد مسح التخزين. صف قديم مالوش وقت محلي = السحابة تكسب.
     const localAt = idx >= 0 ? String((list[idx] as { updatedAt?: string }).updatedAt || '') : ''
-    // 390: مقارنة **وقت الصف** مش وقت وصوله للسيرفر. ترتيب الوصول كان بيخلي
-    // تعديل أقدم يوصل متأخر فيكسب على الأحدث ويضيّع شغل الجهاز التاني في السكوت.
-    const serverAt = String((r.payload as { updatedAt?: string } | null)?.updatedAt || r.updated_at || '')
+    // 392: الترتيب **بوقت السيرفر** (updated_at اللي السيرفر ختمه) مش بوقت الجهاز.
+    // جهاز بساعة غلط مايقدرش يرفع نسخة «أقدم» ويعتمد عليها.
+    const serverAt = String(r.updated_at || '')
+    const localSat = idx >= 0 ? String((list[idx] as { __sat?: string }).__sat || '') : ''
+    const serverNewer = !!serverAt && (!localSat || serverAt > localSat)
     const localNewer = !!localAt && !!serverAt && localAt > serverAt
     const pendingLocal = isDirty(entity, r.row_id)
     const tieLocalWins = !!localAt && !!serverAt && localAt === serverAt && localSig !== signature({ ...(r.payload || {}), id: r.row_id })
@@ -865,10 +867,15 @@ function applyRows(
         next[entity] = list as never
         applied += 1
       }
-      if (localNewer || tieLocalWins || pendingLocal) logConflict(next, entity, r.row_id, 'local')
+      if (!serverNewer || pendingLocal) logConflict(next, entity, r.row_id, 'local')
     }
-    if (localNewer || tieLocalWins || pendingLocal) logConflict(next, entity, r.row_id, 'local')
-    if (locallyChanged && serverAt && (!localAt || serverAt > localAt)) {
+    if (pendingLocal) {
+      // تعديل على الجهاز لسه ما اترفعش: بنحتفظ بيه (والدمج حقل بحقل بيعرف حقوقه)
+      logConflict(next, entity, r.row_id, 'local')
+    } else if (!serverNewer) {
+      continue
+    }
+    if (locallyChanged && serverNewer && !pendingLocal) {
       // السيرفر أحدث فعلًا: بيتطبق، والتعديل المحلي الأقدم بيتسجل بالقيمتين
       const localValue = idx >= 0 ? signature(list[idx]) : ''
       const serverValue = r.payload ? signature(r.payload as Record<string, unknown>) : ''
@@ -888,7 +895,8 @@ function applyRows(
     if (!r.payload) continue
     // 390: الدمج حقل بحقل — الحقل الأحدث بس هو اللي بيتغيّر، مش الصف كله
     const merged = idx >= 0 ? mergeByField(list[idx] as Record<string, unknown>, r.payload as Record<string, unknown>) : { ...r.payload }
-    const row = { ...merged, id: r.row_id } as Record<string, unknown>
+    // 392: النسخة اللي عندنا بقت مبنية على نسخة السيرفر دي — وقتها هو المرجع
+    const row = { ...merged, id: r.row_id, __sat: serverAt } as Record<string, unknown>
     // a closed shift never reopens: a device that went stale must not put the
     // drawer back to "open" in the cloud (it then blocks deleting the account)
     if (entity === 'shifts' && idx >= 0) {

@@ -780,7 +780,7 @@ export async function pushChanges(
   return { pushed: out.length - deleted, deleted }
 }
 
-export type PullResult = { applied: number; removed: number; tables: Tables | null }
+export type PullResult = { applied: number; removed: number; tables: Tables | null; incomplete?: boolean }
 
 /**
  * Rows merged into the local copy. Shared by the incremental pull and the money
@@ -1179,7 +1179,9 @@ export async function pullChanges(data: Tables, businessId: string, cloudKey: st
   // past rows it did not deliver
   const PAGE = 1000
   let cursor = since
+  let incomplete = false
   for (let page = 0; page < 20; page++) {
+    if (page === 19) incomplete = true
     const rows = await rest<SyncRow[]>(
       `sync_rows?cloud_key=eq.${key}&updated_at=gte.${encodeURIComponent(cursor)}&order=updated_at.asc&limit=${PAGE}`
     )
@@ -1192,19 +1194,24 @@ export async function pullChanges(data: Tables, businessId: string, cloudKey: st
     const last = rows[rows.length - 1].updated_at
     if (!last || last === cursor) break
     cursor = last
+    incomplete = false
   }
 
   // 2) money reconcile: every 5 minutes the invoices and shifts are read whole
   const MONEY_EVERY_MS = 5 * 60 * 1000
   const moneyStale = !st.lastMoney || Date.now() - new Date(st.lastMoney).getTime() > MONEY_EVERY_MS
   if (moneyStale) {
-    const money = await rest<SyncRow[]>(
-      `sync_rows?cloud_key=eq.${key}&entity=in.(${MONEY_ENTITIES.join(',')})&order=updated_at.asc&limit=5000`
-    )
-    if (money.length) {
+    // 410: صفحات بدل سقف 5000 — المبيعات كلها، مش أول 5000 صف
+    for (let page = 0; page < 100; page++) {
+      // eslint-disable-next-line no-await-in-loop
+      const money = await rest<SyncRow[]>(
+        `sync_rows?cloud_key=eq.${key}&entity=in.(${MONEY_ENTITIES.join(',')})&order=updated_at.asc&limit=1000&offset=${page * 1000}`
+      )
+      if (!money.length) break
       const r = applyRows(money, next, snap, me)
       applied += r.applied
       removed += r.removed
+      if (money.length < 1000) break
     }
   }
 
@@ -1253,6 +1260,8 @@ export async function syncNow(
   // قيم قديمة (ويرجّع حقل اتمسح) لأن الطوابع على النسختين القديمتين متساوية.
   // التعديل المحلي اللي لسه ما اترفع محمي بـ`mkp-local-edits` + `__mt`، فمش بيتغطى.
   const q = await pullChanges(data, businessId, cloudKey)
+  // 410: سحب ناقص = **ممنوع رفع**. جهاز بنسخة ناقصة ممكن يمسح بيانات السيرفر.
+  if (q.incomplete) throw Object.assign(new Error('pull-incomplete'), { status: 0, code: 'pull-incomplete' })
   const merged = q.tables || data
   const p = await pushChanges(merged, businessId, cloudKey, canWrite)
   return { ...p, applied: q.applied, removed: q.removed, tables: q.tables }
@@ -1361,15 +1370,28 @@ export async function fetchEntityRows(cloudKey: string, entity: string): Promise
 }
 
 export async function fetchAllRows(cloudKey: string): Promise<Record<string, Record<string, unknown>[]>> {
-  const rows = await rest<{ entity: string; row_id: string; payload: Record<string, unknown> | null; deleted: boolean }[]>(
-    `sync_rows?cloud_key=eq.${encodeURIComponent(cloudKey)}&deleted=eq.false&select=entity,row_id,payload&limit=5000`
-  )
+  // 410: **مفيش سقف ثابت**. قبل كده كنا بنقرا 5000 صف وبس، فأي حساب كبير (سجل
+  // عمليات بالآلاف) كان بيفقد الصفوف اللي بعد الحد بصمت — بما فيها مبيعات وأصناف.
+  // دلوقتي بنقرا صفحات مرتّبة بـ`row_id` لحد ما السيرفر يرجّع أقل من صفحة.
+  const PAGE = 1000
+  const MAX_PAGES = 500
   const out: Record<string, Record<string, unknown>[]> = {}
-  rows.forEach((r) => {
-    if (!r.payload) return
-    if (!(ENTITIES as readonly string[]).includes(r.entity)) return
-    ;(out[r.entity] = out[r.entity] || []).push({ ...r.payload, id: r.row_id })
-  })
+  let total = 0
+  for (let page = 0; page < MAX_PAGES; page++) {
+    // eslint-disable-next-line no-await-in-loop
+    const rows = await rest<{ entity: string; row_id: string; payload: Record<string, unknown> | null; deleted: boolean }[]>(
+      `sync_rows?cloud_key=eq.${encodeURIComponent(cloudKey)}&deleted=eq.false&select=entity,row_id,payload&order=row_id.asc&limit=${PAGE}&offset=${page * PAGE}`
+    )
+    if (!rows.length) break
+    rows.forEach((r) => {
+      if (!r.payload) return
+      if (!(ENTITIES as readonly string[]).includes(r.entity)) return
+      ;(out[r.entity] = out[r.entity] || []).push({ ...r.payload, id: r.row_id })
+    })
+    total += rows.length
+    if (rows.length < PAGE) break
+  }
+  if (typeof window !== 'undefined') console.log('[sync] fetched rows', total, Object.fromEntries(Object.entries(out).map(([k, v]) => [k, v.length])))
   return out
 }
 

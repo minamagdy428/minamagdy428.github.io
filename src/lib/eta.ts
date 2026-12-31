@@ -269,38 +269,62 @@ export async function etaToken(cfg: EtaConfig): Promise<string> {
   return json.access_token
 }
 
-export type EtaSubmitResult = { accepted: number; rejected: number; submissionUUID?: string; raw?: string }
+export type EtaSubmitResult = { accepted: number; rejected: number; submissionUUID?: string; raw?: string; simulated?: boolean }
 
 /** إرسال إيصال واحد (أو دفعة) */
 const SIM_LOG_KEY = 'mkp-eta-sim-log'
 
-/** سجل المحاكي — آخر الإيصالات اللي «اتبعتت» في البيئة الوهمية */
-export function etaSimLog(): { at: string; uuid: string; receiptNumber: string; total: number; previousUUID: string; accepted: boolean }[] {
-  return readJson<{ at: string; uuid: string; receiptNumber: string; total: number; previousUUID: string; accepted: boolean }[]>(SIM_LOG_KEY, [])
+export type EtaSimEntry = {
+  at: string
+  uuid: string
+  receiptNumber: string
+  total: number
+  previousUUID: string
+  accepted: boolean
+  simulated: true
 }
 
+/** سجل المحاكي — سطر واحد لكل إيصال (آخر 200) */
+export function etaSimLog(): EtaSimEntry[] {
+  return readJson<EtaSimEntry[]>(SIM_LOG_KEY, [])
+}
+
+/**
+ * المحاكي: مفيش شبكة، لكن النتيجة **نجاح** زي البوابة بالظبط (مش خطأ).
+ * - uuid ورقم الإيصال بيتولّدوا قبل التسجيل.
+ * - previousUUID = uuid بتاع آخر إيصال **مقبول** في السجل (أول واحد = '').
+ * - سطر واحد لكل إيصال: إعادة المحاولة بتحدّث السطر مش بتضيف واحد جديد.
+ */
 function etaSimulate(receipts: EtaReceipt[]): EtaSubmitResult {
   const log = etaSimLog()
   let accepted = 0
   let rejected = 0
   for (const r of receipts) {
-    // أسماء الحقول زي ما هي في EtaReceipt بالظبط: uuid / receiptNumber / totalAmount / previousUUID
-    const doc = r as unknown as { uuid?: string; receiptNumber?: string; totalAmount?: number; previousUUID?: string }
+    // أسماء الحقول زي ما هي في EtaReceipt بالظبط: uuid / receiptNumber / totalAmount
+    const doc = r as unknown as { uuid?: string; receiptNumber?: string; totalAmount?: number }
+    const uuid = String(doc.uuid || '')
+    const receiptNumber = String(doc.receiptNumber || '')
+    const total = Number(doc.totalAmount) || 0
     // نفس تحقق البوابة: لازم UUID ورقم إيصال ومبلغ
-    const ok = !!doc.uuid && !!doc.receiptNumber && Number(doc.totalAmount) >= 0
+    const ok = !!uuid && !!receiptNumber && total >= 0
+    const prevAccepted = [...log].reverse().find((x) => x.accepted && x.uuid && x.uuid !== uuid)
+    const entry: EtaSimEntry = {
+      at: new Date().toISOString(),
+      uuid,
+      receiptNumber,
+      total,
+      previousUUID: ok ? prevAccepted?.uuid || '' : '',
+      accepted: ok,
+      simulated: true
+    }
+    const at = log.findIndex((x) => x.uuid && x.uuid === uuid)
+    if (at >= 0) log[at] = entry
+    else log.push(entry)
     if (ok) accepted += 1
     else rejected += 1
-    log.push({
-      at: new Date().toISOString(),
-      uuid: String(doc.uuid || ''),
-      receiptNumber: String(doc.receiptNumber || ''),
-      total: Number(doc.totalAmount) || 0,
-      previousUUID: String(doc.previousUUID || ''),
-      accepted: ok
-    })
   }
   writeJson(SIM_LOG_KEY, log.slice(-200))
-  return { accepted, rejected, raw: 'SIMULATOR — مفيش إرسال حقيقي للضرائب' }
+  return { accepted, rejected, simulated: true, submissionUUID: 'SIM-' + Date.now().toString(36).toUpperCase() }
 }
 
 export async function etaSubmit(cfg: EtaConfig, receipts: EtaReceipt[]): Promise<EtaSubmitResult> {
@@ -427,8 +451,9 @@ export async function etaDrain(cfg?: Partial<EtaConfig> | null): Promise<{ sent:
   let failed = 0
   const keep: EtaQueueItem[] = []
   for (const item of q) {
-    // أقدم من 24 ساعة = محتاج طلب تأخير على البوابة، مش إرسال عادي
-    if (Date.now() - new Date(item.at).getTime() > DAY) {
+    // أقدم من 24 ساعة = محتاج طلب تأخير على البوابة، مش إرسال عادي.
+    // في المحاكي مفيش بوابة، فالطابور بيفضى عشان تقدر تجرب المسار كامل.
+    if (!c.simulator && Date.now() - new Date(item.at).getTime() > DAY) {
       keep.push({ ...item, needsDelay: true })
       continue
     }

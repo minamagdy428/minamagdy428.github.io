@@ -25,7 +25,7 @@ import { expectedCashOf } from '@/lib/metrics'
 import { markDeleted } from '@/lib/sync'
 import { sellingBlocked } from '@/lib/trial'
 import { checkPassword } from '@/lib/password'
-import { buildReceipt, etaDrain, etaEnqueue, etaNextNumber, etaPrevUuid } from '@/lib/eta'
+import { buildReceipt, etaConfigured, etaDrain, etaEnqueue, etaNextNumber, etaPrevUuid } from '@/lib/eta'
 import { hashPassword, isHashed, needsHashing, verifyPassword } from '@/lib/passwords'
 import { DEMO_DATA_KEY, exitDemo, isDemo } from '@/lib/demo-mode'
 import { kvGet, kvSet, outboxAdd, outboxDelete, outboxList } from '@/lib/db'
@@ -2599,6 +2599,8 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
           const exemptTax = !!((business as { taxExemptCert?: string })?.taxExemptCert || '').trim()
           // 385: المحاكي بيوريك المسار كامل من غير مفاتيح حقيقية ومن غير رقم ضريبي
           const simMode = business?.eta?.simulator === true
+          // 385: وضع «مش مفعّلة» = مفيش فاتورة إلكترونية خالص: مفيش إيصال ومفيش طابور
+          if (!simMode && !etaConfigured(business?.eta)) return
           if (!hasTax && !exemptTax && !simMode) {
             localStorage.setItem(
               'mkp-eta-last-error',

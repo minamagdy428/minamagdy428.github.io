@@ -135,13 +135,18 @@ const NEED_LABEL: Record<string, string> = {
   const waitingApproval = business?.approval === 'pending' && !trialActive && !trialOver
   const ownerOnlyPath = pathname === '/admin' || pathname.startsWith('/admin/') || pathname.replace(/\/$/, '') === '/accounts'
   const pageLockedModule = lockedModule(pathname)
+  // 386: الصلاحية الأول وبعدها الباقة. شاشة «الموديول مش في باقتك» متظهرش
+  // لحد أصلًا مش من صلاحياته — الرفض بصلاحية أوضح وأمنع للتضليل.
+  const permDenied = !!need && !can(need as never)
   const allowedPage = ownerOnlyPath
     ? !!user?.isPlatformOwner
-    : pageLockedModule
+    : permDenied
       ? false
-      : (waitingApproval || trialOver) && pendingPath
+      : pageLockedModule
         ? false
-        : !need || can(need as never)
+        : (waitingApproval || trialOver) && pendingPath
+          ? false
+          : true
   // 308: لحظة تغيير الفرع كانت الشاشة بتعرض أرقام الفرع القديم تحت اسم الفرع
   // الجديد — بنخفي المحتوى لحظة قصيرة بدل ما نعرض رقم غلط
   // 364: الحاجات المعلّقة (محفوظة على الجهاز ولسه ما اترفعتش) بتفضل ظاهرة في مكان ثابت
@@ -641,7 +646,17 @@ const NEED_LABEL: Record<string, string> = {
           <main className="p-3 sm:p-4 lg:p-6 min-w-0 flex-1">
             {!allowedPage ? (
               <div className="max-w-md mx-auto mt-16 card card-pad text-center">
-                {pageLockedModule ? (
+                {permDenied ? (
+                  <>
+                    <div className="text-[16px] font-black text-coral">{tx('مش مسموح بالدخول')}</div>
+                    <p className="text-[12.5px] text-slate-400 mt-2">
+                      {need
+                        ? tx('الصفحة دي محتاجة صلاحية «') + (NEED_LABEL[need] || need) + tx('» ومش متاحة لدورك. كلّم صاحب النشاط لو محتاجها.')
+                        : tx('الصفحة دي مش متاحة لدورك. كلّم صاحب النشاط لو محتاجها.')}
+                    </p>
+                    <Link href="/dashboard" className="btn-gold inline-flex mt-4">{tx('رجوع للوحة التحكم')}</Link>
+                  </>
+                ) : pageLockedModule ? (
                   <>
                     <div className="text-[16px] font-black text-gold-300">
                       {tx('الموديول ده مش في باقتك')}
@@ -682,17 +697,7 @@ const NEED_LABEL: Record<string, string> = {
                       {tx('رجوع للوحة التحكم')}
                     </Link>
                   </>
-                ) : (
-                  <>
-                <div className="text-[16px] font-black text-coral">{tx('مش مسموح بالدخول')}</div>
-                <p className="text-[12.5px] text-slate-400 mt-2">
-                  {need
-                    ? tx('الصفحة دي محتاجة صلاحية «') + (NEED_LABEL[need] || need) + tx('» ومش متاحة لدورك. كلّم صاحب النشاط لو محتاجها.')
-                    : tx('الصفحة دي مش متاحة لدورك. كلّم صاحب النشاط لو محتاجها.')}
-                </p>
-                <Link href="/dashboard" className="btn-gold inline-flex mt-4">{tx('رجوع للوحة التحكم')}</Link>
-                  </>
-                )}
+                ) : null}
               </div>
             ) : branchFlash ? (
               <div className="space-y-3 animate-pulse" aria-busy="true">

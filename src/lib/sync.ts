@@ -570,6 +570,8 @@ export async function pushChanges(
       sent[entity] = nextSnap[entity] || {}
       const pushedDeletes = rows.filter((r) => r.deleted).map((r) => r.row_id)
       if (pushedDeletes.length) clearDeleted(entity, pushedDeletes)
+      // 388: الصفوف اللي طلعت فعلًا بقت مش «معلّقة»
+      clearLocalEdits(entity, rows.map((r) => r.row_id))
     } catch (err) {
       refused.push(entity)
       if (!firstError) firstError = err as Error & { status?: number }
@@ -596,6 +598,50 @@ export type PullResult = { applied: number; removed: number; tables: Tables | nu
  * reconcile so both follow exactly the same rules.
  */
 /** 372: تعارض مزامنة بيتسجل في سجل العمليات بدل ما يضيع في السكوت */
+/**
+ * 388: تعديل محلي **لسه ما اترفعش**. المقارنة بالوقت لوحدها بتخسر لو ساعة الجهاز
+ * متأخرة عن سيرفر (وقتها النسخة السحابية بتبان «أحدث» وهي أقدم). العلامة دي
+ * بتضمن إن أي تعديل على الجهاز بيتدفع قبل ما أي سحب يلمسه.
+ */
+const DIRTY_KEY = 'mkp-local-edits'
+
+function readDirty(): Record<string, Record<string, string>> {
+  try {
+    return JSON.parse(localStorage.getItem(DIRTY_KEY) || '{}') as Record<string, Record<string, string>>
+  } catch {
+    return {}
+  }
+}
+
+function writeDirty(d: Record<string, Record<string, string>>) {
+  try {
+    localStorage.setItem(DIRTY_KEY, JSON.stringify(d))
+  } catch {
+    /* ignore */
+  }
+}
+
+export function markLocalEdit(entity: string, rowId: string) {
+  if (!rowId) return
+  const d = readDirty()
+  d[entity] = { ...(d[entity] || {}), [rowId]: new Date().toISOString() }
+  writeDirty(d)
+}
+
+function clearLocalEdits(entity: string, rowIds: string[]) {
+  if (!rowIds.length) return
+  const d = readDirty()
+  const rows = { ...(d[entity] || {}) }
+  for (const id of rowIds) delete rows[id]
+  if (Object.keys(rows).length) d[entity] = rows
+  else delete d[entity]
+  writeDirty(d)
+}
+
+function isDirty(entity: string, rowId: string): boolean {
+  return !!readDirty()[entity]?.[rowId]
+}
+
 function logConflict(tables: Tables, entity: string, rowId: string, winner: 'local' | 'server' = 'server') {
   const log = (tables as unknown as { auditLog?: AuditRow[] }).auditLog
   if (!Array.isArray(log)) return
@@ -649,6 +695,7 @@ function applyRows(
     const localAt = idx >= 0 ? String((list[idx] as { updatedAt?: string }).updatedAt || '') : ''
     const serverAt = String(r.updated_at || '')
     const localNewer = !!localAt && !!serverAt && localAt > serverAt
+    const pendingLocal = isDirty(entity, r.row_id)
     const tieLocalWins = !!localAt && !!serverAt && localAt === serverAt && localSig !== signature({ ...(r.payload || {}), id: r.row_id })
     // 366: حقول الاشتراك ملك السيرفر — تعديلها محليًا مايصحّش يمدّد تجربة
     // ولا يفتح باقة. بتتاخد من السحابة دايمًا، وباقي الحقول تفضل للمحرر المحلي.
@@ -668,12 +715,12 @@ function applyRows(
         next[entity] = list as never
         applied += 1
       }
-      if (localNewer || tieLocalWins) {
+      if (localNewer || tieLocalWins || pendingLocal) {
         logConflict(next, entity, r.row_id, 'local')
         continue
       }
     }
-    if (localNewer || tieLocalWins) {
+    if (localNewer || tieLocalWins || pendingLocal) {
       // نسخة الجهاز أحدث (أو متعادلة باختلاف): بنحتفظ بيها ونسجّل السطر
       logConflict(next, entity, r.row_id, 'local')
       continue

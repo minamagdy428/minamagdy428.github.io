@@ -22,7 +22,7 @@ import { migrateDeviceBranches, migrateProductBranchStock, migrateStockByBranch,
 import { PERMISSIONS } from '@/lib/types'
 import { buildSeed, emptySeed } from '@/lib/seed'
 import { expectedCashOf } from '@/lib/metrics'
-import { markDeleted } from '@/lib/sync'
+import { markDeleted, markLocalEdit } from '@/lib/sync'
 import { sellingBlocked } from '@/lib/trial'
 import { checkPassword } from '@/lib/password'
 import { buildReceipt, etaConfigured, etaDrain, etaEnqueue, etaNextNumber, etaPrevUuid } from '@/lib/eta'
@@ -2150,6 +2150,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     audit('إضافة ' + label(table, row as { name?: string; number?: number }), String((row as { id: string }).id))
     const at = new Date().toISOString()
     if (SETTINGS_TABLES.includes(table)) urgentSync.current = true
+    markLocalEdit(table, String((row as { id: string }).id))
     const stamped = { ...(row as Record<string, unknown>), createdAt: (row as { createdAt?: string }).createdAt || at, updatedAt: at }
     persist({ ...live, [table]: [stamped, ...all] } as Tables)
   }
@@ -2171,6 +2172,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     // مايعرفش مين أحدث فيغطي على التعديل
     const at = new Date().toISOString()
     if (SETTINGS_TABLES.includes(table)) urgentSync.current = true
+    markLocalEdit(table, String(id))
     persist({
       ...live,
       [table]: all.map((r) => (r.id === id ? { ...r, ...patch, updatedAt: at } : r))

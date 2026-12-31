@@ -30,12 +30,12 @@ export default function CustomersPage() {
     if (seg === 'vip') list = list.filter((c) => c.totalSpent >= 2000)
     if (seg === 'balance') list = list.filter((c) => (c.balance || 0) > 0)
     if (seg === 'birthday') list = list.filter((c) => !!c.birthday)
-    if (seg === 'inactive') list = list.filter((c) => c.visits <= 2)
+    if (seg === 'inactive') list = list.filter((c) => (Number(c.visits) || 0) <= 2)
     if (seg === 'dormant') list = list.filter((c) => {
       if (!c.lastVisit) return true
       return Date.now() - +new Date(c.lastVisit) > 60 * 86400000
     })
-    return list.slice().sort((a, b) => (sort === 'spend' ? b.totalSpent - a.totalSpent : sort === 'visits' ? b.visits - a.visits : a.name.localeCompare(b.name)))
+    return list.slice().sort((a, b) => (sort === 'spend' ? b.totalSpent - a.totalSpent : sort === 'visits' ? (Number(b.visits) || 0) - (Number(a.visits) || 0) : a.name.localeCompare(b.name)))
   }, [customers, q, seg, sort])
 
   const salesOf = (id: string) => data.sales.filter((s) => s.customerId === id && s.status === 'paid')
@@ -227,7 +227,7 @@ export default function CustomersPage() {
                     <td className="td text-slate-400" dir="ltr">
                       {c.phone || '—'}
                     </td>
-                    <td className="td">{c.visits}</td>
+                    <td className="td">{Number(c.visits) || 0}</td>
                     <td className="td font-bold text-gold-200">{money(c.totalSpent, cur)}</td>
                     <td className="td">{c.points}</td>
                     <td className="td text-slate-400">{c.birthday ? fmtDate(c.birthday) : '—'}</td>

@@ -20,7 +20,7 @@ function useAppPayments() {
 
 export default function OrdersPage() {
   const { tx } = useT()
-  const { data, business, branch, refundSale, voidSale, can, update, reload, checkManager, checkManagerWho } = useApp()
+  const { data, business, branch, refundSale, voidSale, can, update, reload, checkManager, checkManagerWho, hasStaffPin } = useApp()
   const toast = useToast()
   const cur = business?.currency || 'EGP'
   const kingPay = useAppPayments()
@@ -536,12 +536,18 @@ export default function OrdersPage() {
                     // 346: 3 محاولات غلط = قفل الاعتماد 5 دقايق على الفاتورة دي
                     if (tries >= 3) {
                       setAskLockUntil(Date.now() + 300 * 1000)
-                      setAskErr(tx('PIN غلط 3 مرات — الاعتماد مقفول 5 دقايق على الفاتورة دي'))
+                      setAskErr(
+                        hasStaffPin()
+                          ? tx('PIN غلط 3 مرات — الاعتماد مقفول 5 دقايق على الفاتورة دي')
+                          : tx('الحساب ده مالوش PIN — اكتب باسورد المالك أو المدير')
+                      )
                     } else {
                       const left = 3 - tries
                       setAskErr(
-                        tx('PIN أو باسورد غلط — ') +
-                          (left === 1 ? tx('فاضل محاولة واحدة') : tx('فاضل محاولتين'))
+                        /^[0-9]{4,8}$/.test(askSecret.trim()) && !hasStaffPin()
+                          ? tx('الحساب ده مالوش PIN على الجهاز — اكتب باسورد المالك أو المدير')
+                          : tx('PIN أو باسورد غلط — ') +
+                              (left === 1 ? tx('فاضل محاولة واحدة') : tx('فاضل محاولتين'))
                       )
                     }
                     return toast.push(tx('PIN أو باسورد غلط — محتاج اعتماد مدير'), 'err')

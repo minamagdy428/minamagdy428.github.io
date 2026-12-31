@@ -695,7 +695,7 @@ export async function pushChanges(
   let firstError: (Error & { status?: number }) | null = null
   const sent: Record<string, Record<string, string>> = {}
   for (const [entity, rows] of byEntity) {
-    try {
+    const attemptSend = async () => {
       for (let i = 0; i < rows.length; i += CHUNK) {
         const chunk = rows.slice(i, i + CHUNK)
         // 399: الرفع لازم يتأكد إن الصف **اتكتب فعلًا**. قبل كده رفض صامت
@@ -755,6 +755,19 @@ export async function pushChanges(
           err.refused = [entity]
           throw err
         }
+      }
+    }
+    try {
+      try {
+        await attemptSend()
+      } catch (err) {
+        const e0 = err as Error & { status?: number }
+        const rls = e0.status === 403 || /row-level security|42501|permission denied/i.test(String(e0.message || ''))
+        if (!rls) throw err
+        // T20: العضوية ناقصة على السيرفر (حساب اتعمل من بره التطبيق) — بنعملها
+        // ونعيد الرفع مرة واحدة بدل ما نقول للكاشير «مش مسموح لك» وفواتيره تقف.
+        await ensureMembership(cloudKey)
+        await attemptSend()
       }
       sent[entity] = nextSnap[entity] || {}
       const pushedDeletes = rows.filter((r) => r.deleted).map((r) => r.row_id)

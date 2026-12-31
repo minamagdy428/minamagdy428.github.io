@@ -156,7 +156,11 @@ export default function InventoryPage() {
     }
     const lines = poLines.map((l) => ({
       productId: l.productId,
-      name: data.products.find((p) => p.id === l.productId)?.name || '',
+      // 421: السطر ممكن يكون مادة خام — الاسم بيتجاب من الاتنين
+      name:
+        data.products.find((p) => p.id === l.productId)?.name ||
+        (data.stockItems || []).find((i) => i.id === l.productId)?.name ||
+        '',
       qty: l.qty,
       cost: l.cost
     }))
@@ -886,7 +890,14 @@ export default function InventoryPage() {
                   value={l.productId}
                   onChange={(e) => {
                     const next = [...poLines]
-                    next[i] = { ...l, productId: e.target.value, cost: data.products.find((p) => p.id === e.target.value)?.cost || 0 }
+                    next[i] = {
+                      ...l,
+                      productId: e.target.value,
+                      cost:
+                        data.products.find((p) => p.id === e.target.value)?.cost ||
+                        (data.stockItems || []).find((x) => x.id === e.target.value)?.cost ||
+                        0
+                    }
                     setPoLines(next)
                   }}
                 >
@@ -896,6 +907,18 @@ export default function InventoryPage() {
                       {p.name}
                     </option>
                   ))}
+                  {/* 421: أمر الشراء بيشتري مواد خام كمان، مش الأصناف الجاهزة بس */}
+                  {(stockItems as StockItem[]).filter((i) => i.active !== false).length ? (
+                    <optgroup label={tx('مواد خام')}>
+                      {(stockItems as StockItem[])
+                        .filter((i) => i.active !== false)
+                        .map((i) => (
+                          <option key={i.id} value={i.id}>
+                            {i.name} ({i.qty} {i.unit || ''})
+                          </option>
+                        ))}
+                    </optgroup>
+                  ) : null}
                 </select>
                 <input
                   className="input input-sm w-20"

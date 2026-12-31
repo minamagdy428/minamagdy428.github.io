@@ -2547,6 +2547,26 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
         return true
       }
     }
+    // 419: الباسورد مش على الجهاز (بقى على السيرفر بس) — بنسأل السيرفر بدل ما نقول «غلط»
+    if (cfg && ses && business && typed) {
+      try {
+        const res = await fetch(`${cfg.url}/rest/v1/rpc/approve_check`, {
+          method: 'POST',
+          headers: { apikey: cfg.key, Authorization: `Bearer ${ses.access_token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ p_cloud_key: business.accountNumber, p_secret: typed })
+        })
+        if (res.ok) {
+          const who = await res.json().catch(() => null)
+          if (typeof who === 'string' && who) {
+            const match = data.users.find((u) => (u.email || '').toLowerCase() === who.toLowerCase())
+            lastApprover.name = match?.name || who
+            return true
+          }
+        }
+      } catch {
+        /* offline: الاعتماد محلي بس */
+      }
+    }
     return false
   }
 
@@ -2708,6 +2728,26 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     const { subtotal, discount, tax, total } = computeTotals(input.lines, input.discountType, input.discountValue, input.tip)
     const table = input.tableId ? data.tables.find((t) => t.id === input.tableId) : undefined
     const customer = input.customerId ? data.customers.find((c) => c.id === input.customerId) : undefined
+    // 424: «على الحساب» = مديونية على العميل — لازم عميل، وبيتحسب على الحد الائتماني
+    const accountAsked =
+      Math.round(sum(input.payments.filter((p) => p.method === 'account').map((p) => p.amount)) * 100) / 100
+    if (accountAsked > 0) {
+      if (!customer) throw new Error('الدفع على الحساب محتاج عميل — اختار العميل الأول')
+      const limit = Number((customer as { creditLimit?: number }).creditLimit || 0)
+      const owed = Number(customer.balance || 0)
+      if (limit > 0 && owed + accountAsked > limit + 0.005)
+        throw new Error(
+          `الحد الائتماني للعميل ${limit.toFixed(2)} — المستحق ${owed.toFixed(2)} والمطلوب ${accountAsked.toFixed(2)}`
+        )
+    }
+    // 423: الكوبون المنتهي/بتاع عميل تاني مايتقبلش وقت الدفع كمان، مش في خانة الكود بس
+    if (input.couponCode) {
+      const cp = data.coupons.find((c) => c.businessId === business.id && c.code === input.couponCode)
+      if (!cp) throw new Error('الكود مش صحيح — شيله قبل الدفع')
+      if (cp.expiresAt && new Date(cp.expiresAt).getTime() < Date.now())
+        throw new Error('الكوبون ده منتهي — شيله قبل الدفع')
+      if (cp.customerId && cp.customerId !== customer?.id) throw new Error('الكوبون ده لعميل تاني — شيله قبل الدفع')
+    }
     // T8: الفاتورة المعلّقة بتحتفظ برقمها — الاستئناف والدفع مابيعملوش رقم جديد
     const held = input.resumeId ? data.sales.find((x) => x.id === input.resumeId && (x.status === 'held' || x.status === 'partial')) : undefined
     const sale: Sale = {
@@ -2863,8 +2903,10 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
             c.id === customer.id
               ? {
                   ...c,
-                  visits: c.visits + 1,
+                  visits: (Number(c.visits) || 0) + 1,
                   totalSpent: Math.round((c.totalSpent + sale.total) * 100) / 100,
+                  // 424: الجزء اللي على الحساب بيزوّد مديونية العميل
+                  balance: Math.round((Number(c.balance || 0) + accountAsked) * 100) / 100,
                   lastVisit: sale.at,
                   // النقاط: الرصيد بينقص بقيمة اللي اتصرف، وبيكسب على المبلغ المدفوع فعلًا (مش على جزء النقاط)
                   points: Math.max(0, c.points + earnedPoints - pointsUsed)
@@ -2999,6 +3041,35 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       if (!line || !p.trackStock) return p
       return { ...p, stock: p.stock + line.qty }
     })
+    // 420: المرتجع بيرجّع كمان **مواد الوصفة الخام** — مش الصنف الجاهز بس.
+    // الجزء المسترجع بيتحسب بنسبة المبلغ المرتجع من الفاتورة (استرجاع كامل = كل المكونات).
+    const backShare = sale.total > 0 ? refundAmount / sale.total : 1
+    const refundMoves: Tables['stockMoves'] = []
+    const nextItemsRefund = (data.stockItems || []).map((it) => {
+      let back = 0
+      for (const line of sale.lines) {
+        for (const rl of data.recipes.filter(
+          (r) => r.ownerType === 'product' && r.ownerId === line.productId && r.stockItemId === it.id
+        ))
+          back += rl.qty * line.qty
+      }
+      const qtyBack = Math.round(back * backShare * 1000) / 1000
+      if (qtyBack <= 0) return it
+      refundMoves.push({
+        id: uid('mv'),
+        businessId: business?.id || sale.businessId,
+        productId: it.id,
+        itemId: it.id,
+        productName: it.name,
+        type: 'refund',
+        qty: qtyBack,
+        reason: `مرتجع فاتورة #${sale.number}`,
+        at: new Date().toISOString(),
+        staffName: user?.name,
+        refId: sale.id
+      })
+      return { ...it, qty: Math.round((it.qty + qtyBack) * 1000) / 1000 }
+    })
     // عكس النقاط: اللي العميل كسبه على الفاتورة دي بيرجع بنسبة المبلغ المسترجع
     const cust = data.customers.find((c) => c.id === sale.customerId)
     const earnRow = (data.pointsTxns || []).find((t) => t.saleId === sale.id && t.kind === 'earn' && t.points > 0)
@@ -3023,6 +3094,8 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     persist({
       ...data,
       products: nextProducts,
+      stockItems: nextItemsRefund,
+      stockMoves: [...refundMoves, ...data.stockMoves],
       sales: data.sales.map((s) =>
         s.id === saleId
           ? {
@@ -3057,12 +3130,41 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     const me = data.users.find((u) => u.id === userId)
     const who = me ? `${me.name} (${me.email})` : '—'
     audit('إلغاء فاتورة', `#${sale.number}`, reason || 'من غير سبب')
+    // 420: الإلغاء كمان بيرجّع مواد الوصفة — نفس منطق الاسترجاع الكامل
+    const voidMoves: Tables['stockMoves'] = []
+    const voidItems = (data.stockItems || []).map((it) => {
+      let back = 0
+      for (const line of sale.lines) {
+        for (const rl of data.recipes.filter(
+          (r) => r.ownerType === 'product' && r.ownerId === line.productId && r.stockItemId === it.id
+        ))
+          back += rl.qty * line.qty
+      }
+      const qtyBack = Math.round(back * 1000) / 1000
+      if (qtyBack <= 0) return it
+      voidMoves.push({
+        id: uid('mv'),
+        businessId: business?.id || sale.businessId,
+        productId: it.id,
+        itemId: it.id,
+        productName: it.name,
+        type: 'refund',
+        qty: qtyBack,
+        reason: `إلغاء فاتورة #${sale.number}`,
+        at: new Date().toISOString(),
+        staffName: user?.name,
+        refId: sale.id
+      })
+      return { ...it, qty: Math.round((it.qty + qtyBack) * 1000) / 1000 }
+    })
     persist({
       ...data,
       products: data.products.map((p) => {
         const line = sale.lines.find((l) => l.productId === p.id)
         return line && p.trackStock ? { ...p, stock: p.stock + line.qty } : p
       }),
+      stockItems: voidItems,
+      stockMoves: [...voidMoves, ...data.stockMoves],
       sales: data.sales.map((s) =>
         s.id === saleId
           ? { ...s, status: 'void', refundedAmount: 0, voidReason: reason || '', voidedBy: who, voidedAt: new Date().toISOString() }
@@ -3418,6 +3520,12 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
           ? {
               ...i,
               qty: i.qty + line.qty,
+              // 421: استلام مواد خام بيحدّث متوسط التكلفة المرجّح (مش الرقم القديم)
+              cost:
+                i.qty + line.qty > 0 && Number(line.cost) > 0
+                  ? Math.round(((i.qty * (Number(i.cost) || 0) + line.qty * Number(line.cost)) / (i.qty + line.qty)) * 1000) /
+                    1000
+                  : i.cost,
               stockByBranch: atBranch
                 ? withBranchDelta(seedMap(i.stockByBranch, i.qty, atBranch, i.branchId, mainBranchId), atBranch, line.qty)
                 : i.stockByBranch

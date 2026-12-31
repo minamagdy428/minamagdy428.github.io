@@ -386,6 +386,13 @@ export default function POSPage() {
       toast.push(msg, 'err')
       return
     }
+    // 423: الكوبون المنتهي بيترفض في الخانة نفسها برسالة صريحة
+    if (c.expiresAt && new Date(c.expiresAt).getTime() < Date.now()) {
+      const msg = tx('الكوبون ده منتهي') + ' — ' + new Date(c.expiresAt).toLocaleDateString('en-GB')
+      setCouponErr(msg)
+      toast.push(msg, 'err')
+      return
+    }
     if (c.categoryId) {
       const inCat = lines.some((l) => {
         const prod = data.products.find((x) => x.id === l.productId)
@@ -469,7 +476,9 @@ export default function POSPage() {
       })
     } catch (e) {
       paying.current = false
-      throw e
+      // رسالة صريحة تحت الكاشير بدل شاشة بيضاء — السلة تفضل زي ما هي
+      toast.push((e as Error)?.message || tx('مش قادر أكمّل البيع'), 'err')
+      return
     }
     setPayOpen(false)
     setReceipt(sale)

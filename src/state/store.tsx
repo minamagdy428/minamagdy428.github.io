@@ -534,6 +534,43 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const syncRetryTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const SETTINGS_TABLES = ['businesses', 'branches', 'brands']
   dataRef.current = data
+  /**
+   * 398: الختم **جوه طبقة الحفظ** مش في كل شاشة.
+   * أي صف اتغيرت حقوله بياخد `__mt` للحقول اللي اختلفت بس، وأي صف جديد بياخد
+   * طوابع لكل حقوله. كده أي مسار حفظ — قديم أو جديد — بيدخل المزامنة صح،
+   * والحقل اللي ماتلمسش مايتبعتش ولا يمسح قيمة أحدث.
+   */
+  const stampChanges = (prev: Tables, next: Tables): Tables => {
+    const at = new Date().toISOString()
+    const out = { ...next } as unknown as Record<string, Record<string, unknown>[]>
+    const before = prev as unknown as Record<string, Record<string, unknown>[]>
+    const SKIP = new Set(['__mt', 'updatedAt', 'createdAt', '__sat', '__rev'])
+    for (const table of Object.keys(out)) {
+      const rows = out[table]
+      if (!Array.isArray(rows)) continue
+      const old = Array.isArray(before[table]) ? before[table] : []
+      const byId = new Map(old.map((r) => [String((r as { id?: string }).id || ''), r]))
+      out[table] = rows.map((row) => {
+        const id = String((row as { id?: string })?.id || '')
+        if (!id) return row
+        const prevRow = byId.get(id)
+        const mt: Record<string, string> = { ...((row as { __mt?: Record<string, string> })?.__mt || {}) }
+        let changed = false
+        for (const k of Object.keys(row as Record<string, unknown>)) {
+          if (SKIP.has(k)) continue
+          if (prevRow && JSON.stringify((row as Record<string, unknown>)[k]) === JSON.stringify((prevRow as Record<string, unknown>)[k])) continue
+          mt[k] = at
+          changed = true
+        }
+        if (!changed) return row
+        markLocalEdit(table, id)
+        if (SETTINGS_TABLES.includes(table)) urgentSync.current = true
+        return { ...(row as Record<string, unknown>), updatedAt: at, __mt: mt }
+      }) as never
+    }
+    return out as unknown as Tables
+  }
+
   const persist = (next: Tables) => {
     // 349: أي persist بيتنادى بنسخة بيانات قديمة (منيو/فواتير) مايمسحش سجل
     // العمليات اللي اتكتب بعده — السجل بياخد أحدث نسخة دايمًا
@@ -541,6 +578,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (liveLog && (!next.auditLog || next.auditLog.length < liveLog.length)) {
       next = { ...next, auditLog: liveLog }
     }
+    next = stampChanges(dataRef.current, next)
     dataRef.current = next
     setData(next)
     kvSet(isDemo() ? DEMO_DATA_KEY : DATA_KEY, next)

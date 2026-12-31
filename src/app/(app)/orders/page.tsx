@@ -73,6 +73,14 @@ export default function OrdersPage() {
   })
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
+  // 417: خانة التاريخ بتتكتب يوم/شهر/سنة — مش صيغة المتصفح الأمريكية
+  const [fromText, setFromText] = useState('')
+  const [toText, setToText] = useState('')
+  const toDmy = (iso: string) => (iso ? iso.split('-').reverse().join('/') : '')
+  const parseDmy = (v: string) => {
+    const m = v.replace(/[^0-9/]/g, '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/)
+    return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : ''
+  }
   const [pay, setPay] = useState('all')
   const resetPage = () => setPage(0)
   const PAGE = 20
@@ -195,11 +203,43 @@ export default function OrdersPage() {
       <div className="flex flex-wrap items-center gap-2">
         <div>
           <div className="label">{tx('من تاريخ')}</div>
-          <input type="date" dir="ltr" className="input w-auto" value={from} onChange={(e) => { setFrom(e.target.value); resetPage() }} />
+          <input
+            dir="ltr"
+            inputMode="numeric"
+            placeholder="dd/mm/yyyy"
+            className="input w-auto"
+            value={fromText || toDmy(from)}
+            onChange={(e) => {
+              const raw = e.target.value
+              setFromText(raw)
+              const iso = parseDmy(raw)
+              if (iso || raw.trim() === '') {
+                setFrom(iso)
+                resetPage()
+              }
+            }}
+            onBlur={() => setFromText('')}
+          />
         </div>
         <div>
           <div className="label">{tx('إلى تاريخ')}</div>
-          <input type="date" dir="ltr" className="input w-auto" value={to} onChange={(e) => { setTo(e.target.value); resetPage() }} />
+          <input
+            dir="ltr"
+            inputMode="numeric"
+            placeholder="dd/mm/yyyy"
+            className="input w-auto"
+            value={toText || toDmy(to)}
+            onChange={(e) => {
+              const raw = e.target.value
+              setToText(raw)
+              const iso = parseDmy(raw)
+              if (iso || raw.trim() === '') {
+                setTo(iso)
+                resetPage()
+              }
+            }}
+            onBlur={() => setToText('')}
+          />
         </div>
         <div>
           <div className="label">{tx('طريقة الدفع')}</div>

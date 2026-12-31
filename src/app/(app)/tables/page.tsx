@@ -64,6 +64,27 @@ export default function TablesPage() {
 
   const addReservation = () => {
     if (!business || !resName.trim()) return toast.push(tx('اكتب اسم العميل'), 'err')
+    // 427: طاولة أصغر من عدد الأفراد = تحذير صريح، مش حجز صامت
+    const capTable = resTable ? tables.find((t) => t.id === resTable) : undefined
+    if (capTable && Number(resSize) > Number(capTable.seats || 0) && !resAck) {
+      setResConflict(
+        tx('الطاولة') +
+          ' ' +
+          capTable.name +
+          ' ' +
+          tx('سعتها') +
+          ' ' +
+          capTable.seats +
+          ' ' +
+          tx('أفراد وانت طالب') +
+          ' ' +
+          resSize +
+          ' — ' +
+          tx('اختار طاولة أكبر، أو اضغط تاني لو موافق')
+      )
+      toast.push(tx('الطاولة أصغر من عدد الأفراد'), 'err')
+      return
+    }
     // نفس الطاولة + نفس الوقت = تعارض: ممنوع يعدي في صمت
     if (resTable && !resAck) {
       const clash = reservationConflict(data.reservations.filter((x) => x.businessId === business.id), {

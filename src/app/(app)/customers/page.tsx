@@ -314,6 +314,27 @@ export default function CustomersPage() {
             <Field label={tx('البريد')}>
               <input className="input" value={edit.email || ''} onChange={(e) => setEdit({ ...edit, email: e.target.value })} dir="ltr" />
             </Field>
+            {/* 433: حد الائتمان — بدونه «على الحساب» مالوش سقف */}
+            <Field label={tx('حد الائتمان')} hint={tx('أقصى مديونية مسموحة للعميل — صفر = بدون حد')}>
+              <input
+                className="input"
+                type="number"
+                dir="ltr"
+                min={0}
+                value={edit.creditLimit ?? ''}
+                onChange={(e) => setEdit({ ...edit, creditLimit: e.target.value === '' ? undefined : Number(e.target.value) })}
+              />
+            </Field>
+            <Field label={tx('عميل جملة')}>
+              <select
+                className="input"
+                value={edit.isWholesale ? '1' : '0'}
+                onChange={(e) => setEdit({ ...edit, isWholesale: e.target.value === '1' })}
+              >
+                <option value="0">{tx('تجزئة')}</option>
+                <option value="1">{tx('جملة')}</option>
+              </select>
+            </Field>
             <Field label={tx('قائمة الأسعار')} hint={tx('سعر خاص للعميل ده بيتطبق في الكاشير')}>
               <select
                 className="input"

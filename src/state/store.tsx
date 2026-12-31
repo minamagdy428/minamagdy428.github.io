@@ -826,9 +826,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const err = e as Error & { status?: number; refused?: string[] }
       const raw = String(err?.message || err).slice(0, 200)
       const refused = Array.isArray(err?.refused) ? err.refused : []
-      const msg = refused.length
-        ? 'اترفع كل حاجة ما عدا: ' + refused.join('، ') + ' — مش مسموح لك بيها. الباقي (ومنها الفواتير) محفوظ على الجهاز وهيتزامن لوحده.'
-        : friendlyCloudError(raw, err?.status)
+      // T20: رفض صلاحيات لحساب جديد = الـself-heal شغال. الرسالة لازم تكون
+      // صادقة ومطمنة («بيتم الرفع») — «مش مسموح لك» بقت للحالة اللي بيفشل فيها فعلًا.
+      const rlsNow = err?.status === 403 || /row-level security|42501|permission denied/i.test(raw)
+      const msg = rlsNow
+        ? 'بيتم تجهيز صلاحيات الحساب على السيرفر — الفواتير والتعديلات محفوظة على الجهاز وهتترفع لوحدها خلال ثواني.'
+        : refused.length
+          ? 'اترفع كل حاجة ما عدا: ' + refused.join('، ') + ' — مش مسموح لك بيها. الباقي (ومنها الفواتير) محفوظ على الجهاز وهيتزامن لوحده.'
+          : friendlyCloudError(raw, err?.status)
       setCloudState((c) => ({ ...c, status: raw === 'signed-out' ? 'signed-out' : 'error', error: msg }))
       // 388: إعادة محاولة لوحدها بـbackoff (5s → 10 → 20 → 40 → 60 بحد أقصى)
       // عشان التعديل مايفضلش معلّق لحد ما المستخدم يعمل refresh

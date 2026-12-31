@@ -1515,6 +1515,16 @@ export default function POSPage() {
                 if (!quick.name.trim()) return toast.push(tx('اكتب اسم الصنف'), 'err')
                 const price = Number(quick.price)
                 if (!Number.isFinite(price) || price <= 0) return toast.push(tx('اكتب سعر صحيح'), 'err')
+                // تكرار بالاسم = داتا مكررة في القائمة وفي التقارير: بنمنعه ونقول
+                // للكاشير إن الصنف موجود بدل ما يضيفه مرتين
+                const cleanName = quick.name.trim().toLowerCase()
+                const dup = data.products.find(
+                  (p) => p.businessId === business.id && (p.name || '').trim().toLowerCase() === cleanName && p.active !== false
+                )
+                if (dup) {
+                  toast.push(tx('فيه صنف بنفس الاسم') + ': ' + dup.name + ' — ' + tx('استخدمه بدل ما تضيفه تاني'), 'err')
+                  return
+                }
                 insert('products', {
                   id: uid('p'), businessId: business.id, kind: 'product', name: quick.name.trim(),
                   categoryId: quick.categoryId || undefined, price, cost: 0, stock: 0, trackStock: false,
@@ -1523,7 +1533,10 @@ export default function POSPage() {
                 })
                 setQuick({ name: '', price: '', categoryId: '' })
                 setQuickOpen(false)
-                toast.push(tx('تم إضافة الصنف ✓'))
+                // الشبكة لازم توريه فورًا: نمسح البحث ونفتح تصنيفه (أو «الكل»)
+                setQ('')
+                setCat(quick.categoryId || 'all')
+                toast.push(tx('تم إضافة الصنف ✓') + ' — ' + quick.name.trim())
               }}
             >
               {tx('حفظ')}

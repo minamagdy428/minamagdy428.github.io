@@ -47,7 +47,7 @@ const NAV: { href: string; label: string; key: string; icon: string; perm?: stri
   { href: '/admin', label: 'لوحة المنصة', key: 'nav.admin', icon: 'store', ownerOnly: true, sec: 'all' },
   { href: '/settings', label: 'الإعدادات', key: 'nav.settings', icon: 'gear', perm: 'settings', sec: 'all' },
   { href: '/backup', label: 'النسخ الاحتياطي', key: 'nav.backup', icon: 'download', perm: 'settings', sec: 'all' },
-  { href: '/audit', label: 'سجل العمليات', key: 'nav.audit', icon: 'file', perm: 'staff', sec: 'all' },
+  { href: '/audit', label: 'سجل العمليات', key: 'nav.audit', icon: 'file', perm: 'settings', sec: 'all' },
   { href: '/about', label: 'حول النظام', key: 'nav.about', icon: 'box', sec: 'all' }
 ]
 
@@ -92,7 +92,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     '/memberships': 'memberships', '/sessions': 'sessions', '/products': 'products',
     '/inventory': 'inventory', '/customers': 'customers', '/marketing': 'marketing',
     '/reports': 'reports', '/staff': 'staff', '/settings': 'settings', '/qr': 'products',
-    '/accounting': 'reports', '/hr': 'reports', '/pay': 'pos', '/audit': 'reports', '/online': 'settings',
+    '/accounting': 'reports', '/hr': 'reports', '/pay': 'pos', '/audit': 'settings', '/online': 'settings',
     '/backup': 'settings'
   }
   // 369/361: أي موديول غير مستحق في باقة الحساب بيتقفل بعلامة قفل وشاشة ترقية
@@ -119,7 +119,10 @@ const NEED_LABEL: Record<string, string> = {
     const mod = moduleOf(p)
     return mod && !planModules.includes(mod) ? mod : ''
   }
+  // 384: سجل العمليات إداري — بيتقفل بصلاحية «الإعدادات» زي /settings بالظبط،
+  // والفحص على الراوت نفسه مش على ظهور اللينك في القائمة
   const need = PAGE_PERM[pathname.replace(/\/$/, '')] || ''
+  const canManagePlan = !!user?.isPlatformOwner || user?.role === 'owner'
   const pendingPath = ['/pos', '/orders', '/online', '/reports', '/accounting', '/hr', '/sessions', '/tables'].some((p) =>
     pathname.startsWith(p)
   )
@@ -660,7 +663,11 @@ const NEED_LABEL: Record<string, string> = {
                       {tx('كل بياناتك محفوظة زي ما هي — المنتجات والفواتير والتقارير بتتفرج عليها عادي، اللي متقفل هو البيع بس.')}
                     </p>
                     <div className="flex flex-wrap items-center justify-center gap-2 mt-4">
-                      <Link href="/profile" className="btn-gold">{tx('كمّل الاشتراك')}</Link>
+                      {canManagePlan ? (
+                        <Link href="/profile" className="btn-gold">{tx('كمّل الاشتراك')}</Link>
+                      ) : (
+                        <span className="text-[12px] text-slate-400">{tx('الاشتراك بيتدار من صاحب النشاط')}</span>
+                      )}
                       <Link href="/dashboard" className="btn-dark">{tx('رجوع للوحة التحكم')}</Link>
                     </div>
                     <p className="text-[11.5px] text-slate-500 mt-3">{tx('التفعيل بيتم مع مالك المنصة.')}</p>
@@ -762,9 +769,13 @@ const NEED_LABEL: Record<string, string> = {
                         {trialDaysLeft <= 3 ? ' · ' + tx('آخر أيام التجربة — كمّل الاشتراك عشان البيع مايقفش') : ''}
                       </span>
                     </span>
-                    <span className={trialDaysLeft <= 3 ? 'btn-gold px-2.5 py-1 text-[12px]' : 'text-[12px] underline'}>
-                      {tx('كمّل الاشتراك')}
-                    </span>
+                    {canManagePlan ? (
+                      <span className={trialDaysLeft <= 3 ? 'btn-gold px-2.5 py-1 text-[12px]' : 'text-[12px] underline'}>
+                        {tx('كمّل الاشتراك')}
+                      </span>
+                    ) : (
+                      <span className="text-[11.5px] text-slate-400">{tx('الاشتراك بيتدار من صاحب النشاط')}</span>
+                    )}
                   </Link>
                 )}
                 <ScreenBoundary label={tx('حصل خطأ في الشاشة دي')}>{children}</ScreenBoundary>

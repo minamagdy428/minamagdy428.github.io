@@ -25,6 +25,8 @@ export type EtaConfig = {
   paperChars?: number
   /** طباعة على الشبكة: عنوان الطابعة:منفذ (مثال 192.168.1.50:9100) */
   printerHost?: string
+  /** محاكي: كل المنطق شغال لكن **مفيش أي إرسال حقيقي للضرائب** */
+  simulator?: boolean
 }
 
 const HOSTS: Record<EtaEnv, { id: string; api: string }> = {
@@ -33,7 +35,7 @@ const HOSTS: Record<EtaEnv, { id: string; api: string }> = {
 }
 
 export const etaConfigured = (cfg?: Partial<EtaConfig> | null): boolean =>
-  !!(cfg && cfg.clientId && cfg.clientSecret && cfg.posSerial && cfg.presharedKey)
+  !!cfg && (cfg.simulator === true || !!(cfg.clientId && cfg.clientSecret && cfg.posSerial && cfg.presharedKey))
 
 export const etaHosts = (env: EtaEnv = 'preprod') => HOSTS[env] || HOSTS.preprod
 
@@ -270,7 +272,39 @@ export async function etaToken(cfg: EtaConfig): Promise<string> {
 export type EtaSubmitResult = { accepted: number; rejected: number; submissionUUID?: string; raw?: string }
 
 /** إرسال إيصال واحد (أو دفعة) */
+const SIM_LOG_KEY = 'mkp-eta-sim-log'
+
+/** سجل المحاكي — آخر الإيصالات اللي «اتبعتت» في البيئة الوهمية */
+export function etaSimLog(): { at: string; uuid: string; receiptNumber: string; total: number; previousUUID: string; accepted: boolean }[] {
+  return readJson<{ at: string; uuid: string; receiptNumber: string; total: number; previousUUID: string; accepted: boolean }[]>(SIM_LOG_KEY, [])
+}
+
+function etaSimulate(receipts: EtaReceipt[]): EtaSubmitResult {
+  const log = etaSimLog()
+  let accepted = 0
+  let rejected = 0
+  for (const r of receipts) {
+    const doc = r as unknown as { receiptUUID?: string; receiptNumber?: string; totalAmount?: number; previousReceiptUUID?: string }
+    // نفس تحقق البوابة: لازم UUID ورقم إيصال ومبلغ
+    const ok = !!doc.receiptUUID && !!doc.receiptNumber && Number(doc.totalAmount) >= 0
+    if (ok) accepted += 1
+    else rejected += 1
+    log.push({
+      at: new Date().toISOString(),
+      uuid: String(doc.receiptUUID || ''),
+      receiptNumber: String(doc.receiptNumber || ''),
+      total: Number(doc.totalAmount) || 0,
+      previousUUID: String(doc.previousReceiptUUID || ''),
+      accepted: ok
+    })
+  }
+  writeJson(SIM_LOG_KEY, log.slice(-200))
+  return { accepted, rejected, raw: 'SIMULATOR — مفيش إرسال حقيقي للضرائب' }
+}
+
 export async function etaSubmit(cfg: EtaConfig, receipts: EtaReceipt[]): Promise<EtaSubmitResult> {
+  // المحاكي بيوقف قبل أي شبكة — ممنوع يطلع أي إيصال حقيقي للضرائب
+  if (cfg.simulator) return etaSimulate(receipts)
   const token = await etaToken(cfg)
   const { api } = etaHosts(cfg.env)
   const res = await fetch(`${api}/api/v1/receiptsubmissions`, {
@@ -417,5 +451,7 @@ export async function etaDrain(cfg?: Partial<EtaConfig> | null): Promise<{ sent:
 
 export const etaStatusLabel = (cfg?: Partial<EtaConfig> | null, queued = 0): string => {
   if (!etaConfigured(cfg)) return 'مش متصل بالضرائب — الإيصالات محفوظة على الجهاز'
+  // 385: المحاكي بيبان على طول — ممنوع حد يفتكر إن فيه إرسال حقيقي للضرائب
+  if (cfg?.simulator) return queued > 0 ? `محاكاة — مش بيتبعت للضرائب · ${queued} إيصال في الطابور` : 'محاكاة — مش بيتبعت للضرائب'
   return queued > 0 ? `متصل بالضرائب · ${queued} إيصال مستني الإرسال` : 'متصل بالضرائب'
 }

@@ -17,6 +17,7 @@ import { isDemo } from '@/lib/demo-mode'
 import { taxModeOf } from '@/lib/cart'
 import { buildUblXml, certificatePublicKey, signInvoice, verifyPrivateKey, zatcaReady, type ZatcaConfig } from '@/lib/zatca'
 import { clearZatcaKeys, getZatcaKeys, keyFingerprint, setZatcaKeys } from '@/lib/zatca-keys'
+import EtaPanel from '@/components/EtaPanel'
 
 export default function SettingsPage() {
   const { tx } = useT()
@@ -193,6 +194,7 @@ export default function SettingsPage() {
           { key: 'theme', label: 'المظهر' },
           { key: 'identity', label: 'الهوية واللوجو' },
           { key: 'zatca', label: 'ZATCA' },
+          { key: 'eta', label: 'الفاتورة الإلكترونية' },
           { key: 'data', label: 'البيانات والمزامنة' }
         ]}
         value={tab}
@@ -1170,6 +1172,8 @@ export default function SettingsPage() {
           </>
         )
       })()}
+
+      {tab === 'eta' && <EtaPanel />}
 
       {tab === 'data' && !isDemo() && (
         <Card className="card-pad space-y-3">

@@ -19,6 +19,20 @@ export default function AuditPage() {
   const [to, setTo] = useState('')
   const [who, setWho] = useState('all')
 
+  // 384: السجل إداري — نفس منطق /settings: الصلاحية بتتفحص على الشاشة نفسها،
+  // مش على ظهور اللينك في القائمة
+  if (!can('settings')) {
+    return (
+      <div className="max-w-[560px] mx-auto card card-pad text-center space-y-2">
+        <div className="text-[15px] font-black">{tx('سجل العمليات مش من صلاحياتك')}</div>
+        <p className="text-[12.5px] text-slate-400">{tx('كلّم صاحب النشاط لو محتاج تشوف السجل.')}</p>
+        <a className="btn-dark justify-center" href="/dashboard">
+          {tx('رجوع للوحة التحكم')}
+        </a>
+      </div>
+    )
+  }
+
   useEffect(() => {
     const read = () => {
       let local: Entry[] = []

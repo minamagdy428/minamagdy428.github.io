@@ -2597,7 +2597,9 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
           // **الإرسال للضرائب** بس، والبيع بيتم عادي ومسجل.
           const hasTax = !!((business as { taxNumber?: string })?.taxNumber || '').trim()
           const exemptTax = !!((business as { taxExemptCert?: string })?.taxExemptCert || '').trim()
-          if (!hasTax && !exemptTax) {
+          // 385: المحاكي بيوريك المسار كامل من غير مفاتيح حقيقية ومن غير رقم ضريبي
+          const simMode = business?.eta?.simulator === true
+          if (!hasTax && !exemptTax && !simMode) {
             localStorage.setItem(
               'mkp-eta-last-error',
               'الفاتورة الإلكترونية محتاجة الرقم الضريبي أو شهادة الإعفاء — البيعة اتحفظت والبيع شغال عادي'

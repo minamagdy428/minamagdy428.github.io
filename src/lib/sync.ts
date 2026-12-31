@@ -780,6 +780,38 @@ function describeChange(localRow: Record<string, unknown> | undefined, remotePay
   return diffs.join(' · ')
 }
 
+/**
+ * 391: التعارض **المفتوح** بس — من فرق فعلي بين الصف المحلي وآخر نسخة سحابية،
+ * مش عدّاد تاريخي. بيتشال لوحده أول ما الجهاز والسيرفر يتفقوا.
+ */
+export type OpenConflict = { entity: string; rowId: string; field: string; local: string; remote: string }
+
+export function openConflicts(data: Tables): OpenConflict[] {
+  const remote = readRemote()
+  const out: OpenConflict[] = []
+  const seen = new Set<string>()
+  for (const rec of overwrittenRows()) {
+    const key = rec.entity + '|' + rec.rowId
+    if (seen.has(key)) continue
+    seen.add(key)
+    const list = (data as unknown as Record<string, Record<string, unknown>[]>)[rec.entity]
+    const local = Array.isArray(list) ? list.find((r) => String(r.id) === rec.rowId) : undefined
+    const server = remote[rec.entity]?.[rec.rowId]
+    if (!local || !server) continue
+    const skip = new Set(['__mt', 'updatedAt', 'createdAt', 'id', '__sat'])
+    for (const k of Object.keys(server)) {
+      if (skip.has(k)) continue
+      const a = JSON.stringify((local as Record<string, unknown>)[k] ?? null)
+      const b = JSON.stringify(server[k] ?? null)
+      if (a !== b) {
+        out.push({ entity: rec.entity, rowId: rec.rowId, field: k, local: a, remote: b })
+        break
+      }
+    }
+  }
+  return out
+}
+
 function logConflict(
   tables: Tables,
   entity: string,

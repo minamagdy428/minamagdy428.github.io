@@ -743,13 +743,52 @@ function noteOverwritten(row: OverwrittenRow) {
   }
 }
 
+/** 393: جملة مفهومة لصاحب المطعم عن الحقول اللي اتغيرت بين نسختين */
+const FIELD_AR: Record<string, string> = {
+  name: 'الاسم',
+  taxNumber: 'الرقم الضريبي',
+  commercialRegister: 'السجل التجاري',
+  phone: 'التليفون',
+  email: 'الإيميل',
+  address: 'العنوان',
+  currency: 'العملة',
+  taxRate: 'نسبة الضريبة',
+  taxMode: 'طريقة الضريبة',
+  logo: 'اللوجو',
+  theme: 'المظهر',
+  zatca: 'بيانات ZATCA',
+  eta: 'الفاتورة الإلكترونية'
+}
+
+function describeChange(localRow: Record<string, unknown> | undefined, remotePayload: Record<string, unknown> | undefined): string {
+  if (!localRow || !remotePayload) return ''
+  const skip = new Set(['__mt', 'updatedAt', 'createdAt', 'id'])
+  const diffs: string[] = []
+  for (const k of new Set([...Object.keys(localRow), ...Object.keys(remotePayload)])) {
+    if (skip.has(k)) continue
+    const a = JSON.stringify(localRow[k] ?? null)
+    const b = JSON.stringify(remotePayload[k] ?? null)
+    if (a === b) continue
+    const label = FIELD_AR[k] || k
+    const short = (v: string) => {
+      const clean = v.replace(/^"|"$/g, '')
+      return clean.length > 40 ? clean.slice(0, 40) + '…' : clean || '(فاضي)'
+    }
+    diffs.push(`${label}: كانت ${short(a)} بقت ${short(b)}`)
+    if (diffs.length >= 2) break
+  }
+  return diffs.join(' · ')
+}
+
 function logConflict(
   tables: Tables,
   entity: string,
   rowId: string,
   winner: 'local' | 'server' = 'server',
-  detail?: { localValue?: string; serverValue?: string; localAt?: string; serverAt?: string }
+  detail?: { localValue?: string; serverValue?: string; localAt?: string; serverAt?: string; summary?: string }
 ) {
+  // 393: سطر السجل نفسه مش صف بيانات — تعارضه مايتسجلش (كان بيولّد تعارضات على السجل)
+  if (entity === 'auditLog') return
   const log = (tables as unknown as { auditLog?: AuditRow[] }).auditLog
   if (!Array.isArray(log)) return
   const bizId = (tables.businesses && tables.businesses[0]?.id) || ''
@@ -762,11 +801,9 @@ function logConflict(
     target: entity + ' · ' + rowId,
     extra:
       winner === 'local'
-        ? 'نسخة الجهاز أحدث — المحلي كسب وهيرتفع في الجولة الجاية'
-        : 'نسخة السيرفر أحدث — اتطبقت على الجهاز، والتعديل المحلي الأقدم اتسجل هنا' +
-          (detail?.localAt && detail?.serverAt ? ` (الجهاز ${detail.localAt.slice(11, 19)} · السيرفر ${detail.serverAt.slice(11, 19)})` : '') +
-          (detail?.serverValue ? ` · الجديد: ${detail.serverValue.slice(0, 80)}` : '') +
-          (detail?.localValue ? ` · اللي اتغطى: ${detail.localValue.slice(0, 80)}` : '')
+        ? 'الجهاز ده أحدث — تعديله هيرتفع في الجولة الجاية'
+        : (detail?.summary || 'نسخة السيرفر أحدث — اتطبقت على الجهاز') +
+          (detail?.localAt && detail?.serverAt ? ` · ${detail.localAt.slice(11, 16)} ← ${detail.serverAt.slice(11, 16)}` : '')
   })
 }
 
@@ -835,7 +872,8 @@ function applyRows(
       // السيرفر أحدث فعلًا: بيتطبق، والتعديل المحلي الأقدم بيتسجل بالقيمتين
       const localValue = idx >= 0 ? signature(list[idx]) : ''
       const serverValue = r.payload ? signature(r.payload as Record<string, unknown>) : ''
-      logConflict(next, entity, r.row_id, 'server', { localValue, serverValue, localAt, serverAt })
+      const summary = describeChange(idx >= 0 ? (list[idx] as Record<string, unknown>) : undefined, r.payload as Record<string, unknown>)
+      logConflict(next, entity, r.row_id, 'server', { localValue, serverValue, localAt, serverAt, summary })
       noteOverwritten({ at: new Date().toISOString(), entity, rowId: r.row_id, localAt, serverAt, localValue, serverValue })
     }
     if (r.deleted) {

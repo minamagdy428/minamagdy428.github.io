@@ -626,7 +626,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       mode: (data.platform?.brandMode || 'light') as 'dark' | 'light' | 'auto',
       accent: data.platform?.brandAccent || 'blue'
     }
-    const t = user?.theme || business?.theme || platformTheme
+    // 394: **اللون مصدره صف النشاط** (بيتزامن ويظهر على الفاتورة)، والوضع تفضيل.
+    // قبل كده `user?.theme` كان بيغلب، فأي لون محفوظ على صف النشاط ماكانش بيترسم
+    // أبدًا — والقيمة القديمة تفضل ظاهرة بعد أي reload.
+    const t = {
+      mode: (user?.theme?.mode || business?.theme?.mode || platformTheme.mode) as 'dark' | 'light' | 'auto',
+      accent: business?.theme?.accent || platformTheme.accent
+    }
     const apply = () => {
       const sysDark = window.matchMedia('(prefers-color-scheme: dark)').matches
       // 394: الوضع تفضيل الجهاز ده، واللون هوية النشاط
@@ -1013,6 +1019,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       const isAdmin = await amIPlatformAdmin()
       const candidates: { key: string; rows: Record<string, Record<string, unknown>[]>; biz: Business }[] = []
+      let readFailed = false
       for (const k of keys) {
         try {
           // eslint-disable-next-line no-await-in-loop
@@ -1024,7 +1031,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           const local = dataRef.current.businesses.find(
             (b) => (b.accountNumber || '').toUpperCase() === k.cloud_key.toUpperCase()
           )
-          if (!bizRow && !local) continue
+          // 409: تشخيص ظاهر — كل عضوية وعدد صفوفها وقرارها
+          const rowCount = Object.values(rows || {}).reduce((n, l) => n + (Array.isArray(l) ? l.length : 0), 0)
+          if (typeof window !== 'undefined')
+            console.log('[login] membership', k.cloud_key, 'rows', rowCount, 'biz', !!bizRow, 'local', !!local)
+          if (!bizRow && !local) {
+            if (rowCount > 0)
+              candidates.push({ key: k.cloud_key, rows, biz: { id: 'biz_' + k.cloud_key, name: k.cloud_key } as unknown as Business })
+            continue
+          }
           candidates.push({
             key: k.cloud_key,
             rows,
@@ -1042,8 +1057,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                   ? { ...(bizRow as unknown as Business), accountNumber: k.cloud_key }
                   : { ...local!, accountNumber: k.cloud_key }
           })
-        } catch {
-          /* skip a key we can't read */
+        } catch (e) {
+          // 409: فشل قراءة حساب = مش «الحساب فاضي»
+          readFailed = true
+          if (typeof window !== 'undefined') console.log('[login] read failed', k.cloud_key, String((e as Error)?.message || e).slice(0, 80))
         }
       }
       // 409: الإيميل ده اتعمله auth وله عضوية، بس الحساب مالوش صفوف — ده **مش**
@@ -1051,7 +1068,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!candidates.length)
         return {
           ok: false,
-          error: 'empty-account'
+          error: readFailed ? 'read-failed' : 'empty-account'
         }
       if (!isAdmin && !onlyKey && candidates.length > 1) {
         return {
@@ -1282,6 +1299,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           if (sr.ok) return login(email, password)
           return { ok: false, error: sr.error || r.error }
         }
+        if (r.error === 'read-failed')
+          return { ok: false, error: 'مش قادر أحمّل حسابك — جرّب تاني بعد شوية (كود: read-failed)' }
         if (r.error === 'empty-account')
           return { ok: false, error: 'الإيميل ده متسجل بس النشاط لسه مرفعش أي بيانات — افتحه من الجهاز اللي عليه البيانات أو كلّم مالك المنصة (كود: empty-account)' }
         if (r.error) return { ok: false, error: r.error }

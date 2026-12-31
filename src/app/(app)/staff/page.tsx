@@ -20,8 +20,20 @@ export default function StaffPage() {
   const [edit, setEdit] = useState<User | null>(null)
   const [tab, setTab] = useState('users')
   // عضو مالوش أي طريقة دخول (لا باسورد ولا PIN) = حساب مقفول من غير ما حد يعرف
+  // 407: «بدون طريقة دخول» = مفيش باسورد ولا PIN **ولا دخل قبل كده** (دخول ناجح
+  // سابق يعني له طريقة دخول شغالة — زي حساب Supabase auth). المالك كان بيظهر
+  // عليه الشارة غلط وهو بيدخل عادي.
+  const everSignedIn = (id: string) => {
+    const own = data.sales.find((s) => s.staffId === id)
+    const raw = typeof window !== 'undefined' ? localStorage.getItem('mkp-last-login-' + id) : null
+    return !!raw || !!own
+  }
   const noLogin = (u: User) =>
-    !u.passwordHash && !u.password && !(u as unknown as { pinHash?: string }).pinHash && !(u as unknown as { pin?: string }).pin
+    !u.passwordHash &&
+    !u.password &&
+    !(u as unknown as { pinHash?: string }).pinHash &&
+    !(u as unknown as { pin?: string }).pin &&
+    !everSignedIn(u.id)
   const [tempPass, setTempPass] = useState<{ name: string; email: string; pass: string } | null>(null)
   const [attMonth, setAttMonth] = useState(dateKey().slice(0, 7))
   const [roleFilter, setRoleFilter] = useState('all')

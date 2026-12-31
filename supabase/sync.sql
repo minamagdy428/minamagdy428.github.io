@@ -164,6 +164,17 @@ begin
      and (OLD.payload ? 'passwordHash') then
     NEW.payload := NEW.payload || jsonb_build_object('passwordHash', OLD.payload->'passwordHash');
   end if;
+  -- 394: **الحقل الغايب من الـpayload مايتمسحش**. أي جهاز يرفع صف ناقص (جهاز
+  -- جديد لسه ماسحبش) كان بيمسح حقول السيرفر (اللوجو واللون…). الحذف المسموح:
+  -- الحقل موجود بقيمة فاضية. وطوابع `__mt` بتتدمج مش بتتستبدل.
+  if TG_OP = 'UPDATE' then
+    NEW.payload := (OLD.payload - 'updatedAt' - '__rev') || NEW.payload;
+    NEW.payload := jsonb_set(
+      NEW.payload,
+      '{__mt}',
+      coalesce(OLD.payload->'__mt', '{}'::jsonb) || coalesce(NEW.payload->'__mt', '{}'::jsonb)
+    );
+  end if;
   NEW.payload := NEW.payload
     || jsonb_build_object('updatedAt', to_char(NEW.updated_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), '__rev', NEW.rev);
   return NEW;

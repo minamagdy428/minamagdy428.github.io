@@ -26,7 +26,7 @@ export type CloudSession = {
   email: string
 }
 export type SyncState = { lastPull: string; lastPush: string; cloudKey: string; lastMoney?: string }
-export type SyncStatus = 'off' | 'signed-out' | 'idle' | 'syncing' | 'ok' | 'error'
+export type SyncStatus = 'off' | 'signed-out' | 'idle' | 'syncing' | 'ok' | 'pending' | 'error'
 
 /** Entities mirrored to the cloud (every table whose rows carry businessId, plus businesses). */
 export const ENTITIES = [
@@ -77,8 +77,24 @@ type Entity = (typeof ENTITIES)[number]
 const envUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim()
 const envKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim()
 
+/**
+ * 401: جهاز نضيف (تخزين ممسوح) كان مالوش أي إعداد سحابة، فالدخول كان بيقول
+ * «الإيميل ده مش مسجل» بدل ما يسأل السيرفر. المفتاح العام (publishable/anon)
+ * مصمم يتشحن في العميل ومحمي بـRLS — ومفتاح الإدارة (service_role) **ممنوع**
+ * يتواجد هنا. أي إعداد محفوظ على الجهاز بيكسب على الافتراضي ده.
+ */
+const DEFAULT_CLOUD: CloudCfg = {
+  url: 'https://zvtpnnigyqcruayeujuz.supabase.co',
+  key: 'sb_publishable_piKvLLlPb4munKKtGj5NXw_4x_1LEyz'
+}
+
+function defaultCloud(): CloudCfg | null {
+  if (envUrl && envKey) return { url: envUrl.replace(/\/+$/, ''), key: envKey }
+  return DEFAULT_CLOUD
+}
+
 export function getCloudCfg(): CloudCfg | null {
-  if (typeof window === 'undefined') return envUrl && envKey ? { url: envUrl, key: envKey } : null
+  if (typeof window === 'undefined') return defaultCloud()
   try {
     const raw = localStorage.getItem(CFG_KEY)
     if (raw) {
@@ -88,7 +104,7 @@ export function getCloudCfg(): CloudCfg | null {
   } catch {
     /* ignore */
   }
-  return envUrl && envKey ? { url: envUrl.replace(/\/+$/, ''), key: envKey } : null
+  return defaultCloud()
 }
 
 export function setCloudCfg(cfg: CloudCfg | null) {
@@ -792,6 +808,12 @@ function writeDirty(d: Record<string, Record<string, string>>) {
   } catch {
     /* ignore */
   }
+}
+
+/** 394: عدد الصفوف اللي عليها تعديل محلي لسه ماترفعش — «متزامن» مايظهرش وفيه واحد. */
+export function pendingEditCount(): number {
+  const d = readDirty()
+  return Object.values(d).reduce((n, rows) => n + Object.keys(rows || {}).length, 0)
 }
 
 export function markLocalEdit(entity: string, rowId: string) {

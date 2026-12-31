@@ -202,7 +202,9 @@ export default function SettingsPage() {
         ) : null}
         {cloud.configured && cloud.email ? (
           <p className={`text-[11.5px] mt-0.5 ${cloud.status === 'ok' ? 'text-mint' : cloud.status === 'error' ? 'text-coral' : 'text-gold-300'}`}>
-            {cloud.status === 'ok'
+            {cloud.status === 'pending'
+              ? tx('فيه تعديلات لسه مرفوعة للسيرفر — استنى لحظة')
+              : cloud.status === 'ok'
               ? overwritten.length
                 ? tx('اتزامن — بس فيه تعديل من الجهاز ده اتغطى بتعديل أحدث من جهاز تاني')
                 : tx('متزامن — كل تعديلاتك على السيرفر ✓')

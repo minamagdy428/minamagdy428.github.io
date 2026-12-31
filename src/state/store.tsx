@@ -22,7 +22,7 @@ import { migrateDeviceBranches, migrateProductBranchStock, migrateStockByBranch,
 import { PERMISSIONS } from '@/lib/types'
 import { buildSeed, emptySeed } from '@/lib/seed'
 import { expectedCashOf } from '@/lib/metrics'
-import { markDeleted, markLocalEdit, purgeSecretFields } from '@/lib/sync'
+import { markDeleted, markLocalEdit, pendingEditCount, purgeSecretFields } from '@/lib/sync'
 import { sellingBlocked } from '@/lib/trial'
 import { checkPassword } from '@/lib/password'
 import { buildReceipt, etaConfigured, etaDrain, etaEnqueue, etaNextNumber, etaPrevUuid } from '@/lib/eta'
@@ -767,7 +767,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setCloudState((c) => ({
         ...c,
         joinCode: getClaimCode(cloudKeyOf(business)),
-        status: 'ok',
+        status: pendingEditCount() ? 'pending' : 'ok',
         lastSync: new Date().toISOString(),
         error: '',
         synced: c.synced + n
@@ -881,7 +881,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         error: ''
       }))
       const r = await runSync(true)
-      if (r.ok) setCloudState((c) => ({ ...c, status: 'ok', lastSync: new Date().toISOString(), error: '' }))
+      if (r.ok) setCloudState((c) => ({ ...c, status: pendingEditCount() ? 'pending' : 'ok', lastSync: new Date().toISOString(), error: '' }))
       return { ok: true, error: r.ok ? undefined : r.error }
     } catch (e) {
       return { ok: false, error: String((e as Error)?.message || e).slice(0, 120) }
@@ -1150,7 +1150,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ...c,
         configured: true,
         email: clean,
-        status: 'ok',
+        status: pendingEditCount() ? 'pending' : 'ok',
         error: '',
         lastSync: new Date().toISOString(),
         synced: 0
@@ -1275,6 +1275,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
         if (r.error) return { ok: false, error: r.error }
       }
+      // جهاز مش عارف السيرفر أصلًا: رسالة تقول الحقيقة بدل «الإيميل مش مسجل»
+      if (!getCloudCfg())
+        return fail() || { ok: false, error: 'الجهاز ده مش عارف السيرفر — اضبط إعدادات السحابة من الإعدادات' }
       return (
         fail() || {
           ok: false,
@@ -1370,7 +1373,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ...c,
           configured: true,
           email,
-          status: 'ok',
+          status: pendingEditCount() ? 'pending' : 'ok',
           error: '',
           lastSync: new Date().toISOString(),
           synced: pushed
@@ -1987,7 +1990,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
           ...c,
           configured: true,
           email: ses?.email || email,
-          status: 'ok',
+          status: pendingEditCount() ? 'pending' : 'ok',
           error: '',
           lastSync: new Date().toISOString(),
           synced: res.pushed,

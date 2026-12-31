@@ -218,21 +218,35 @@ export default function POSPage() {
   const priceOf = (p: { id: string; price: number }, qty: number) =>
     priceForChannel(p, qty, data.priceLists, orderType as 'delivery' | 'takeaway' | 'dine-in', customerList)
 
-  // تبديل القناة بيعيد تسعير السطور الموجودة (سعر يدوي بيتمسك زي ما هو)
-  const lastChannel = useRef(orderType)
-  useEffect(() => {
-    if (lastChannel.current === orderType) return
-    lastChannel.current = orderType
-    setLines((cur) =>
-      cur.map((l) => {
-        if (l.manual) return l
-        const p = data.products.find((x) => x.id === l.productId)
-        if (!p) return l
-        const base = l.variantId ? p.variants?.find((v) => v.id === l.variantId)?.price ?? p.price : p.price
-        return { ...l, price: priceOf({ id: p.id, price: base }, l.qty) }
+  // 404: تغيير العميل **أو** القناة بيعيد تسعير السلة كلها من تعريفات الأصناف
+  // (السطر، الإضافات، والإجمالي اللي بيتخصم منه زر الدفع) — سعر يدوي بيتمسك زي ما هو.
+  // قبل كده القناة بس كانت بتعيد التسعير، فلما العميل يتغيّر بعد الصنف كان
+  // كارت الصنف يقول سعر قائمة العميل وزر الدفع يفضل على السعر القديم.
+  const repriceCart = (ls: CartLine[], list: typeof customerList) =>
+    ls.map((l) => {
+      if (l.manual) return l
+      const p = data.products.find((x) => x.id === l.productId)
+      if (!p) return l
+      const base = l.variantId ? p.variants?.find((v) => v.id === l.variantId)?.price ?? p.price : p.price
+      const mods = l.mods.map((m) => {
+        const g = (rows('modifierGroups') as unknown as ModifierGroup[]).find((x) => x.id === m.groupId)
+        const o = g?.options.find((x) => x.id === m.optionId)
+        return o && o.price !== m.price ? { ...m, price: o.price } : m
       })
-    )
-  }, [orderType, data.priceLists, data.products, customerList])
+      return {
+        ...l,
+        mods,
+        price: priceForChannel({ id: p.id, price: base }, l.qty, data.priceLists, orderType as 'delivery' | 'takeaway' | 'dine-in', list)
+      }
+    })
+
+  const lastPricingKey = useRef(orderType + '|' + customerId)
+  useEffect(() => {
+    const key = orderType + '|' + customerId
+    if (lastPricingKey.current === key) return
+    lastPricingKey.current = key
+    setLines((cur) => repriceCart(cur, customerList))
+  }, [orderType, customerId, data.priceLists, data.products, customerList])
 
 
   const addLine = (p: Product, mods: CartMod[], variant: ProductVariant | null = variantPick) => {

@@ -14,7 +14,7 @@ import { useT } from '@/i18n/useT'
 
 export default function InventoryPage() {
   const { tx } = useT()
-  const { data, business, branches, branch, rows, insert, update, remove, adjustStock, receivePO, wasteStock, transferStock } = useApp()
+  const { data, business, branches, branch, rows, insert, update, remove, adjustStock, adjustStockItem, receivePO, wasteStock, transferStock } = useApp()
   const toast = useToast()
   const confirm = useConfirm()
   const cur = business?.currency || 'EGP'
@@ -1162,7 +1162,8 @@ export default function InventoryPage() {
                   setCountItem(null)
                   return toast.push(tx('الرصيد مطابق — مفيش فرق'), 'ok')
                 }
-                adjustStock(countItem.id, diff > 0 ? 'in' : 'out', Math.abs(diff), tx('جرد'))
+                // P0-1: المادة الخام بتتعدل في جدولها — مش في المنتجات
+                adjustStockItem(countItem.id, countQty, tx('جرد'))
                 toast.push(tx('اتسجل الجرد') + ' — ' + tx('فرق') + ' ' + diff)
                 setCountItem(null)
               }}

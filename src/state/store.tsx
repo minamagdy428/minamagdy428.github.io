@@ -253,6 +253,8 @@ interface Ctx {
   closeShift: (closingCash: number, note?: string) => void
   currentShift: () => Tables['shifts'][number] | null
   adjustStock: (productId: string, type: 'in' | 'out' | 'adjust', qty: number, reason?: string) => void
+  /** P0-1: جرد مواد المخزون الخام — يعدّل رصيد المادة نفسها ويسجّل حركة */
+  adjustStockItem: (itemId: string, newQty: number, reason?: string) => { ok: boolean; delta?: number }
   /** تحويل مخزون بين فرعين: خصم من المصدر وإضافة للهدف في عملية واحدة */
   transferStock: (input: { fromBranchId: string; toBranchId: string; lines: { productId: string; qty: number }[] }) => { ok: boolean; error?: string }
   /** تسجيل هالك: بيخصم من الرصيد ويسجل الحركة بقيمتها */
@@ -3303,6 +3305,54 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     })
   }
 
+  /**
+   * P0-1 (مراجعة مينا): الجرد كان بينادي `adjustStock` اللي بتدوّر على **صنف** في
+   * جدول المنتجات، واللي مبعوت هو id مادة خام ⇒ مفيش حاجة بتتعدل ومفيش رسالة.
+   * الدالة دي بتعدّل رصيد المادة نفسها (`stockItems`) وتسجّل حركة «جرد» بالفرق.
+   */
+  const adjustStockItem: Ctx['adjustStockItem'] = (itemId, newQty, reason) => {
+    if (!business || !user) return { ok: false }
+    const item = (data.stockItems || []).find((x) => x.id === itemId)
+    if (!item) return { ok: false }
+    const target = Math.max(0, Math.round(newQty * 1000) / 1000)
+    const delta = Math.round((target - item.qty) * 1000) / 1000
+    if (!delta) return { ok: true, delta: 0 }
+    persist({
+      ...data,
+      stockItems: (data.stockItems || []).map((x) =>
+        x.id === itemId
+          ? {
+              ...x,
+              qty: target,
+              stockByBranch: withBranchDelta(
+                seedMap(x.stockByBranch, x.qty, branch?.id, x.branchId, data.branches.find((b) => b.businessId === x.businessId)?.id),
+                branch?.id || x.branchId || '',
+                delta
+              )
+            }
+          : x
+      ),
+      stockMoves: [
+        {
+          id: uid('mv'),
+          businessId: business.id,
+          branchId: branch?.id,
+          productId: item.id,
+          itemId: item.id,
+          productName: item.name,
+          type: 'adjust' as const,
+          qty: delta,
+          cost: Math.round(delta * (item.cost || 0) * 100) / 100,
+          reason: reason || 'جرد',
+          at: new Date().toISOString(),
+          staffName: user.name
+        },
+        ...data.stockMoves
+      ]
+    })
+    return { ok: true, delta }
+  }
+
   const receivePO: Ctx['receivePO'] = (poId) => {
     const po = data.purchaseOrders.find((p) => p.id === poId)
     if (!po) return
@@ -3629,6 +3679,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     closeShift,
     currentShift,
     adjustStock,
+    adjustStockItem,
     wasteStock,
     transferStock,
     receivePO,

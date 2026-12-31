@@ -286,7 +286,8 @@ export type EtaSimEntry = {
 
 /** سجل المحاكي — سطر واحد لكل إيصال (آخر 200) */
 export function etaSimLog(): EtaSimEntry[] {
-  return readJson<EtaSimEntry[]>(SIM_LOG_KEY, [])
+  // سطر واحد لكل إيصال: أي سطر قديم من غير uuid (من نسخة المحاكي اللي كانت بترجّع فشل) بيتشال
+  return readJson<EtaSimEntry[]>(SIM_LOG_KEY, []).filter((x) => !!x.uuid)
 }
 
 /**

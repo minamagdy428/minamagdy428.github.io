@@ -412,13 +412,27 @@ function signature(row: Record<string, unknown>): string {
  * لكنه بيمنع أي حد من قراءة الباسورد نفسه. أي حقل سري تاني (مفاتيح ZATCA،
  * توكنات) مش بيتزامن.
  */
-const USER_SECRET_FIELDS = ['password'] as const
+const SECRET_RE = /password|pin|token|secret|key|session|hash|otp|totp|credential|salt/i
+
+/** 400: أي حقل اعتماد بيتشال قبل أي رفع أو تخزين مؤقت أو عرض */
+function stripSecrets(row: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(row)) {
+    if (SECRET_RE.test(k)) continue
+    if (k === '__mt' && v && typeof v === 'object') {
+      const mt: Record<string, string> = {}
+      for (const [mk, mv] of Object.entries(v as Record<string, string>)) if (!SECRET_RE.test(mk)) mt[mk] = mv
+      out.__mt = mt
+      continue
+    }
+    out[k] = v
+  }
+  return out
+}
 
 function syncableRow(entity: string, row: Record<string, unknown>): Record<string, unknown> {
-  if (entity !== 'users') return row
-  const copy = { ...row }
-  for (const f of USER_SECRET_FIELDS) delete copy[f]
-  return copy
+  // 400: مفيش حقل سرّي بيتزامن — لأي كيان، مش المستخدمين بس
+  return stripSecrets(row)
 }
 
 /**
@@ -449,10 +463,30 @@ function writeRemote(r: Record<string, Record<string, Record<string, unknown>>>)
 }
 
 /** آخر نسخة شوفناها من السيرفر لكل صف — أساس الدمج وقت الرفع */
+export function purgeSecretFields() {
+  // 400: تنضيف لمرة واحدة — أي هاش/توكن اتخزن قبل الإصلاح بيتشال
+  try {
+    const raw = localStorage.getItem(REMOTE_KEY)
+    if (raw) {
+      const data = JSON.parse(raw) as Record<string, Record<string, Record<string, unknown>>>
+      const clean: Record<string, Record<string, Record<string, unknown>>> = {}
+      for (const [entity, rows] of Object.entries(data)) {
+        clean[entity] = {}
+        for (const [id, payload] of Object.entries(rows || {})) clean[entity][id] = stripSecrets(payload || {})
+      }
+      writeRemote(clean)
+    }
+    localStorage.removeItem(OVERWRITTEN_KEY)
+    localStorage.removeItem('mkp-local-edits')
+  } catch {
+    /* ignore */
+  }
+}
+
 export function rememberRemote(entity: string, rowId: string, payload: Record<string, unknown>) {
   if (!rowId) return
   const r = readRemote()
-  r[entity] = { ...(r[entity] || {}), [rowId]: payload }
+  r[entity] = { ...(r[entity] || {}), [rowId]: stripSecrets(payload) }
   writeRemote(r)
 }
 
@@ -460,7 +494,10 @@ const stampsOf = (row: Record<string, unknown> | undefined): Stamps =>
   (row && typeof row.__mt === 'object' && row.__mt ? (row.__mt as Stamps) : {})
 
 /** دمج حقل بحقل: الأحدث بالطابع يكسب، والحقل الغائب محليًا يفضل زي ما هو */
-export function mergeByField(local: Record<string, unknown>, remote: Record<string, unknown> | undefined): Record<string, unknown> {
+export function mergeByField(localRaw: Record<string, unknown>, remoteRaw: Record<string, unknown> | undefined): Record<string, unknown> {
+  // 400: الأسرار ما تدخلش الدمج أصلًا
+  const local = stripSecrets(localRaw)
+  const remote = remoteRaw ? stripSecrets(remoteRaw) : undefined
   if (!remote) return local
   const lm = stampsOf(local)
   const rm = stampsOf(remote)
@@ -730,6 +767,45 @@ function isDirty(entity: string, rowId: string): boolean {
  * 390: الجهاز اللي تعديله اتغطى لازم يعرف. بنسجّل آخر التعارضات على الجهاز
  * (مع القيمتين) عشان شاشة الإعدادات تقول «تعديلك ده اتغطى» بدل «متزامن».
  */
+/**
+ * 399: **قائمة بيضاء** للحقول اللي تظهر في أي واجهة أو سجل.
+ * أي حقل مش هنا مايتعرضش أبدًا — مش بنستنى نتذكّر نستثني كل سرّ جديد.
+ */
+const DISPLAY_FIELDS: Record<string, string> = {
+  name: 'الاسم',
+  phone: 'التليفون',
+  email: 'الإيميل',
+  address: 'العنوان',
+  taxNumber: 'الرقم الضريبي',
+  commercialRegister: 'السجل التجاري',
+  receiptFooter: 'تذييل الفاتورة',
+  currency: 'العملة',
+  taxRate: 'نسبة الضريبة',
+  taxMode: 'طريقة الضريبة',
+  accent: 'لون البراند',
+  theme: 'المظهر',
+  logo: 'اللوجو',
+  slug: 'رابط المنيو',
+  defaultLocale: 'اللغة',
+  price: 'السعر',
+  cost: 'التكلفة',
+  qty: 'الكمية',
+  status: 'الحالة'
+}
+
+/** أي اسم حقل فيه سرّ — مايدخلش المقارنة ولا السجل */
+const isSecretField = (k: string) =>
+  /password|pin|token|secret|key|session|hash|otp|totp|credential|salt/i.test(k)
+
+/** قيمة مش نص عادي (هاش/base64/hex) → تتعرض مموّهة */
+const maskValue = (v: string) => {
+  const clean = v.replace(/^"|"$/g, '')
+  if (!clean) return '(فاضي)'
+  const opaque = clean.length > 40 && /^[A-Za-z0-9+/=._-]+$/.test(clean)
+  if (opaque) return '••••'
+  return clean.length > 30 ? clean.slice(0, 30) + '…' : clean
+}
+
 const OVERWRITTEN_KEY = 'mkp-sync-overwritten'
 
 export type OverwrittenRow = { at: string; entity: string; rowId: string; localAt: string; serverAt: string; localValue: string; serverValue: string; summary?: string }
@@ -783,15 +859,12 @@ function describeChange(localRow: Record<string, unknown> | undefined, remotePay
   const diffs: string[] = []
   for (const k of new Set([...Object.keys(localRow), ...Object.keys(remotePayload)])) {
     if (skip.has(k)) continue
+    // 399: نفس القائمة البيضاء — مفيش سرّ ولا حقل غير معروف في السجل
+    if (isSecretField(k) || !DISPLAY_FIELDS[k]) continue
     const a = JSON.stringify(localRow[k] ?? null)
     const b = JSON.stringify(remotePayload[k] ?? null)
     if (a === b) continue
-    const label = FIELD_AR[k] || k
-    const short = (v: string) => {
-      const clean = v.replace(/^"|"$/g, '')
-      return clean.length > 40 ? clean.slice(0, 40) + '…' : clean || '(فاضي)'
-    }
-    diffs.push(`${label}: كانت ${short(a)} بقت ${short(b)}`)
+    diffs.push(`${DISPLAY_FIELDS[k]}: كانت ${maskValue(a)} بقت ${maskValue(b)}`)
     if (diffs.length >= 2) break
   }
   return diffs.join(' · ')
@@ -823,8 +896,9 @@ export function openConflicts(data: Tables): OpenConflict[] {
       const rm = ((server as { __mt?: Record<string, string> }).__mt || {}) as Record<string, string>
       for (const k of Object.keys(server)) {
         if (skip.has(k)) continue
-        // 391: بس الحقل اللي **اتغيّر على الجهاز ده** ولسه ما اترفعش — أي فرق
-        // تاني (صف مبني من السيرفر، حقل زيادة) مش تعارض ومابيطلعش تحذير
+        // 399: قائمة بيضاء — أي حقل مش معروف للعرض مايتعرضش، وأي سرّ مايتقارنش
+        if (isSecretField(k) || !DISPLAY_FIELDS[k]) continue
+        // 391: بس الحقل اللي **اتغيّر على الجهاز ده** ولسه ما اترفعش
         const lt = lm[k] || ''
         if (!lt) continue
         const rt = rm[k] || ''
@@ -832,7 +906,7 @@ export function openConflicts(data: Tables): OpenConflict[] {
         const a = JSON.stringify((local as Record<string, unknown>)[k] ?? null)
         const b = JSON.stringify(server[k] ?? null)
         if (a !== b) {
-          out.push({ entity, rowId, field: k, local: a, remote: b })
+          out.push({ entity, rowId, field: DISPLAY_FIELDS[k], local: maskValue(a), remote: maskValue(b) })
           break
         }
       }

@@ -22,7 +22,7 @@ import { migrateDeviceBranches, migrateProductBranchStock, migrateStockByBranch,
 import { PERMISSIONS } from '@/lib/types'
 import { buildSeed, emptySeed } from '@/lib/seed'
 import { expectedCashOf } from '@/lib/metrics'
-import { markDeleted, markLocalEdit } from '@/lib/sync'
+import { markDeleted, markLocalEdit, purgeSecretFields } from '@/lib/sync'
 import { sellingBlocked } from '@/lib/trial'
 import { checkPassword } from '@/lib/password'
 import { buildReceipt, etaConfigured, etaDrain, etaEnqueue, etaNextNumber, etaPrevUuid } from '@/lib/eta'
@@ -609,6 +609,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [data.branches, business]
   )
   const branch = useMemo(() => branches.find((b) => b.id === branchId) || branches[0] || null, [branches, branchId])
+
+  useEffect(() => {
+    // 400: تنضيف لمرة واحدة — أي هاش/توكن اتخزن في كاش المزامنة قبل الإصلاح
+    purgeSecretFields()
+  }, [])
 
   useEffect(() => {
     // platform branding is the default for everyone who has not picked their own theme

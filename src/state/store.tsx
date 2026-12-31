@@ -1329,7 +1329,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         // من الباسورد وبيجيب الصفوف، وبعدها نعيد المحاولة محليًا
         // 409: `staff_restore` للتحقق من باسورد حساب **موجود على السيرفر** بس.
         // مش بنروحه لحساب فاضي/شبكة واقعة — وإلا الرسالة تبقى «الإيميل مش مسجل» غلط.
-        const canAskStaff = r.error === 'no-user' || r.error === 'legacy-hash' || !r.error
+        // 418: حساب على السيرفر مالوش مستخدم Supabase auth بيرجع من auth
+        // «الباسورد مش صح» وهو صح — لازم نسأل `staff_restore` قبل أي رسالة.
+        const canAskStaff = r.error !== 'read-failed' && r.error !== 'empty-account' && r.error !== 'no-business-row'
         if (canAskStaff && !staffTried) {
           staffTried = true
           const sr = await restoreStaffFromServer(email, password)

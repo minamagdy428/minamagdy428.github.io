@@ -1348,6 +1348,18 @@ export async function staffRestore(
   return { ok: true, cloudKey: data.cloud_key, rows }
 }
 
+/** 394: صف كيان واحد بعينه — القراءة الكبيرة (5000 صف) ممكن تتقطع فيضيع صف النشاط. */
+export async function fetchEntityRows(cloudKey: string, entity: string): Promise<Record<string, unknown>[]> {
+  try {
+    const rows = await rest<{ row_id: string; payload: Record<string, unknown> | null }[]>(
+      `sync_rows?cloud_key=eq.${encodeURIComponent(cloudKey)}&entity=eq.${encodeURIComponent(entity)}&deleted=eq.false&select=row_id,payload&limit=50`
+    )
+    return (rows || []).filter((r) => r && r.payload).map((r) => ({ ...(r.payload as Record<string, unknown>), id: r.row_id }))
+  } catch {
+    return []
+  }
+}
+
 export async function fetchAllRows(cloudKey: string): Promise<Record<string, Record<string, unknown>[]>> {
   const rows = await rest<{ entity: string; row_id: string; payload: Record<string, unknown> | null; deleted: boolean }[]>(
     `sync_rows?cloud_key=eq.${encodeURIComponent(cloudKey)}&deleted=eq.false&select=entity,row_id,payload&limit=5000`

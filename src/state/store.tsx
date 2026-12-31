@@ -50,6 +50,7 @@ import {
   isDeletedAccount,
   setDeletedAccounts,
   fetchAllRows,
+  fetchEntityRows,
   findMyAccounts,
   myCloudKeys,
   amIPlatformAdmin,
@@ -655,9 +656,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const ramp = isHexAccent(accent) ? accentRamp(accent, resolved) : null
       if (ramp) {
         Object.entries(ramp).forEach(([k, v]) => root.style.setProperty(k, v))
+        // 394: اللون نفسه كمتغيّر جاهز — أي عنصر يقدر يستخدمه مباشرة
+        root.style.setProperty('--accent', accent)
         root.dataset.accent = 'custom'
       } else {
-        ;['--gold-200', '--gold-300', '--gold-400', '--gold-500', '--gold-600', '--gold-700'].forEach((k) =>
+        ;['--gold-200', '--gold-300', '--gold-400', '--gold-500', '--gold-600', '--gold-700', '--accent'].forEach((k) =>
           root.style.removeProperty(k)
         )
         root.dataset.accent = accent
@@ -1020,11 +1023,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const isAdmin = await amIPlatformAdmin()
       const candidates: { key: string; rows: Record<string, Record<string, unknown>[]>; biz: Business }[] = []
       let readFailed = false
+      let missingBusiness = false
       for (const k of keys) {
         try {
           // eslint-disable-next-line no-await-in-loop
           const rows = await fetchAllRows(k.cloud_key)
-          const bizRow = (rows.businesses || [])[0]
+          // 394: لو صف النشاط مش في القراءة الكبيرة (بتتقطع عند 5000 صف) بنجيبه لوحده
+          let bizRow = (rows.businesses || [])[0]
+          if (!bizRow) {
+            const one = await fetchEntityRows(k.cloud_key, 'businesses')
+            if (one.length) {
+              bizRow = one[0] as Record<string, unknown>
+              rows.businesses = one as Record<string, unknown>[]
+            }
+          }
+          // 410: نفس الحكاية لصف المستخدم — القراءة الكبيرة ممكن تكون اتقطعت،
+          // وساعتها كنا بنولّد صف مستخدم جديد بدل صف السيرفر (والدور يبقى غلط).
+          const hasMe = (rows.users || []).some((r) => String((r as { email?: string }).email || '').toLowerCase() === clean)
+          if (!hasMe) {
+            const us = await fetchEntityRows(k.cloud_key, 'users')
+            if (us.length) rows.users = [...(rows.users || []), ...us]
+          }
           // an account that signed up but never finished its first upload has no
           // business row yet: fall back to the copy on this device so the person
           // can still sign in instead of being told the email is not registered
@@ -1036,8 +1055,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           if (typeof window !== 'undefined')
             console.log('[login] membership', k.cloud_key, 'rows', rowCount, 'biz', !!bizRow, 'local', !!local)
           if (!bizRow && !local) {
-            if (rowCount > 0)
-              candidates.push({ key: k.cloud_key, rows, biz: { id: 'biz_' + k.cloud_key, name: k.cloud_key } as unknown as Business })
+            if (rowCount > 0) {
+              const stub = await fetchEntityRows(k.cloud_key, 'businesses')
+              // 410: ممنوع نولّد صف نشاط وهمي — يا صف السيرفر يا خطأ صريح
+              if (stub.length)
+                candidates.push({ key: k.cloud_key, rows, biz: stub[0] as unknown as Business })
+              else missingBusiness = true
+            }
             continue
           }
           candidates.push({
@@ -1068,7 +1092,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!candidates.length)
         return {
           ok: false,
-          error: readFailed ? 'read-failed' : 'empty-account'
+          error: readFailed ? 'read-failed' : missingBusiness ? 'no-business-row' : 'empty-account'
         }
       if (!isAdmin && !onlyKey && candidates.length > 1) {
         return {
@@ -1091,7 +1115,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         allBiz.push(c.biz)
         ;(c.rows.branches || []).forEach((b) => allBranches.push(b as unknown as Branch))
       })
-      const known = dataRef.current.users.find((u) => (u.email || '').toLowerCase() === clean)
+      // 409: الصف المحلي مالوش علاقة بالحساب المختار (كان ممكن يكون عضوية تانية
+      // بنفس الإيميل) — بنقبله بس لو بينتمي للنشاط المختار فعلًا.
+      const chosenIds = allBiz.map((b) => b.id)
+      const known = dataRef.current.users.find(
+        (u) => (u.email || '').toLowerCase() === clean && (u.businessIds || []).some((id) => chosenIds.includes(id))
+      )
       // 325: اسم المستخدم من صف المستخدم في السحابة — مش اسم النشاط.
       // (قبل كده الفاتورة كانت بتطبع «الكاشير: <اسم المطعم>»)
       const cloudMe = chosen
@@ -1301,6 +1330,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
         if (r.error === 'read-failed')
           return { ok: false, error: 'مش قادر أحمّل حسابك — جرّب تاني بعد شوية (كود: read-failed)' }
+        if (r.error === 'no-business-row')
+          return { ok: false, error: 'الحساب ده فيه بيانات بس صف النشاط مش موجود على السيرفر — كلّم مالك المنصة (كود: no-business-row)' }
         if (r.error === 'empty-account')
           return { ok: false, error: 'الإيميل ده متسجل بس النشاط لسه مرفعش أي بيانات — افتحه من الجهاز اللي عليه البيانات أو كلّم مالك المنصة (كود: empty-account)' }
         if (r.error) return { ok: false, error: r.error }

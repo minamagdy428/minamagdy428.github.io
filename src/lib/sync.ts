@@ -428,7 +428,7 @@ function signature(row: Record<string, unknown>): string {
  * لكنه بيمنع أي حد من قراءة الباسورد نفسه. أي حقل سري تاني (مفاتيح ZATCA،
  * توكنات) مش بيتزامن.
  */
-const SECRET_RE = /password|pin|token|secret|key|session|hash|otp|totp|credential|salt/i
+const SECRET_RE = /password|pin|token|secret|key|apikey|gemini|session|hash|otp|totp|credential|salt/i
 
 /** 400: أي حقل اعتماد بيتشال قبل أي رفع أو تخزين مؤقت أو عرض */
 function stripSecrets(row: Record<string, unknown>): Record<string, unknown> {
@@ -869,7 +869,7 @@ const DISPLAY_FIELDS: Record<string, string> = {
 
 /** أي اسم حقل فيه سرّ — مايدخلش المقارنة ولا السجل */
 const isSecretField = (k: string) =>
-  /password|pin|token|secret|key|session|hash|otp|totp|credential|salt/i.test(k)
+  /password|pin|token|secret|key|apikey|gemini|session|hash|otp|totp|credential|salt/i.test(k)
 
 /** قيمة مش نص عادي (هاش/base64/hex) → تتعرض مموّهة */
 const maskValue = (v: string) => {

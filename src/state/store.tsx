@@ -2061,8 +2061,16 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     }
     if (!business) return
     const cur = (business.theme || {}) as { mode?: string; accent?: string }
-    if ((cur.accent || 'gold') !== theme.accent) {
-      update('businesses', business.id, { theme: { ...cur, accent: theme.accent } } as never)
+    // 394: اللون بيتحفظ على صف النشاط (بيتزامن)، والوضع على الجهاز بس.
+    if ((cur.accent || 'gold') !== theme.accent || cur.mode) {
+      update('businesses', business.id, { theme: { accent: theme.accent } } as never)
+    }
+    // تفضيل المستخدم القديم (user.theme) مايفضلش يغلب لون النشاط
+    if (user?.theme && (user.theme as { accent?: string }).accent) {
+      persist({
+        ...dataRef.current,
+        users: dataRef.current.users.map((u) => (u.id === user.id ? { ...u, theme: { mode: theme.mode } } : u))
+      })
     }
   }
 

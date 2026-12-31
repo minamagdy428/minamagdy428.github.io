@@ -242,11 +242,15 @@ export default function Dashboard() {
         </Card>
       )}
 
-      {cloud.configured && cloud.status !== 'ok' && cloud.status !== 'syncing' && (
+      {/* 402: البانر للفشل الحقيقي بس. «معلّق/بيتحاول» مش مشكلة، وممنوع يتقال
+          «الطلبات مش هتظهر» وفيه آخر رفع ناجح — الحالة واحدة من cloud.status. */}
+      {cloud.configured && (cloud.status === 'error' || cloud.status === 'signed-out') && (
         <Card className="card-pad border-coral/40">
           <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
             <span className="font-bold text-coral">
-              {cloud.status === 'signed-out' ? tx('المزامنة لسه متظبطتش — طلبات الموقع مش هتوصلك') : tx('المزامنة فيها مشكلة — الطلبات مش هتظهر')}
+              {cloud.status === 'signed-out'
+                ? tx('المزامنة لسه متظبطتش — ادخل بحسابك عشان التعديلات توصل لباقي الأجهزة')
+                : tx('الرفع فشل — تعديلاتك محفوظة على الجهاز وبيرفع تاني لوحده')}
             </span>
             {cloud.error ? <bdi dir="ltr" className="text-slate-400 text-[11.5px]">{cloud.error}</bdi> : null}
             <Link href="/settings?tab=data" className="btn-gold ms-auto px-2 py-1 text-[11.5px]">

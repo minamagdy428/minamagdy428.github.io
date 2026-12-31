@@ -24,7 +24,8 @@ export default function SettingsPage() {
   const { tx } = useT()
   const { business, businesses, branches, data, user, can, switchBusiness, update, insert, remove, resetDemo, setTheme, persistMany, cloud, setCloud, cloudSignIn, cloudSignUp, cloudSignOut, cloudSync, cloudJoin } = useApp()
   const toast = useToast()
-  const [aiKeyDraft, setAiKeyDraft] = useState<string>(business?.aiKey || '')
+  // 405: المفتاح المحفوظ **مايتعرضش** في الخانة ولا في الـDOM — الخانة للكتابة بس
+  const [aiKeyDraft, setAiKeyDraft] = useState<string>('')
   // 390: لو تعديل على الجهاز ده اتغطى بتعديل أحدث من جهاز تاني — لازم يعرف
   const [overwritten, setOverwritten] = useState<OpenConflict[]>([])
   // ZATCA phase 2: the three steps the integration asks for, kept on the business
@@ -97,7 +98,14 @@ export default function SettingsPage() {
   // the screen must show the same mode the cashier actually charges: both read
   // taxModeOf, so a stored rate can never look switched off here
   const taxMode: 'none' | 'inclusive' | 'exclusive' = form.taxMode || taxModeOf(form)
-  const themeNow = user?.theme || business.theme || { mode: 'dark' as const, accent: 'gold' }
+  // 394: **لون البراند مصدره النشاط** (بيتزامن ويظهر على الفاتورة)، والوضع (فاتح/غامق)
+  // تفضيل شخصي على الجهاز. قبل كده `user.theme` كان بيغلب، فأي لون بيتحفظ على
+  // صف النشاط ماكانش بيبان أبدًا — والشاشة ترجع للقيمة القديمة بعد أي reload.
+  const deviceMode = (typeof window !== 'undefined' ? (localStorage.getItem('mkp-device-theme') as 'dark' | 'light' | null) : null) || null
+  const themeNow = {
+    mode: (deviceMode || user?.theme?.mode || business.theme?.mode || 'dark') as 'dark' | 'light',
+    accent: business.theme?.accent || 'gold'
+  }
   const mode = themeNow.mode
   const accent = themeNow.accent || 'gold'
 
@@ -851,21 +859,41 @@ export default function SettingsPage() {
             <p className="text-[11.5px] text-slate-400 leading-6">
               {tx('المساعد بيجاوب من محتوى «كينج إديوكيشن» من غير مفتاح. لو حطيت مفتاح Gemini المجاني بتاعك، بيرد ردود أذكى على أسئلة فريقك.')}
             </p>
-            <input
-              className="input"
-              dir="ltr"
-              placeholder="AIza..."
-              value={aiKeyDraft}
-              onChange={(e) => {
-                setAiKeyDraft(e.target.value)
-                setAiKeyMsg('')
-              }}
-            />
+            {business.aiKey ? (
+              <div className="flex items-center gap-2">
+                <code dir="ltr" className="px-2 py-1 rounded-lg bg-black/40 text-[12px] tracking-widest">
+                  ••••{(business.aiKey || '').slice(-4)}
+                </code>
+                <span className="text-[11px] text-slate-400">{tx('مفتاح محفوظ — مش بيتعرض')}</span>
+                <button
+                  className="btn-dark py-1 px-2.5 text-[11.5px]"
+                  onClick={() => {
+                    setAiKeyDraft(' ')
+                    setAiKeyMsg('')
+                  }}
+                >
+                  {tx('استبدال المفتاح')}
+                </button>
+              </div>
+            ) : null}
+            {!business.aiKey || aiKeyDraft.trim() ? (
+              <input
+                className="input"
+                dir="ltr"
+                placeholder="AIza..."
+                value={aiKeyDraft.trim() ? aiKeyDraft : ''}
+                onChange={(e) => {
+                  setAiKeyDraft(e.target.value)
+                  setAiKeyMsg('')
+                }}
+              />
+            ) : null}
             <div className="flex flex-wrap items-center gap-2">
               <button
                 className="btn-gold py-1 px-2.5 text-[11.5px]"
                 onClick={() => {
                   update('businesses', business.id, { aiKey: aiKeyDraft.trim() })
+                  setAiKeyDraft('')
                   setAiKeyMsg(tx('تم حفظ المفتاح على الحساب'))
                   toast.push(tx('تم حفظ المفتاح'))
                 }}

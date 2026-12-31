@@ -383,7 +383,7 @@ export default function OnlinePage() {
         )}
         {cloud.status === 'error' && !/join|code/i.test(cloud.error || '') && (
           <div className="rounded-xl bg-coral/10 border border-coral/30 px-3 py-2 text-[12px] text-coral mb-2">
-            {tx('المزامنة فيها مشكلة — الطلبات الجديدة مش هتظهر هنا.')} <bdi dir="ltr">{cloud.error}</bdi>
+            {tx('الرفع فشل — الطلبات الجديدة مش هتظهر هنا لحد ما يرجع.')} <bdi dir="ltr">{cloud.error}</bdi>
           </div>
         )}
         {hasCloudSession === false && (

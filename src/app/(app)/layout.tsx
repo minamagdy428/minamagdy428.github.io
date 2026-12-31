@@ -275,6 +275,34 @@ const NEED_LABEL: Record<string, string> = {
     )
   }
 
+  // 434: `ready` خلص والجلسة مش مربوطة بحساب = كانت شاشة تحميل أبدية.
+  // بنقول الحقيقة وبنرجّع لشاشة الدخول بدل السبينر.
+  if (ready && !user) {
+    return (
+      <div className="min-h-screen grid place-items-center p-6">
+        <div className="card card-pad max-w-[460px] text-center space-y-3">
+          <div className="text-[15px] font-black">{tx('مش قادر أفتح حسابك على الجهاز ده')}</div>
+          <p className="text-[12.5px] text-slate-400">
+            {tx('الجلسة اللي على الجهاز مش مربوطة بحساب موجود. سجّل الدخول تاني — بياناتك على السيرفر زي ما هي.')}
+          </p>
+          <a
+            className="btn-gold justify-center"
+            href="/login"
+            onClick={() => {
+              try {
+                localStorage.removeItem('mkp.session')
+              } catch {
+                /* ignore */
+              }
+            }}
+          >
+            {tx('تسجيل الدخول')}
+          </a>
+        </div>
+      </div>
+    )
+  }
+
   if (!ready || !user) {
     return (
       <div className="min-h-screen p-4 lg:p-6">

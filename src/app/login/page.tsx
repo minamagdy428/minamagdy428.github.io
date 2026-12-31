@@ -92,7 +92,16 @@ function LoginScreen() {
     setBusy(true)
     // the cloud link (owner joins its own business, then the first sync) runs
     // before we leave this page: a reload would cut it off half way
-    const res = await login(email, password)
+    // 434: أي استثناء في مسار الدخول كان بيسيب الشاشة على السبينر للأبد من غير
+    // أي رسالة (وده اللي خلّى حساب جديد «مش بيدخل»). بنمسك الغلط ونقوله.
+    let res: Awaited<ReturnType<typeof login>>
+    try {
+      res = await login(email, password)
+    } catch (e) {
+      setBusy(false)
+      setError('الدخول وقف في النص: ' + String((e as Error)?.message || e).slice(0, 140) + ' — جرّب تاني')
+      return
+    }
     if (res.ok) {
       window.location.href = '/dashboard'
       return

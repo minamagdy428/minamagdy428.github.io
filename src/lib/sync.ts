@@ -691,6 +691,17 @@ export async function pushChanges(
     list.push(row)
     byEntity.set(row.entity, list)
   }
+  // 434 (أمني): الـself-heal مسموح **بس** للنشاط اللي المستخدم ده صاحبه.
+  // قبل كده جهاز لسه شايل نشاط تاني كان بيعمل عضوية للحساب الجديد على نشاط
+  // مش بتاعه (MK-9015 اتلوّث بإيميل حساب تاني) — ده تسريب بين حسابين.
+  const sessionEmail = (getSession()?.email || '').toLowerCase()
+  const ownsBusiness = (data.users || []).some(
+    (u) =>
+      (u.businessIds || []).includes(businessId) &&
+      u.role === 'owner' &&
+      (u.email || '').toLowerCase() === sessionEmail &&
+      !!sessionEmail
+  )
   const refused: string[] = []
   let firstError: (Error & { status?: number }) | null = null
   const sent: Record<string, Record<string, string>> = {}
@@ -763,7 +774,8 @@ export async function pushChanges(
       } catch (err) {
         const e0 = err as Error & { status?: number }
         const rls = e0.status === 403 || /row-level security|42501|permission denied/i.test(String(e0.message || ''))
-        if (!rls) throw err
+        // ممنوع نعمل عضوية على نشاط مش بتاع المستخدم اللي داخل
+        if (!rls || !ownsBusiness) throw err
         // T20: العضوية ناقصة على السيرفر (حساب اتعمل من بره التطبيق) — بنعملها
         // ونعيد الرفع مرة واحدة بدل ما نقول للكاشير «مش مسموح لك» وفواتيره تقف.
         await ensureMembership(cloudKey)

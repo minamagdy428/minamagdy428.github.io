@@ -581,7 +581,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const t = user?.theme || business?.theme || platformTheme
     const apply = () => {
       const sysDark = window.matchMedia('(prefers-color-scheme: dark)').matches
-      const resolved = t.mode === 'auto' ? (sysDark ? 'dark' : 'light') : t.mode
+      // 394: الوضع تفضيل الجهاز ده، واللون هوية النشاط
+      let deviceMode: string | null = null
+      try {
+        deviceMode = localStorage.getItem('mkp-device-theme')
+      } catch {
+        deviceMode = null
+      }
+      const mode = deviceMode === 'dark' || deviceMode === 'light' || deviceMode === 'auto' ? deviceMode : t.mode
+      const resolved = mode === 'auto' ? (sysDark ? 'dark' : 'light') : mode
       const root = document.documentElement
       root.dataset.theme = resolved
       const loc = user?.locale || business?.defaultLocale || 'ar'
@@ -1940,8 +1948,19 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     })
   }
 
+  // 394: لون البراند جزء من **هوية النشاط** → بيتزامن على صف النشاط.
+  // الوضع (غامق/فاتح) تفضيل شخصي للجهاز ده → محلي بس ومش بيتزامن.
   const setTheme: Ctx['setTheme'] = (theme) => {
-    if (user) persist({ ...data, users: data.users.map((u) => (u.id === user.id ? { ...u, theme } : u)) })
+    try {
+      localStorage.setItem('mkp-device-theme', theme.mode)
+    } catch {
+      /* ignore */
+    }
+    if (!business) return
+    const cur = (business.theme || {}) as { mode?: string; accent?: string }
+    if ((cur.accent || 'gold') !== theme.accent) {
+      update('businesses', business.id, { theme: { ...cur, accent: theme.accent } } as never)
+    }
   }
 
   const setLocale: Ctx['setLocale'] = (locale) => {

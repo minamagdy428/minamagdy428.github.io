@@ -276,6 +276,8 @@ type SyncRow = {
   deleted: boolean
   updated_at: string
   updated_by: string
+  /** 396: رقم إصدار متزايد من السيرفر — الحكم الأول في الترتيب */
+  rev?: number
 }
 
 const CODE_KEY = 'mkp-claim-code'
@@ -715,7 +717,7 @@ function isDirty(entity: string, rowId: string): boolean {
  */
 const OVERWRITTEN_KEY = 'mkp-sync-overwritten'
 
-export type OverwrittenRow = { at: string; entity: string; rowId: string; localAt: string; serverAt: string; localValue: string; serverValue: string }
+export type OverwrittenRow = { at: string; entity: string; rowId: string; localAt: string; serverAt: string; localValue: string; serverValue: string; summary?: string }
 
 export function overwrittenRows(): OverwrittenRow[] {
   try {
@@ -877,7 +879,12 @@ function applyRows(
     // جهاز بساعة غلط مايقدرش يرفع نسخة «أقدم» ويعتمد عليها.
     const serverAt = String(r.updated_at || '')
     const localSat = idx >= 0 ? String((list[idx] as { __sat?: string }).__sat || '') : ''
-    const serverNewer = !!serverAt && (!localSat || serverAt > localSat)
+    // 396: `rev` الأول (رقم من السيرفر)، والوقت كسر تعادل بس — فتعادل التوقيت
+    // بين جهازين مبقاش يسيبهم مختلفين للأبد.
+    const serverRev = Number(r.rev || 0)
+    const localRev = idx >= 0 ? Number((list[idx] as { __rev?: number }).__rev || 0) : 0
+    const serverNewer = serverRev && localRev ? serverRev > localRev : !localRev || serverAt > localSat
+    const revTie = !!serverRev && !!localRev && serverRev === localRev
     const localNewer = !!localAt && !!serverAt && localAt > serverAt
     const pendingLocal = isDirty(entity, r.row_id)
     const tieLocalWins = !!localAt && !!serverAt && localAt === serverAt && localSig !== signature({ ...(r.payload || {}), id: r.row_id })
@@ -907,13 +914,27 @@ function applyRows(
     } else if (!serverNewer) {
       continue
     }
+    if (revTie && localSig !== signature((r.payload || {}) as Record<string, unknown>)) {
+      // حالة مستحيلة بعد `rev` — لو حصلت، بنسجّلها وبنعرضها، ومفيش «متزامن» كاذب
+      logConflict(next, entity, r.row_id, 'server', { summary: 'نسختين بنفس رقم الإصدار وبقيم مختلفة — اتاخدت نسخة السيرفر' })
+      noteOverwritten({
+        at: new Date().toISOString(),
+        entity,
+        rowId: r.row_id,
+        localAt,
+        serverAt,
+        localValue: localSig,
+        serverValue: signature((r.payload || {}) as Record<string, unknown>),
+        summary: 'نسختين بنفس رقم الإصدار وبقيم مختلفة — اتاخدت نسخة السيرفر'
+      })
+    }
     if (locallyChanged && serverNewer && !pendingLocal) {
       // السيرفر أحدث فعلًا: بيتطبق، والتعديل المحلي الأقدم بيتسجل بالقيمتين
       const localValue = idx >= 0 ? signature(list[idx]) : ''
       const serverValue = r.payload ? signature(r.payload as Record<string, unknown>) : ''
       const summary = describeChange(idx >= 0 ? (list[idx] as Record<string, unknown>) : undefined, r.payload as Record<string, unknown>)
       logConflict(next, entity, r.row_id, 'server', { localValue, serverValue, localAt, serverAt, summary })
-      noteOverwritten({ at: new Date().toISOString(), entity, rowId: r.row_id, localAt, serverAt, localValue, serverValue })
+      noteOverwritten({ at: new Date().toISOString(), entity, rowId: r.row_id, localAt, serverAt, localValue, serverValue, summary })
     }
     if (r.deleted) {
       if (idx >= 0) {
@@ -928,7 +949,7 @@ function applyRows(
     // 390: الدمج حقل بحقل — الحقل الأحدث بس هو اللي بيتغيّر، مش الصف كله
     const merged = idx >= 0 ? mergeByField(list[idx] as Record<string, unknown>, r.payload as Record<string, unknown>) : { ...r.payload }
     // 392: النسخة اللي عندنا بقت مبنية على نسخة السيرفر دي — وقتها هو المرجع
-    const row = { ...merged, id: r.row_id, __sat: serverAt } as Record<string, unknown>
+    const row = { ...merged, id: r.row_id, __sat: serverAt, __rev: serverRev } as Record<string, unknown>
     // a closed shift never reopens: a device that went stale must not put the
     // drawer back to "open" in the cloud (it then blocks deleting the account)
     if (entity === 'shifts' && idx >= 0) {

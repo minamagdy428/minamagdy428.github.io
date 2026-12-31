@@ -145,3 +145,29 @@ $$;
 
 revoke all on function find_my_accounts() from public;
 grant execute on function find_my_accounts() to authenticated;
+
+-- 395: الصف المرفوع بياخد وقت السيرفر في payload.updatedAt كمان (مش وقت الجهاز).
+-- أي كتابة مقبولة على sync_rows بتختم الوقت من السيرفر، فالترتيب بين الأجهزة
+-- مايتأثرش بساعة أي جهاز.
+create or replace function public.sync_rows_stamp() returns trigger language plpgsql as $function$
+begin
+  NEW.updated_at := now();
+  NEW.payload := coalesce(NEW.payload, '{}'::jsonb)
+    || jsonb_build_object('updatedAt', to_char(NEW.updated_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'));
+  return NEW;
+end
+$function$;
+
+-- 396: رقم إصدار متزايد من السيرفر (rev) هو الحكم في الترتيب، والوقت كسر تعادل بس.
+-- clock_timestamp() مش now() عشان مايتكررش في نفس المعاملة.
+alter table public.sync_rows add column if not exists rev bigint;
+create sequence if not exists public.sync_rows_rev_seq;
+create or replace function public.sync_rows_stamp() returns trigger language plpgsql as $function$
+begin
+  NEW.rev := nextval('public.sync_rows_rev_seq');
+  NEW.updated_at := clock_timestamp();
+  NEW.payload := coalesce(NEW.payload, '{}'::jsonb)
+    || jsonb_build_object('updatedAt', to_char(NEW.updated_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), '__rev', NEW.rev);
+  return NEW;
+end
+$function$;

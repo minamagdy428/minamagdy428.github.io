@@ -1058,14 +1058,37 @@ export default function SettingsPage() {
               <SectionTitle
                 title={tx('ZATCA — الخطوة 1: بيانات المنشأة')}
                 hint={tx('نفس البيانات اللي في شهادة التسجيل الضريبي — بتتحط في الفاتورة الإلكترونية')}
-                action={<Badge tone={zc.vatNumber ? 'mint' : 'gold'}>{zc.vatNumber ? tx('متظبطة') : tx('ناقصة')}</Badge>}
+                action={
+                  <Badge tone={zc.vatNumber && zc.sellerNameAr ? 'mint' : 'gold'}>
+                    {zc.vatNumber && zc.sellerNameAr ? tx('متظبطة') : tx('ناقصة')}
+                  </Badge>
+                }
               />
               <div className="grid sm:grid-cols-2 gap-2">
                 <Field label={tx('اسم البائع بالعربي')}>
-                  <input className="input" value={zc.sellerNameAr} onChange={(e) => setZc({ ...zc, sellerNameAr: e.target.value })} onBlur={() => saveZc({})} />
+                  <input
+                    className="input"
+                    value={zc.sellerNameAr}
+                    onChange={(e) => {
+                      // 397: الحفظ في صف النشاط **مع الكتابة** — onBlur كان بياخد
+                      // نسخة قديمة من الحالة فالاسم كان بيضيع
+                      const next = { ...zc, sellerNameAr: e.target.value }
+                      setZc(next)
+                      if (business) update('businesses', business.id, { zatca: { ...next, certificate: '', privateKey: '' } } as never)
+                    }}
+                  />
                 </Field>
                 <Field label={tx('اسم البائع بالإنجليزي')}>
-                  <input className="input" dir="ltr" value={zc.sellerNameEn} onChange={(e) => setZc({ ...zc, sellerNameEn: e.target.value })} onBlur={() => saveZc({})} />
+                  <input
+                    className="input"
+                    dir="ltr"
+                    value={zc.sellerNameEn}
+                    onChange={(e) => {
+                      const next = { ...zc, sellerNameEn: e.target.value }
+                      setZc(next)
+                      if (business) update('businesses', business.id, { zatca: { ...next, certificate: '', privateKey: '' } } as never)
+                    }}
+                  />
                 </Field>
                 <Field label={tx('الرقم الضريبي')}>
                   <input className="input" dir="ltr" value={zc.vatNumber} onChange={(e) => setZc({ ...zc, vatNumber: e.target.value })} onBlur={() => saveZc({})} />

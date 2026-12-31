@@ -819,8 +819,16 @@ export function openConflicts(data: Tables): OpenConflict[] {
       const local = byId.get(rowId)
       const server = rows[rowId]
       if (!local || !server) continue
+      const lm = ((local as { __mt?: Record<string, string> }).__mt || {}) as Record<string, string>
+      const rm = ((server as { __mt?: Record<string, string> }).__mt || {}) as Record<string, string>
       for (const k of Object.keys(server)) {
         if (skip.has(k)) continue
+        // 391: بس الحقل اللي **اتغيّر على الجهاز ده** ولسه ما اترفعش — أي فرق
+        // تاني (صف مبني من السيرفر، حقل زيادة) مش تعارض ومابيطلعش تحذير
+        const lt = lm[k] || ''
+        if (!lt) continue
+        const rt = rm[k] || ''
+        if (rt && rt >= lt) continue
         const a = JSON.stringify((local as Record<string, unknown>)[k] ?? null)
         const b = JSON.stringify(server[k] ?? null)
         if (a !== b) {

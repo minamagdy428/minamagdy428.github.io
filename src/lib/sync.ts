@@ -9,7 +9,7 @@
  * No SDK: plain fetch, so the static bundle stays small.
  */
 import type { AuditRow, Tables } from './types'
-import { ENTITY_PERM, isSalesCritical } from './entity-perms'
+import { ENTITY_PERM } from './entity-perms'
 
 const CFG_KEY = 'mkp-cloud-cfg'
 const SESSION_KEY = 'mkp-cloud-session'
@@ -630,11 +630,26 @@ export async function pushChanges(
   for (const [entity, rows] of byEntity) {
     try {
       for (let i = 0; i < rows.length; i += CHUNK) {
-        await rest('sync_rows?on_conflict=cloud_key,entity,row_id', {
-          method: 'POST',
-          headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-          body: JSON.stringify(rows.slice(i, i + CHUNK))
-        })
+        const chunk = rows.slice(i, i + CHUNK)
+        // 399: الرفع لازم يتأكد إن الصف **اتكتب فعلًا**. قبل كده رفض صامت
+        // (زي صلاحية ناقصة على sequence) كان بيرجع «نجاح» والصف مايتكتبش،
+        // والجهاز يفضل فاكر إنه متزامن.
+        const written = await rest<{ row_id: string; rev?: number }[]>(
+          'sync_rows?on_conflict=cloud_key,entity,row_id',
+          {
+            method: 'POST',
+            headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
+            body: JSON.stringify(chunk)
+          }
+        )
+        const got = new Set((Array.isArray(written) ? written : []).filter((r) => r && r.rev).map((r) => String(r.row_id)))
+        const missing = chunk.filter((r) => !got.has(String(r.row_id)))
+        if (missing.length) {
+          const err = new Error('push-unconfirmed:' + entity + ':' + missing.length) as Error & { status?: number; refused?: string[] }
+          err.status = 409
+          err.refused = [entity]
+          throw err
+        }
       }
       sent[entity] = nextSnap[entity] || {}
       const pushedDeletes = rows.filter((r) => r.deleted).map((r) => r.row_id)
@@ -651,10 +666,10 @@ export async function pushChanges(
   for (const entity of Object.keys(sent)) committed[entity] = sent[entity]
   setSnap(committed)
   setState({ ...getState(), lastPush: now, cloudKey })
-  const critical = refused.filter(isSalesCritical)
-  if (firstError && critical.length) {
+  // 399: أي رفض بيبان — مش الفواتير بس. رفض صامت = الجهاز فاكر نفسه متزامن وهو مش كده.
+  if (firstError && refused.length) {
     const e = firstError as Error & { refused?: string[] }
-    e.refused = critical
+    e.refused = refused
     throw e
   }
   return { pushed: out.length - deleted, deleted }

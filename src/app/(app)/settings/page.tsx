@@ -194,6 +194,12 @@ export default function SettingsPage() {
           {business.name} · {tx('رقم الحساب')} {business.accountNumber}
         </p>
         {/* 388: حالة الحفظ بصدق — «محفوظ» لوحده مش كفاية لو الرفع لسه ما حصلش */}
+        {/* 400: جهاز مش مربوط بالسحابة لازم يقولها — بدل ما يبان محفوظ ومتزامن */}
+        {!cloud.configured || !cloud.email ? (
+          <p className="text-[11.5px] mt-0.5 text-gold-300">
+            {tx('الجهاز ده مش مربوط بالسحابة — التعديلات محفوظة هنا بس ومش بتوصل لجهاز تاني')}
+          </p>
+        ) : null}
         {cloud.configured && cloud.email ? (
           <p className={`text-[11.5px] mt-0.5 ${cloud.status === 'ok' ? 'text-mint' : cloud.status === 'error' ? 'text-coral' : 'text-gold-300'}`}>
             {cloud.status === 'ok'

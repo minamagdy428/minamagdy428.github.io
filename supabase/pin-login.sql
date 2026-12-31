@@ -43,7 +43,7 @@ begin
    where r.cloud_key = p_cloud_key
      and r.active
      and r.pin_hash is not null
-     and r.pin_hash = extensions.crypt(p_pin, r.pin_hash);
+     and public.verify_password(p_pin, r.pin_hash);
 
   if v_email <> '' then
     delete from pin_attempts where cloud_key = p_cloud_key and device = v_dev;

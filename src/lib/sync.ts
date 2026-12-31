@@ -693,7 +693,45 @@ export async function pushChanges(
             body: JSON.stringify(chunk)
           }
         )
-        const got = new Set((Array.isArray(written) ? written : []).filter((r) => r && r.rev).map((r) => String(r.row_id)))
+        const rows2 = (Array.isArray(written) ? written : []) as unknown as { row_id: string; rev?: number; payload?: Record<string, unknown> }[]
+        // 394: «متزامن» مايظهرش غير لما الحقول اللي بعتناها تكون **موجودة فعلًا**
+        // في الصف اللي على السيرفر — مش بس نجاح الطلب.
+        const lost: string[] = []
+        const SKIP = new Set(['__mt', '__rev', 'updatedAt', 'createdAt', 'passwordHash', 'password'])
+        for (const r of rows2) {
+          if (!r || !r.payload) continue
+          const sentRow = chunk.find((c) => String(c.row_id) === String(r.row_id))
+          if (!sentRow || sentRow.deleted || !sentRow.payload) continue
+          const sentPayload = sentRow.payload as Record<string, unknown>
+          for (const k of Object.keys(sentPayload)) {
+            if (SKIP.has(k)) continue
+            if (JSON.stringify(sentPayload[k]) !== JSON.stringify((r.payload as Record<string, unknown>)[k])) {
+              lost.push(`${entity}.${k}`)
+            }
+          }
+        }
+        if (typeof window !== 'undefined') {
+          const w = window as unknown as { __lastPush?: unknown }
+          w.__lastPush = {
+            at: new Date().toISOString(),
+            entities: [...byEntity.keys()],
+            businesses: chunk
+              .filter((c) => c.entity === 'businesses' && c.payload)
+              .map((c) => ({
+                row_id: c.row_id,
+                keys: Object.keys(c.payload as Record<string, unknown>),
+                theme: (c.payload as Record<string, unknown>).theme ?? null
+              })),
+            lostFields: lost.slice(0, 20)
+          }
+        }
+        if (lost.length) {
+          const err = new Error('push-field-lost:' + [...new Set(lost)].slice(0, 5).join(',')) as Error & { status?: number; refused?: string[] }
+          err.status = 409
+          err.refused = [entity]
+          throw err
+        }
+        const got = new Set(rows2.filter((r) => r && r.rev).map((r) => String(r.row_id)))
         const missing = chunk.filter((r) => !got.has(String(r.row_id)))
         if (missing.length) {
           const err = new Error('push-unconfirmed:' + entity + ':' + missing.length) as Error & { status?: number; refused?: string[] }

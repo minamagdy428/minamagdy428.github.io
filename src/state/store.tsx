@@ -974,6 +974,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!restored) return { ok: false, error: 'الحساب ده لسه مظبوطش على السيرفر — كلّم مالك المنصة يفعّله ويرفع بياناته تاني' }
     persist(tables)
     await kvSet(isDemo() ? DEMO_DATA_KEY : DATA_KEY, tables)
+    // 401: السيرفر تحقق من الباسورد في المحاولة دي — الدخول التالي على نفس
+    // المحاولة مايعيدش التحقق محليًا (ومفيش هاش على الجهاز أصلًا)
+    serverVerifiedEmail = clean
     return { ok: true }
   }
 
@@ -1215,6 +1218,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
+  // 401: إيميل اتأكد على السيرفر في نفس محاولة الدخول
+  let serverVerifiedEmail: string | null = null
+
   const login: Ctx['login'] = async (email, password) => {
     staffTried = false
     // a real account never lives in the demo store: leave the demo properly and
@@ -1278,34 +1284,41 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
       )
     }
-    // صف جاي من السحابة من غير أي بيانات دخول (مستخدم اتعمل قبل ما الهاش يتزامن):
-    // رسالة واضحة بدل «الباسورد مش صح» اللي بتلبّس المستخدم
-    if (!found.passwordHash && !found.password) {
-      return (
-        fail() || {
-          ok: false,
-          error: 'الحساب ده مستورد من جهاز تاني ولسه مفيش باسورد متزامن عليه — اطلب من مالك الحساب يعمل «إعادة تعيين الباسورد» من شاشة المستخدمين، وبعدها ادخل بالباسورد الجديد.'
-        }
-      )
-    }
-    // 401: كلمة السر بتتحقق على **السيرفر** — مفيش هاش كلمة سر على الجهاز خالص.
+    // 403: السيرفر هو اللي بيتحقق من الباسورد — حتى لو الصف المحلي مفيهوش هاش
+    // (اتشال بعد تسجيل الخروج أو بعد تنضيف 400). المحلي fallback أوفلاين بس،
+    // وممنوع تظهر رسالة «اعمل إعادة تعيين» لحد كتب باسورد صح.
     let passOk = false
-    if (getCloudCfg() && found.email) {
+    let netFail = false
+    if (serverVerifiedEmail && serverVerifiedEmail === (found.email || '').toLowerCase()) {
+      passOk = true
+      serverVerifiedEmail = null
+    }
+    const online = typeof navigator === 'undefined' || navigator.onLine
+    if (!passOk && getCloudCfg() && found.email && online) {
       try {
         const r = await restoreFromCloud(found.email, password)
         if (r.ok) passOk = true
       } catch {
-        /* offline */
+        netFail = true
+      }
+      if (!passOk && !netFail && !staffTried) {
+        staffTried = true
+        const sr = await restoreStaffFromServer(found.email, password)
+        if (sr.ok) return login(email, password)
       }
     }
     if (!passOk) {
-      const offline = typeof navigator !== 'undefined' && !navigator.onLine
-      if (offline)
-        return fail() || {
-          ok: false,
-          error: 'أول دخول على الجهاز ده محتاج نت — بعد كده تقدر تدخل بالـPIN من غير نت'
-        }
-      return fail() || { ok: false, error: 'كلمة المرور غير صحيحة' }
+      if (!online || netFail) {
+        // أوفلاين: الهاش المحلي (لو موجود) هو الوسيلة الوحيدة
+        if (found.passwordHash && (await verifyPassword(password, found.passwordHash))) passOk = true
+        else
+          return fail() || {
+            ok: false,
+            error: 'مفيش نت — ادخل بالـPIN، أو جرّب تاني لما الشبكة ترجع'
+          }
+      } else {
+        return fail() || { ok: false, error: 'كلمة المرور غير صحيحة' }
+      }
     }
     // 401: مفيش أي أثر لكلمة السر على الجهاز — لا نص ولا هاش
     if (found.passwordHash || found.password) {

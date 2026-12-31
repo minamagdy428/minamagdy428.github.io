@@ -119,7 +119,7 @@ returns text language sql security definer stable set search_path = public, exte
   where r.cloud_key = p_cloud_key
     and r.active and r.pin_hash is not null
     and r.role in ('owner','manager')
-    and r.pin_hash = extensions.crypt(p_pin, r.pin_hash)
+    and public.verify_password(p_pin, r.pin_hash)
     and exists (
       select 1 from sync_members c
       where c.cloud_key = p_cloud_key

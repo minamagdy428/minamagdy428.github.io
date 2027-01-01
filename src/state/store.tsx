@@ -610,6 +610,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // 388: الرفع الفاشل بيعيد لوحده بـbackoff — من غير ما المستخدم يعمل refresh
   const syncRetry = useRef(0)
   const syncRetryTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // 484: محاولة ربط تلقائي واحدة لكل جلسة عند رفض 403
+  const relinkTried = useRef(false)
   const SETTINGS_TABLES = ['businesses', 'branches', 'brands']
   dataRef.current = data
   /**
@@ -734,7 +736,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
    * 473 (P0): مطعم بيقوم فاضي. لو المستند المحلي فاضي (جهاز جديد · تخزين متمسوح ·
    * متصفح تاني) بنسحب **كل** الصفوف من السحابة قبل أي قرار «نشاط جديد».
    */
-  const reloadFromCloud = async (): Promise<{ ok: boolean; rows: number; applied: number; error?: string }> => {
+  const reloadFromCloud = async (): Promise<{ ok: boolean; rows: number; applied: number; existing?: number; rejected?: number; error?: string }> => {
     const biz = business || dataRef.current.businesses[0]
     if (!biz) return { ok: false, rows: 0, applied: 0, error: 'no-account' }
     const key = biz.accountNumber
@@ -744,7 +746,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (res.tables) applySyncResult(res.tables)
       commitPullCursor(Number(res.cursor) || 0)
       audit('إعادة تحميل من السحابة', `${key} · ${res.rows} صف`, res.applied ? `${res.applied} اتطبّق` : 'مفيش جديد')
-      return { ok: true, rows: res.rows, applied: res.applied }
+      return { ok: true, rows: res.rows, applied: res.applied, existing: res.existing, rejected: res.rejected }
     } catch (e) {
       const msg = String((e as Error)?.message || e)
       return { ok: false, rows: 0, applied: 0, error: msg }
@@ -1144,8 +1146,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // T20: رفض صلاحيات لحساب جديد = الـself-heal شغال. الرسالة لازم تكون
       // صادقة ومطمنة («بيتم الرفع») — «مش مسموح لك» بقت للحالة اللي بيفشل فيها فعلًا.
       const rlsNow = err?.status === 403 || /row-level security|42501|permission denied/i.test(raw)
+      // 484: 403 (RLS) مش «بيتم التجهيز» — معناه السيرفر رفض الجهاز ده، والرسالة
+      // القديمة كانت بتطمّن من غير ما تحصل حاجة، فالشغل يفضل على الجهاز من غير
+      // إنذار. دلوقتي: نحاول نربط الجهاز تاني **أوتوماتيك مرة واحدة**، ولو فشل
+      // نقول السبب الحقيقي واللي يعمله المستخدم.
+      let relinkNote = ''
+      if (rlsNow && !relinkTried.current && business) {
+        relinkTried.current = true
+        try {
+          const key = cloudKeyOf(business)
+          const joined = await joinWithCode(key, getClaimCode(key) || '').catch(() => false)
+          relinkNote = joined
+            ? 'السيرفر رفض الرفع (403 — صلاحية الجهاز) — جربت أربط الجهاز تاني، بجرّب الرفع حالًا.'
+            : 'السيرفر رفض الرفع (403 — صلاحية الجهاز). الربط التلقائي مانفعش: اضغط «اربط الجهاز» برقم الحساب، أو اطلع وادخل تاني.'
+          if (joined) {
+            if (syncRetryTimer.current) clearTimeout(syncRetryTimer.current)
+            syncRetryTimer.current = setTimeout(() => {
+              relinkTried.current = false
+              void runSync(true)
+            }, 1500)
+          }
+        } catch {
+          relinkNote = 'السيرفر رفض الرفع (403 — صلاحية الجهاز). اضغط «اربط الجهاز» أو اطلع وادخل تاني.'
+        }
+      }
       const msg = rlsNow
-        ? 'بيتم تجهيز صلاحيات الحساب على السيرفر — الفواتير والتعديلات محفوظة على الجهاز وهتترفع لوحدها خلال ثواني.'
+        ? relinkNote || 'السيرفر رفض الرفع (403 — صلاحية الجهاز). اضغط «اربط الجهاز» أو اطلع وادخل تاني.'
         : refused.length
           ? // 454: «مش مسموح لك بـsales» كانت بتطلع للمالك وهو مش عارف يعمل إيه،
             // وبعد 30 ثانية كل الصفوف كانت مرفوعة فعلًا. الرفض المؤقت بيتصلح

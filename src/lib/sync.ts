@@ -1428,7 +1428,7 @@ export function commitPullCursor(rev: number) {
 export async function bootstrapPull(
   data: Tables,
   cloudKey: string
-): Promise<{ applied: number; removed: number; rows: number; tables: Tables | null; cursor: number }> {
+): Promise<{ applied: number; removed: number; rows: number; existing: number; rejected: number; tables: Tables | null; cursor: number }> {
   const key = encodeURIComponent(cloudKey)
   const me = deviceId()
   const snap = getSnap()
@@ -1497,7 +1497,16 @@ export async function bootstrapPull(
     /* ignore */
   }
   setSnap(snap)
-  return { applied, removed, rows, tables: applied || removed ? next : null, cursor: maxRev }
+  // 483: الأرقام اللي بتتعرض على الشاشة لازم تكون نفس اللي في السجل
+  return {
+    applied,
+    removed,
+    rows,
+    existing: Math.max(0, rows - applied - rejected),
+    rejected,
+    tables: applied || removed ? next : null,
+    cursor: maxRev
+  }
 }
 
 /** Forgets what was already uploaded, so the next push sends everything again. */

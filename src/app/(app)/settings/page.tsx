@@ -1583,7 +1583,18 @@ export default function SettingsPage() {
                 setReloading(false)
                 setReloadMsg(
                   r.ok
-                    ? tx('اتسحب') + ' ' + r.rows + ' ' + tx('صف') + ' · ' + tx('اتطبّق') + ' ' + r.applied
+                    ? tx('سيرفر') +
+                      ' ' +
+                      r.rows +
+                      ' · ' +
+                      tx('مضاف') +
+                      ' ' +
+                      r.applied +
+                      ' · ' +
+                      tx('موجود') +
+                      ' ' +
+                      (r.existing ?? 0) +
+                      (r.rejected ? ' · ' + tx('محذوف') + ' ' + r.rejected : '')
                     : tx('السحب فشل:') + ' ' + (r.error || '')
                 )
               }}

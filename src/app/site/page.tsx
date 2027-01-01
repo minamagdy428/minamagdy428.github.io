@@ -67,7 +67,10 @@ export default function PublicSite() {
 
   const business: Business | undefined = useMemo(() => {
     if (!data) return undefined
-    return data.businesses.find((x) => x.slug === slug || x.accountNumber.toLowerCase() === slug.toLowerCase())
+    // 526: نفس الكراش كان ممكن يحصل هنا لو الـslug وصل فاضي
+    const k = String(slug || '').trim()
+    const low = k.toLowerCase()
+    return data.businesses.find((x) => x.slug === k || String(x.accountNumber || '').toLowerCase() === low)
   }, [data, slug])
 
   const site = business?.site

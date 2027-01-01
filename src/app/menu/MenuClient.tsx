@@ -10,10 +10,11 @@ import type { CartLine, Product } from '@/lib/types'
 import { useT } from '@/i18n/useT'
 
 // 523: الصفحة دي بتحمّل الستور بنفسها (مش في الـlayout الجذري)
-export default function PublicMenuPage() {
+// 526: الـslug كان بيضيع في الـwrapper فالصفحة تكراش على undefined.toLowerCase()
+export default function PublicMenuPage({ slug = '' }: { slug?: string }) {
   return (
     <AppProvider>
-      <PublicMenuPageInner />
+      <PublicMenuPageInner slug={slug} />
     </AppProvider>
   )
 }
@@ -23,8 +24,10 @@ function PublicMenuPageInner({ slug }: { slug: string }) {
   const { data, ready, checkout } = useApp()
   // the key in the link can be the menu slug or the account number: a business
   // created after the build has no static slug page, and its link must still work
+  const key = String(slug || '').trim()
+  const lower = key.toLowerCase()
   const business = data.businesses.find(
-    (b) => b.slug === slug || b.accountNumber.toLowerCase() === slug.toLowerCase() || b.id === slug
+    (b) => b.slug === key || String(b.accountNumber || '').toLowerCase() === lower || b.id === key
   )
   const [cat, setCat] = useState('all')
   const [cart, setCart] = useState<CartLine[]>([])

@@ -29,7 +29,7 @@ import { checkPassword } from '@/lib/password'
 import { buildReceipt, etaConfigured, etaDrain, etaEnqueue, etaNextNumber, etaPrevUuid } from '@/lib/eta'
 import { hashPassword, isHashed, needsHashing, verifyPassword } from '@/lib/passwords'
 import { DEMO_DATA_KEY, exitDemo, isDemo } from '@/lib/demo-mode'
-import { kvGet, kvSet, outboxAdd, outboxDelete, outboxList } from '@/lib/db'
+import { kvGet, kvMergeSet, kvSet, outboxAdd, outboxDelete, outboxList } from '@/lib/db'
 import { addDays, dateKey, hhmmToMinutes, minutesToHHMM, setDateLocale, sum, timeKey, uid } from '@/lib/utils'
 import { defaultWeekHours, isSlotFree, servicesDuration, servicesPrice } from '@/lib/booking'
 import { cartTotals, taxModeOf } from '@/lib/cart'
@@ -614,7 +614,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ...next,
       users: next.users.map((u) => ({ ...u, passwordHash: undefined, password: undefined }))
     }
-    kvSet(isDemo() ? DEMO_DATA_KEY : DATA_KEY, onDisk).then(() => {
+    // 440/443: الدمج والكتابة في معاملة واحدة — مفيش تبويب يمسح شغل التبويب التاني
+    kvMergeSet(isDemo() ? DEMO_DATA_KEY : DATA_KEY, onDisk, (stored, incoming) =>
+      mergeDocs(stored as Tables | null, incoming as Tables, getTombstones())
+    ).then(() => {
       try {
         docChannel.current?.postMessage('changed')
       } catch {
@@ -1366,6 +1369,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const cur = dataRef.current
     // الحساب غير المفعّل بيدخل برضه: الشاشة بتقول له إنه مستني تفعيل،
     // بدل ما الدخول يبقى «الإيميل مش مسجل» أو يرجع /login من غير رسالة
+    // 445: دخول حقيقي = مفيش ديمو. بنشيل أي أثر للعرض التجريبي عشان مايظهرش
+    // شريط «وضع الديمو» ولا نشاط «مثال» فوق حساب حقيقي
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.removeItem('mkp-demo')
+        localStorage.removeItem('mkp-demo-saved')
+      } catch {
+        /* ignore */
+      }
+    }
     const found = cur.users.find((u) => (u.email || '').toLowerCase() === email.trim().toLowerCase())
     if (!found) {
       // an account the platform deleted on this device says so, before anything
@@ -2805,7 +2818,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
    * التخزين (بيشاركه كل تبويبات المتصفح) + أقصى رقم موجود، واللي أكبر هو الأساس.
    */
   // 442: العدّاد **لكل فرع** — كل فرع ليه سلسلته من `invoiceStart` بتاعه
-  const saleCounterKey = (branchId?: string) => `mkp.lastSale.${business?.id || 'none'}.${branchId || branch?.id || 'main'}`
+  const saleCounterKey = (branchId?: string) => `mkp.lastSale.v2.${business?.id || 'none'}.${branchId || branch?.id || 'main'}`
   const nextSaleNumber = (branchId?: string) => {
     const live = dataRef.current
     const bid = branchId || branch?.id

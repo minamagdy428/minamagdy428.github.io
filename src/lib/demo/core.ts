@@ -103,7 +103,9 @@ export const users: User[] = [
     // (جلسة جاهزة)، وأي حساب حقيقي بيبقى له باسورده اللي اتعمل بيه
     id: 'u_owner', name: 'مينا شحاتة', email: 'minafoodics@gmail.com', role: 'owner',
     businessIds: [BIZ], branchIds: [B1, B2, B3], permissions: allPerms, phone: '+20 121 178 9332',
-    active: true, isPlatformOwner: true, presetId: 'rp_owner', locale: 'ar', createdAt: daysAgo(120)
+    // الحساب التجريبي مالك **نشاطه** بس — مش مالك منصة: ممنوع يفتح /admin
+    // أو يشوف بيانات أنشطة تانية (كان isPlatformOwner: true = ثغرة صلاحيات)
+    active: true, isPlatformOwner: false, presetId: 'rp_owner', locale: 'ar', createdAt: daysAgo(120)
   },
   {
     id: 'u_manager', name: 'هشام عبد الله', email: 'manager@minakingpos.app', password: 'Manager@2026', role: 'manager',

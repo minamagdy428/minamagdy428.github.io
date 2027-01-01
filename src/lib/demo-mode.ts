@@ -44,6 +44,14 @@ export function ensureDemoFlag() {
   if (typeof window === 'undefined') return
   try {
     if (localStorage.getItem(FLAG) === '1') return
+    // 445: حساب حقيقي داخل = ممنوع نرجّع فلاج الديمو. قبل كده وجود
+    // `mkp-demo-saved` كان بيرجّع الوضع التجريبي فوق جلسة حقيقية، فالمالك
+    // كان بيشوف «وضع الديمو» ونشاط «مثال» بدل نشاطه.
+    const realSession = localStorage.getItem('mkp.session')
+    if (realSession && realSession !== 'u_owner') {
+      localStorage.removeItem('mkp-demo-saved')
+      return
+    }
     if (localStorage.getItem('mkp-demo-saved') !== null) localStorage.setItem(FLAG, '1')
   } catch {
     /* ignore */

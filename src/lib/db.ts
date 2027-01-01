@@ -142,6 +142,46 @@ export async function kvSet(key: string, value: unknown): Promise<void> {
   }
 }
 
+/**
+ * 443: قراءة + دمج + كتابة **جوه معاملة واحدة**. الكتابة العادية كانت بتكتب
+ * نسخة التبويب فوق اللي التبويب التاني كتبه (last write wins) فضاعت فواتير.
+ * معاملات IndexedDB متسلسلة، فالدمج ده بيشوف أحدث نسخة على القرص دايمًا.
+ */
+export async function kvMergeSet<T extends object>(
+  key: string,
+  value: T,
+  merge: (stored: T | null, incoming: T) => T
+): Promise<void> {
+  if (!idbAvailable()) {
+    let stored: T | null = null
+    try {
+      const raw = localStorage.getItem(LS + key)
+      stored = raw ? (JSON.parse(raw) as T) : null
+    } catch {
+      stored = null
+    }
+    lsSet(LS + key, JSON.stringify(merge(stored, value)))
+    return
+  }
+  try {
+    const db = await openDB()
+    await new Promise<void>((resolve, reject) => {
+      const t = db.transaction(KV, 'readwrite')
+      const store = t.objectStore(KV)
+      const get = store.get(key)
+      get.onsuccess = () => {
+        const stored = (get.result as T | undefined) ?? null
+        store.put(merge(stored, value), key)
+      }
+      t.oncomplete = () => resolve()
+      t.onerror = () => reject(t.error)
+      t.onabort = () => reject(t.error)
+    })
+  } catch {
+    lsSet(LS + key, JSON.stringify(value))
+  }
+}
+
 export async function kvDel(key: string): Promise<void> {
   if (!idbAvailable()) {
     lsDel(LS + key)

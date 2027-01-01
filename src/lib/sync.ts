@@ -1750,6 +1750,45 @@ export function dedupeSaleNumbers(t: Tables): { tables: Tables; changed: number 
  * تعديل أوفلاين) كان بيتمسح — فاتورة #3537 ضاعت كده. الدالة دي بتحافظ على
  * الصفوف المحلية اللي مش موجودة على السيرفر ولسه مستنية رفع.
  */
+/**
+ * 519: آخر نتيجة مزامنة **محفوظة على القرص** — بتتعرض دايمًا على الشاشة من غير
+ * ما حد يدوس زرار. الاعتماد على التفاعل وقّف المراجعة 3 جولات، والمستخدم لازم
+ * يشوف آخر حالة من غير ما يعمل حاجة.
+ */
+const LAST_RESULT_KEY = 'mkp-last-sync-result'
+
+export type LastSyncResult = {
+  at: string
+  kind: 'pull' | 'push'
+  ok: boolean
+  rows?: number
+  added?: number
+  existing?: number
+  tombstoned?: string[]
+  keptLocal?: { entity: string; id: string }[]
+  foreign?: { entity: string; id: string; businessId: string }[]
+  quarantined?: { entity: string; row_id: string }[]
+  pushed?: number
+  error?: string
+}
+
+export function saveLastSync(r: LastSyncResult) {
+  try {
+    localStorage.setItem(LAST_RESULT_KEY, JSON.stringify(r))
+  } catch {
+    /* ignore */
+  }
+}
+
+export function lastSyncResult(): LastSyncResult | null {
+  try {
+    const raw = localStorage.getItem(LAST_RESULT_KEY)
+    return raw ? (JSON.parse(raw) as LastSyncResult) : null
+  } catch {
+    return null
+  }
+}
+
 export function mergeLocalOnlyRows(
   cloud: Tables,
   local: Tables

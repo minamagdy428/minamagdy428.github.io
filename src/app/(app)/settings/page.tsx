@@ -15,7 +15,7 @@ import { getBackups, type Snapshot } from '@/lib/backup'
 import { DEFAULT_LOGO } from '@/components/Logo'
 import { fileToLogo } from '@/lib/logo'
 import { isDemo } from '@/lib/demo-mode'
-import { clearOverwritten, openConflicts, type OpenConflict } from '@/lib/sync'
+import { clearOverwritten, openConflicts, lastSyncResult, type OpenConflict } from '@/lib/sync'
 import { taxModeOf } from '@/lib/cart'
 import { buildUblXml, certificatePublicKey, signInvoice, verifyPrivateKey, zatcaReady, type ZatcaConfig } from '@/lib/zatca'
 import { clearZatcaKeys, getZatcaKeys, keyFingerprint, setZatcaKeys } from '@/lib/zatca-keys'
@@ -29,6 +29,11 @@ export default function SettingsPage() {
   // 473: سحب كامل من السحابة
   const [reloading, setReloading] = useState(false)
   const [reloadMsg, setReloadMsg] = useState('')
+  // 519: آخر نتيجة مزامنة محفوظة على القرص — تتقرا عند الفتح وبتتحدث بعد كل عملية
+  const [lastRes, setLastRes] = useState<ReturnType<typeof lastSyncResult>>(null)
+  useEffect(() => {
+    setLastRes(lastSyncResult())
+  }, [])
   const [aiKeyDraft, setAiKeyDraft] = useState<string>('')
   // 390: لو تعديل على الجهاز ده اتغطى بتعديل أحدث من جهاز تاني — لازم يعرف
   const [overwritten, setOverwritten] = useState<OpenConflict[]>([])
@@ -1581,6 +1586,7 @@ export default function SettingsPage() {
                 setReloadMsg('')
                 const r = await reloadFromCloud()
                 setReloading(false)
+                setLastRes(lastSyncResult())
                 setReloadMsg(
                   r.ok
                     ? tx('سيرفر') +
@@ -1602,6 +1608,19 @@ export default function SettingsPage() {
               <Icon name="refresh" size={16} /> {reloading ? tx('بيسحب من السحابة…') : tx('إعادة تحميل البيانات من السحابة')}
             </button>
             {reloadMsg ? <p className="text-[11.5px] text-slate-300">{reloadMsg}</p> : null}
+            {/* 519: آخر نتيجة مزامنة محفوظة — بتظهر دايمًا من غير أي تفاعل */}
+            {lastRes ? (
+              <p className="text-[11.5px] text-slate-400" dir="auto">
+                {tx('آخر مزامنة')} {new Date(lastRes.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
+                {lastRes.kind === 'pull'
+                  ? ` · ${tx('سيرفر')} ${lastRes.rows ?? 0} · ${tx('مضاف')} ${lastRes.added ?? 0} · ${tx('موجود')} ${lastRes.existing ?? 0}` +
+                    (lastRes.tombstoned?.length ? ` · ${tx('محذوف-على-السيرفر')} ${lastRes.tombstoned.length}: ${lastRes.tombstoned.join(' ')}` : '')
+                  : ` · ${tx('رفع')} ${lastRes.ok ? '✓' : '✗'} · ${lastRes.pushed ?? 0} ${tx('صف')}` +
+                    (lastRes.error ? ` · ${lastRes.error}` : '')}
+                {(lastRes.keptLocal?.length ?? 0) > 0 ? ` · ${tx('صفوف محفوظة')} ${lastRes.keptLocal!.length}` : ''}
+                {(lastRes.foreign?.length ?? 0) > 0 ? ` · ${tx('صفوف نشاط تاني')} ${lastRes.foreign!.length}` : ''}
+              </p>
+            ) : null}
             <p className="text-[11px] text-slate-500">
               {tx('من هناك: تصدير CSV لكل نوع بيانات، نسخة كاملة بملف واحد، واسترجاع بمراجعة الملف وتأكيد صريح قبل أي مسح.')}
             </p>

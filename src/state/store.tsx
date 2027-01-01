@@ -24,7 +24,7 @@ import { migrateDeviceBranches, migrateProductBranchStock, migrateStockByBranch,
 import { PERMISSIONS } from '@/lib/types'
 import { buildSeed, emptySeed } from '@/lib/seed'
 import { expectedCashOf } from '@/lib/metrics'
-import { highestKnownNumber, reserveNumberBlock, bootstrapPull, commitPullCursor, capAuditLog, getTombstones, isRowPending, markDeleted, markLocalEdit, mergeLocalOnlyRows, pendingEditCount, purgeSecretFields } from '@/lib/sync'
+import { highestKnownNumber, reserveNumberBlock, bootstrapPull, commitPullCursor, capAuditLog, getTombstones, isRowPending, markDeleted, markLocalEdit, mergeLocalOnlyRows, pendingEditCount, purgeSecretFields, saveLastSync } from '@/lib/sync'
 import { mergeDocs } from '@/lib/merge-docs'
 import { branchScopeIds, can as canAccess, missingBranch } from '@/lib/access'
 import { sellingBlocked } from '@/lib/trial'
@@ -752,6 +752,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (res.tables) applySyncResult(res.tables)
       commitPullCursor(Number(res.cursor) || 0)
       audit('إعادة تحميل من السحابة', `${key} · ${res.rows} صف`, res.applied ? `${res.applied} اتطبّق` : 'مفيش جديد')
+      saveLastSync({
+        at: new Date().toISOString(),
+        kind: 'pull',
+        ok: true,
+        rows: res.rows,
+        added: res.applied,
+        existing: res.existing,
+        tombstoned: (res as unknown as { tombstoned?: string[] }).tombstoned,
+        keptLocal: res.keptLocal,
+        foreign: res.foreign
+      })
       return { ok: true, rows: res.rows, applied: res.applied, existing: res.existing, rejected: res.rejected }
     } catch (e) {
       const msg = String((e as Error)?.message || e)
@@ -1116,6 +1127,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // اتعمل بعد بداية الدورة يتحسب غلط ويتمسح
       const res = await syncNow(dataRef.current, business.id, cloudKeyOf(business), (perm) => can(perm as never))
       syncRetry.current = 0
+      saveLastSync({
+        at: new Date().toISOString(),
+        kind: 'push',
+        ok: !(res.quarantined?.length),
+        pushed: res.pushed,
+        quarantined: res.quarantined,
+        foreign: res.foreign,
+        keptLocal: res.keptLocal,
+        error: res.quarantined?.length ? `السيرفر رفض ${res.quarantined.length} صف` : undefined
+      })
       if (res.tables) {
         // the pull was computed from a snapshot taken before this round: keep any
         // account/branch added meanwhile, otherwise a sync silently drops the

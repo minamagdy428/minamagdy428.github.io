@@ -1187,7 +1187,8 @@ function applyRows(
       // تعديل محلي لسه ما اترفعش = «مستني رفع» مش «تعارض». بيتسجل تعارض بس
       // لو فيه حقل مختلف فعلًا (وسطربعة واحدة لكل صف في الجلسة).
       if (diff) logConflict(next, entity, r.row_id, 'local', { summary: 'مستني رفع' + diffText })
-    } else if (!serverNewer) {
+    } else if (!serverNewer && !(entity === 'sales' && idx >= 0)) {
+      // 489: فاتورة موجودة في السحابة رقمها من السحابة حتى لو نسختنا المحلية «أحدث»
       continue
     }
     if (revTie && localSig !== signature((r.payload || {}) as Record<string, unknown>)) {
@@ -1226,7 +1227,9 @@ function applyRows(
     // 486 (P0): صف الفاتورة المرفوع **السحابة تكسب فيه بالكامل** — الرقم والحالة
     // المالية والـsynced. الدمج حقلاً بحقل كان بيسيب رقم محلي قديم جنب رقم السحابة،
     // فتظهر فاتورتين بنفس الرقم على نفس الجهاز.
-    const cloudWins = entity === 'sales' && idx >= 0 && !pendingLocal
+    // 489: **وجود الصف في السحابة هو الحاكم** — مش العلم المحلي. الرفع نفسه لو
+    // نجح، الرقم اتقفل في السحابة. العلم المحلي بيحدد بس هل الصف محتاج يتدفع.
+    const cloudWins = entity === 'sales' && idx >= 0
     const merged = idx >= 0 && !cloudWins ? mergeByField(list[idx] as Record<string, unknown>, r.payload as Record<string, unknown>) : { ...r.payload }
     // 392: النسخة اللي عندنا بقت مبنية على نسخة السيرفر دي — وقتها هو المرجع
     const row = { ...merged, id: r.row_id, __sat: serverAt, __rev: serverRev } as Record<string, unknown>
@@ -1338,6 +1341,38 @@ export async function pullChanges(data: Tables, businessId: string, cloudKey: st
   })
   // 473.2: المؤشر بيتكتب **بعد** ما الصفوف تتحفظ محليًا — `commitPullCursor`.
   return { applied, removed, tables: applied || removed ? next : null, cursor: maxSeen || '' }
+}
+
+/**
+ * 488: حجز بلوك أرقام فواتير (100 رقم) — ذرّي بقيد UNIQUE على `sync_rows`:
+ * أول جهاز بيكتب `blk-<biz>-<n>` بيكسب، والتاني بياخد 409 وبيجرب اللي بعده.
+ */
+export async function reserveNumberBlock(
+  cloudKey: string,
+  businessId: string,
+  from: number,
+  to: number,
+  index: number
+): Promise<{ ok: boolean; conflict?: boolean }> {
+  try {
+    await rest<unknown>('sync_rows', {
+      method: 'POST',
+      headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({
+        cloud_key: cloudKey,
+        entity: 'numblock',
+        row_id: `blk-${businessId}-${index}`,
+        payload: { from, to, device: deviceId(), at: new Date().toISOString() },
+        rev: 1
+      })
+    })
+    return { ok: true }
+  } catch (e) {
+    const status = (e as { status?: number }).status
+    // 409 = البلوك محجوز لجهاز تاني (قيد UNIQUE على sync_rows)
+    if (status === 409 || /duplicate key|23505/i.test(String((e as Error)?.message || ''))) return { ok: false, conflict: true }
+    return { ok: false }
+  }
 }
 
 /** 473.2: يثبّت مؤشر السحب بعد نجاح الكتابة المحلية (مش قبلها). */

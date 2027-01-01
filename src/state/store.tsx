@@ -24,7 +24,7 @@ import { migrateDeviceBranches, migrateProductBranchStock, migrateStockByBranch,
 import { PERMISSIONS } from '@/lib/types'
 import { buildSeed, emptySeed } from '@/lib/seed'
 import { expectedCashOf } from '@/lib/metrics'
-import { bootstrapPull, commitPullCursor, capAuditLog, getTombstones, isRowPending, markDeleted, markLocalEdit, pendingEditCount, purgeSecretFields } from '@/lib/sync'
+import { reserveNumberBlock, bootstrapPull, commitPullCursor, capAuditLog, getTombstones, isRowPending, markDeleted, markLocalEdit, pendingEditCount, purgeSecretFields } from '@/lib/sync'
 import { mergeDocs } from '@/lib/merge-docs'
 import { sellingBlocked } from '@/lib/trial'
 import { checkPassword } from '@/lib/password'
@@ -3216,6 +3216,81 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     return has(again)
   }
 
+  /**
+   * 488: بلوكات أرقام (100 رقم) — كل جهاز بيحجز بلوك من السحابة بحجز ذرّي
+   * (قيد UNIQUE على sync_rows: أول واحد يكتب blk-<biz>-<n> بيكسب، والتاني 409).
+   * بيرقّم جوه البلوك بالترتيب، ومبيحجزش بلوك جديد قبل ما يفضل 20 رقم.
+   */
+  const blockKey = () => `mkp.numblock.${business?.id || 'biz'}.${deviceId()}`
+  const readBlock = (): { from: number; to: number; next: number } | null => {
+    try {
+      const raw = localStorage.getItem(blockKey())
+      if (!raw) return null
+      const b = JSON.parse(raw) as { from?: number; to?: number; next?: number }
+      if (!b?.from || !b?.to || !b?.next) return null
+      return { from: Number(b.from), to: Number(b.to), next: Number(b.next) }
+    } catch {
+      return null
+    }
+  }
+  const writeBlock = (b: { from: number; to: number; next: number } | null) => {
+    try {
+      if (!b) localStorage.removeItem(blockKey())
+      else localStorage.setItem(blockKey(), JSON.stringify(b))
+    } catch {
+      /* ignore */
+    }
+  }
+  const reserveBlock = async (): Promise<{ from: number; to: number; next: number } | null> => {
+    const biz = business?.id || 'biz'
+    const key = cloudKeyOf(business)
+    if (!key || !getCloudSession()) return null
+    const baseKey = `mkp.numblock.base.${biz}`
+    let base = 0
+    try {
+      base = Number(localStorage.getItem(baseKey)) || 0
+    } catch {
+      base = 0
+    }
+    if (!base) {
+      const maxExisting = (dataRef.current.sales || []).reduce((m, x) => Math.max(m, Number(x.number) || 0), 0)
+      // ceil مش floor: البلوك الأول لازم يبدأ **بعد** أعلى رقم موجود، مش يغطيه
+      base = Math.ceil((Math.max(maxExisting, 1000) + 1) / 100) * 100
+      try {
+        localStorage.setItem(baseKey, String(base))
+      } catch {
+        /* ignore */
+      }
+    }
+    const idxKey = `mkp.numblock.idx.${biz}`
+    let idx = 1
+    try {
+      idx = Number(localStorage.getItem(idxKey)) || 1
+    } catch {
+      idx = 1
+    }
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const n = idx + attempt
+      const from = base + (n - 1) * 100 + 1
+      const to = base + n * 100
+      // eslint-disable-next-line no-await-in-loop
+      const res = await reserveNumberBlock(key, biz, from, to, n).catch(() => ({ ok: false, conflict: false }))
+      if (res.ok) {
+        try {
+          localStorage.setItem(idxKey, String(n + 1))
+        } catch {
+          /* ignore */
+        }
+        const blk = { from, to, next: from }
+        writeBlock(blk)
+        console.info('[block] reserved', `blk-${biz}-${n}`, `${from}..${to}`)
+        return blk
+      }
+      if (!res.conflict) break
+    }
+    return null
+  }
+
   const claimSaleNumber = async (branchId?: string): Promise<number> => {
     const b = branchId || branch?.id
     // 453: **رقم واحد لكل فاتورة على مستوى النشاط** — الترقيم لكل فرع خلّى
@@ -3226,6 +3301,23 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     const rows = dataRef.current.sales.filter((x) => x.businessId === business?.id)
     const start = rows.length ? 0 : Math.max(1000, nextSaleNumber(b) - 1)
     const counterKey = `mkp.salenum.${business?.id || 'biz'}`
+    // 488: البلوك الأول — رقم متسلسل جوه البلوك، والحجز بيحصل لما يفضل 20 رقم
+    {
+      const blk = readBlock()
+      if (blk && blk.next <= blk.to) {
+        const n = blk.next
+        writeBlock({ ...blk, next: n + 1 })
+        if (blk.to - n <= 20) void reserveBlock()
+        return n
+      }
+      if (!blk) {
+        const fresh = await reserveBlock().catch(() => null)
+        if (fresh) {
+          writeBlock({ ...fresh, next: fresh.from + 1 })
+          return fresh.from
+        }
+      }
+    }
     // 476 (P0): العدّاد اللي جوه IndexedDB بيرجع صفر على أي جهاز بياناته اتحفظت
     // في localStorage (الـfallback) — فكل فاتورة كانت تاخد رقم 1. الأساس بقى
     // **أعلى رقم محفوظ فعلاً في النشاط**، والعدّاد أرضية بتزيد بس.
@@ -3428,6 +3520,29 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       }
       return n
     }
+    /**
+     * 487: عدّاد المستند (ICV) — على الجهاز نفسه، أرقام بس، +1 لكل مستند،
+     * مبيتصفّرش ومبيتكررش. متسجل مع الفاتورة ومبيتلمسش بعد كده أبدًا.
+     */
+    const nextIcv = (): number => {
+      const k = `mkp.icv.${business?.id || 'biz'}.${deviceId()}`
+      let cur = 0
+      try {
+        cur = Number(localStorage.getItem(k)) || 0
+      } catch {
+        cur = 0
+      }
+      const next = Math.max(cur, highestLocalIcv()) + 1
+      try {
+        localStorage.setItem(k, String(next))
+      } catch {
+        /* تخزين مقفول: الرقم لسه صالح لهذه الفاتورة */
+      }
+      return next
+    }
+    const highestLocalIcv = (): number =>
+      (dataRef.current.sales || []).reduce((m, x) => Math.max(m, Number(x.icv) || 0), 0)
+
     // 476 (P0): رقم الفاتورة مايتكررش أبدًا جوه نفس النشاط. لو الرقم جاي من
     // العدّاد ومستخدم قبل كده (جهازين/تبويبين/عدّاد اتصفّر) بنزوّد لحد أول رقم فاضي.
     const safeNumber = (n: number): number => {
@@ -3453,6 +3568,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       businessId: business.id,
       branchId: input.branchId || branch?.id,
       number: held?.number ?? safeNumber(input.numberOverride ?? mintSaleNumber()),
+      icv: held?.icv ?? nextIcv(),
       at: new Date().toISOString(),
       lines: input.lines,
       subtotal,

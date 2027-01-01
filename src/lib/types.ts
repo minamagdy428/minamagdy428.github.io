@@ -764,6 +764,12 @@ export interface Sale {
   businessId: ID
   branchId?: ID
   number: number
+  /**
+   * 487: عدّاد المستند (ICV) — رقم صحيح يبدأ من 1 وبيزيد واحد لكل مستند على
+   * **الجهاز/الشهادة**، أرقام بس، مبيتصفّرش ومبيتكررش ومبيتغيرش أبدًا بعد الحفظ
+   * (حتى لو رقم الفاتورة اتغيّر في دمج المزامنة). متطلبات ZATCA (KSA-16).
+   */
+  icv?: number
   /** Why the invoice was voided / refunded, and by whom — kept for the void log. */
   voidReason?: string
   voidedBy?: string

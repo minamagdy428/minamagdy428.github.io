@@ -14,6 +14,7 @@ import { LOCALES, localeMeta } from '@/i18n'
 import { applyPrintPrefs } from '@/lib/print'
 import { dailyBackup } from '@/lib/backup'
 import { clearUnsynced, getUnsynced, type UnsyncedItem } from '@/lib/unsynced'
+import { saveLastSync } from '@/lib/sync'
 import { hasActiveSubscription, sellingBlocked, trialDaysLeftOf } from '@/lib/trial'
 import { AppProvider } from '@/state/store'
 
@@ -21,7 +22,7 @@ type Section = 'pos' | 'acc' | 'online' | 'all'
 const SECTIONS: { key: Exclude<Section, 'all'>; label: string; icon: string; home: string; perm?: string }[] = [
   { key: 'pos', label: 'ملك الكاشير', icon: 'cart', home: '/dashboard', perm: 'pos' },
   { key: 'acc', label: 'ملك المحاسبي', icon: 'chart', home: '/accounting', perm: 'reports' },
-  { key: 'online', label: 'ملك الأونلاين', icon: 'store', home: '/online', perm: 'products' }
+  { key: 'online', label: 'ملك الأونلاين', icon: 'store', home: '/online', perm: 'online' }
 ]
 const NAV: { href: string; label: string; key: string; icon: string; perm?: string; module?: string; ownerOnly?: boolean; sec?: Section }[] = [
   { href: '/profile', label: 'حسابي', key: 'nav.profile', icon: 'users', sec: 'all' },
@@ -42,7 +43,7 @@ const NAV: { href: string; label: string; key: string; icon: string; perm?: stri
   { href: '/accounting', label: 'ملك المحاسبي', key: 'nav.accounting', icon: 'chart', perm: 'accounting', sec: 'acc' },
   { href: '/pay', label: 'ملك الدفع', key: 'nav.pay', icon: 'card', perm: 'accounting', sec: 'acc' },
   { href: '/hr', label: 'الموارد البشرية', key: 'nav.hr', icon: 'users', perm: 'staff', sec: 'acc' },
-  { href: '/online', label: 'ملك الأونلاين', key: 'nav.online', icon: 'store', perm: 'products', sec: 'online' },
+  { href: '/online', label: 'ملك الأونلاين', key: 'nav.online', icon: 'store', perm: 'online', sec: 'online' },
   { href: '/learn', label: 'ملك التعليم', key: 'nav.learn', icon: 'spark', sec: 'all' },
   { href: '/reports', label: 'التقارير', key: 'nav.reports', icon: 'chart', perm: 'reports', sec: 'all' },
   { href: '/staff', label: 'الموظفين', key: 'nav.staff', icon: 'users', perm: 'staff', sec: 'pos' },
@@ -108,7 +109,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
     '/memberships': 'memberships', '/sessions': 'sessions', '/products': 'products',
     '/inventory': 'inventory', '/customers': 'customers', '/marketing': 'marketing',
     '/reports': 'reports', '/staff': 'staff', '/settings': 'settings', '/qr': 'products',
-    '/accounting': 'accounting', '/hr': 'accounting', '/pay': 'accounting', '/audit': 'settings', '/online': 'products',
+    '/accounting': 'accounting', '/hr': 'accounting', '/pay': 'accounting', '/audit': 'settings', '/online': 'online',
     '/backup': 'settings'
   }
   // 369/361: أي موديول غير مستحق في باقة الحساب بيتقفل بعلامة قفل وشاشة ترقية
@@ -121,7 +122,7 @@ const MODULE_OF: Record<string, string> = {
 }
 
 const NEED_LABEL: Record<string, string> = {
-    pos: 'شاشة الكاشير', accounting: 'المحاسبي', tables: 'الطاولات والحجوزات', appointments: 'المواعيد', memberships: 'الاشتراكات',
+    pos: 'شاشة الكاشير', accounting: 'المحاسبي', online: 'الأونلاين', tables: 'الطاولات والحجوزات', appointments: 'المواعيد', memberships: 'الاشتراكات',
     sessions: 'الجلسات بالوقت', products: 'المنتجات والخدمات', inventory: 'المخزون', customers: 'العملاء',
     marketing: 'التسويق والولاء', reports: 'التقارير', staff: 'الموظفين', settings: 'الإعدادات'
   }
@@ -168,6 +169,8 @@ const NEED_LABEL: Record<string, string> = {
   // 364: الحاجات المعلّقة (محفوظة على الجهاز ولسه ما اترفعتش) بتفضل ظاهرة في مكان ثابت
   const [unsynced, setUnsynced] = useState<UnsyncedItem[]>([])
   const [unsyncing, setUnsyncing] = useState(false)
+  /** 494: نص خطأ الرفع — بيتعرض جوه اللافتة، مش في الكونسول */
+  const [pushErr, setPushErr] = useState('')
   useEffect(() => {
     setUnsynced(getUnsynced())
   }, [pathname, pendingCount])
@@ -798,18 +801,40 @@ const NEED_LABEL: Record<string, string> = {
                       {unsynced.map((u) => u.label).join(' · ')}
                       {' — '}
                       {tx('الحفظ على الجهاز ده بس، ومش هيبان على جهاز تاني لحد ما الرفع ينجح.')}
+                      {pushErr ? (
+                        <span className="block mt-1 text-coral font-bold" dir="auto">
+                          {pushErr}
+                        </span>
+                      ) : null}
                     </span>
                     <button
                       className="btn-dark px-2.5 py-1 text-[11.5px]"
                       disabled={unsyncing}
                       onClick={() => {
                         setUnsyncing(true)
-                        void cloudSync()
+                        setPushErr('')
+                        // 494: الزرار كان بيفضل «بيرفع…» للأبد لو الدورة علّقت.
+                        // دلوقتي: مهلة 25 ثانية، والخطأ الحقيقي بيتكتب في اللافتة
+                        // وفي `mkp-last-sync-result` — والزرار بيرجع لحالته في كل الحالات.
+                        const guard = new Promise<{ ok: boolean; error?: string }>((resolve) =>
+                          setTimeout(() => resolve({ ok: false, error: 'الرفع واخد أكتر من 25 ثانية — النت بطيء أو السيرفر مش بيرد. جرّب تاني بعد شوية.' }), 25_000)
+                        )
+                        void Promise.race([cloudSync(), guard])
                           .then((r) => {
                             if (r.ok) {
                               clearUnsynced()
                               setUnsynced([])
+                              setPushErr('')
+                            } else {
+                              const msg = r.error || 'الرفع ماحصلش — من غير رسالة من السيرفر.'
+                              setPushErr(msg)
+                              saveLastSync({ at: new Date().toISOString(), kind: 'push', ok: false, error: msg })
                             }
+                          })
+                          .catch((e) => {
+                            const msg = String((e as Error)?.message || e).slice(0, 200) || 'الرفع فشل.'
+                            setPushErr(msg)
+                            saveLastSync({ at: new Date().toISOString(), kind: 'push', ok: false, error: msg })
                           })
                           .finally(() => setUnsyncing(false))
                       }}

@@ -513,17 +513,45 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           if (!list.includes('reports') || list.includes('accounting')) return null
           return [...list, 'accounting'] as never[]
         }
+        let changed = false
         stored.users = (stored.users || []).map((u) => {
           if (u.isPlatformOwner || u.role === 'owner') return u
           const next = addAcc(u.permissions)
+          if (next) changed = true
           return next ? { ...u, permissions: next } : u
         })
         stored.rolePresets = (stored.rolePresets || []).map((r) => {
           const next = addAcc(r.permissions)
+          if (next) changed = true
           return next ? { ...r, permissions: next } : r
         })
-        await kvSet(KEY, stored)
+        // 499: الكتابة الكاملة (ميجابايتات) مش بتتعمل غير لما يكون فيه تغيير فعلي
+        if (changed) await kvSet(KEY, stored)
         localStorage.setItem(ACC_MIG, '1')
+      }
+      // 498: «الأونلاين» بقت صلاحية لوحدها — أي حد كان بيفتحها بصلاحية
+      // «المنتجات» بياخدها هنا، وإلا الشاشة تتقفل عليه بعد التحديث.
+      const ONL_MIG = 'mkp-online-perm-v1'
+      if (stored && !localStorage.getItem(ONL_MIG)) {
+        const addOnl = (perms: unknown): never[] | null => {
+          const list = (Array.isArray(perms) ? perms : []) as string[]
+          if (!list.includes('products') || list.includes('online')) return null
+          return [...list, 'online'] as never[]
+        }
+        let changedOnl = false
+        stored.users = (stored.users || []).map((u) => {
+          if (u.isPlatformOwner || u.role === 'owner') return u
+          const next = addOnl(u.permissions)
+          if (next) changedOnl = true
+          return next ? { ...u, permissions: next } : u
+        })
+        stored.rolePresets = (stored.rolePresets || []).map((r) => {
+          const next = addOnl(r.permissions)
+          if (next) changedOnl = true
+          return next ? { ...r, permissions: next } : r
+        })
+        if (changedOnl) await kvSet(KEY, stored)
+        localStorage.setItem(ONL_MIG, '1')
       }
       // 369: استحقاقات الموديولات بقت من تعريف الباقات — التوصيل لنمو، باي لاحترافية
       const PLAN_MIG = 'mkp-plan-modules-v2'

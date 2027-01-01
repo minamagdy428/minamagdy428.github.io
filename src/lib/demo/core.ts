@@ -94,7 +94,7 @@ export const brands: Brand[] = [
 const allPerms = PERMISSIONS.map((p) => p.key)
 
 /** One template per role: the same role always gets the same permissions. */
-const MANAGER_PERMS = ['pos', 'discounts', 'refunds', 'products', 'inventory', 'tables', 'appointments', 'memberships', 'sessions', 'customers', 'marketing', 'suppliers', 'reports', 'accounting', 'staff'] as never[]
+const MANAGER_PERMS = ['pos', 'discounts', 'refunds', 'products', 'inventory', 'tables', 'appointments', 'memberships', 'sessions', 'customers', 'marketing', 'suppliers', 'reports', 'accounting', 'online', 'staff'] as never[]
 const CASHIER_PERMS = ['pos', 'discounts', 'customers'] as never[]
 
 export const users: User[] = [

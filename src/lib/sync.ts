@@ -275,8 +275,16 @@ async function rest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const cfg = getCloudCfg()
   if (!cfg) throw new Error('cloud-not-configured')
   const token = await accessToken()
-  const res = await fetch(`${cfg.url}/rest/v1/${path}`, {
+  // 494: من غير مهلة، أي طلب بيتعلّق (شبكة بطيئة/سيرفر ساكت) بيسيب دورة
+  // المزامنة شغالة للأبد والزرار على «بيرفع…» من غير رسالة. 15 ثانية وبعدها
+  // الخطأ بيقول إنه timeout بدل ما يعلّق.
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 15_000)
+  let res: Response
+  try {
+    res = await fetch(`${cfg.url}/rest/v1/${path}`, {
     ...init,
+    signal: init.signal || ctrl.signal,
     headers: {
       apikey: cfg.key,
       Authorization: `Bearer ${token}`,
@@ -284,6 +292,14 @@ async function rest<T>(path: string, init: RequestInit = {}): Promise<T> {
       ...(init.headers || {})
     }
   })
+  } catch (e) {
+    clearTimeout(timer)
+    const aborted = (e as Error)?.name === 'AbortError'
+    const err = new Error(aborted ? 'timeout: السيرفر ماردش في 15 ثانية' : String((e as Error)?.message || e)) as Error & { status?: number }
+    err.status = 0
+    throw err
+  }
+  clearTimeout(timer)
   const text = await res.text()
   if (!res.ok) {
     let msg = `HTTP ${res.status}`

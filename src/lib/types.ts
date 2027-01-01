@@ -49,6 +49,7 @@ export type Permission =
   | 'suppliers'
   | 'reports'
   | 'accounting'
+  | 'online'
   | 'staff'
   | 'settings'
   | 'discounts'
@@ -72,6 +73,7 @@ export const PERMISSIONS: { key: Permission; label: string; hint: string }[] = [
   { key: 'suppliers', label: 'الموردين والمصروفات', hint: 'الموردين ومصروفات التشغيل' },
   { key: 'reports', label: 'التقارير', hint: 'الأرباح والمبيعات' },
   { key: 'accounting', label: 'المحاسبي', hint: 'القيود والأستاذ والميزانية والمدفوعات' },
+  { key: 'online', label: 'الأونلاين', hint: 'الطلبات الأونلاين والمنيو والموقع' },
   { key: 'staff', label: 'الموظفين', hint: 'إدارة الفريق والصلاحيات' },
   { key: 'settings', label: 'الإعدادات', hint: 'بيانات النشاط والضريبة' },
   { key: 'kitchen', label: 'تعديل المطبخ', hint: 'تعديل أو إرسال الطلب من شاشة المطبخ' }

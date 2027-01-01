@@ -1,7 +1,7 @@
 'use client'
 import { useEffect, useState } from 'react'
 
-export const DEFAULT_LOGO = '/logo-512.png'
+export const DEFAULT_LOGO = '/icons/icon-192.png'
 
 /** 521: اللوجو مايتعلّقش بالستور — بيقرا آخر لوجو محفوظ، فالـ404 وصفحات
  *  الدخول والتسجيل مايحتاجوش يحمّلوا 208 كيلو ستور عشان صورة. */

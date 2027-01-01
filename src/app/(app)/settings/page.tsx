@@ -23,6 +23,24 @@ import EtaPanel from '@/components/EtaPanel'
 
 export default function SettingsPage() {
   const { tx } = useT()
+  /**
+   * 507: وانت في وضع العرض، أي محاولة مزامنة أو خروج أو إعادة تحميل لازم تسأل
+   * الأول — المالك ممكن يكون فاكر نفسه على نشاطه الحقيقي. الحفظ مش ممنوع،
+   * بس التنبيه بييجي قبل أي حاجة بتلمس السحابة.
+   */
+  const demoGuard = async (): Promise<boolean> => {
+    if (!isDemo()) return true
+    const out = await safeConfirm(tx('انت في وضع العرض — بياناتك هنا تجريبية ومش بتترفع. تحب تخرج من الديمو؟'), {
+      ok: tx('اخرج من الديمو')
+    })
+    if (out) {
+      const { exitDemo } = await import('@/lib/demo-mode')
+      await exitDemo()
+      window.location.href = '/login?reason=signed-out'
+    }
+    return false
+  }
+
   const { business, businesses, branches, data, user, can, switchBusiness, update, insert, remove, resetDemo, setTheme, persistMany, cloud, setCloud, cloudSignIn, cloudSignUp, cloudSignOut, cloudSync, cloudJoin, reloadFromCloud, currentBlock, pendingCount } = useApp()
   const toast = useToast()
   // 405: المفتاح المحفوظ **مايتعرضش** في الخانة ولا في الـDOM — الخانة للكتابة بس
@@ -1494,6 +1512,7 @@ export default function SettingsPage() {
                   className="btn-gold"
                   disabled={cloudBusy}
                   onClick={async () => {
+                    if (!(await demoGuard())) return
                     setCloudBusy(true)
                     const r = await cloudSync()
                     setCloudBusy(false)
@@ -1502,7 +1521,7 @@ export default function SettingsPage() {
                 >
                   <Icon name="refresh" size={15} /> {tx('زامن الآن')}
                 </button>
-                <button className="btn-dark" onClick={async () => { cloudSignOut(); toast.push(tx('تم تسجيل الخروج من المزامنة')) }}>
+                <button className="btn-dark" onClick={async () => { if (!(await demoGuard())) return; cloudSignOut(); toast.push(tx('تم تسجيل الخروج من المزامنة')) }}>
                   <Icon name="logout" size={15} /> {tx('خروج')}
                 </button>
                 <button
@@ -1584,6 +1603,7 @@ export default function SettingsPage() {
               className="btn-soft w-fit"
               disabled={reloading}
               onClick={async () => {
+                if (!(await demoGuard())) return
                 setReloading(true)
                 setReloadMsg('')
                 const r = await reloadFromCloud()

@@ -15,6 +15,7 @@ import { applyPrintPrefs } from '@/lib/print'
 import { dailyBackup } from '@/lib/backup'
 import { clearUnsynced, getUnsynced, type UnsyncedItem } from '@/lib/unsynced'
 import { lastSyncResult, saveLastSync } from '@/lib/sync'
+import { safeConfirm } from '@/lib/confirm'
 import { hasActiveSubscription, sellingBlocked, trialDaysLeftOf } from '@/lib/trial'
 import { AppProvider } from '@/state/store'
 
@@ -830,7 +831,18 @@ const NEED_LABEL: Record<string, string> = {
                     <button
                       className="btn-dark px-2.5 py-1 text-[11.5px]"
                       disabled={unsyncing}
-                      onClick={() => {
+                      onClick={async () => {
+                        // 507: في وضع العرض مفيش رفع — نسأل الأول قبل ما نكمل
+                        if (isDemo()) {
+                          const go = await safeConfirm(tx('انت في وضع العرض — مفيش رفع للسحابة. تحب تخرج من الديمو؟'), {
+                            ok: tx('اخرج من الديمو')
+                          })
+                          if (go) {
+                            await exitDemo()
+                            window.location.href = '/login?reason=signed-out'
+                          }
+                          return
+                        }
                         setUnsyncing(true)
                         setPushErr('')
                         // 494: الزرار كان بيفضل «بيرفع…» للأبد لو الدورة علّقت.

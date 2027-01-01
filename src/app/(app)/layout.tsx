@@ -693,14 +693,21 @@ const NEED_LABEL: Record<string, string> = {
           )}
 
           {demo && (
+            // 507: شريط الديمو ثابت فوق كل الشاشات وبيلزق مع السكرول — علامة
+            // مفيش بعدها لبس: أي شغل هنا على بيانات العرض، مش على نشاط حقيقي.
             <div
-              className={`border-b px-3 sm:px-4 py-2 flex flex-wrap items-center gap-2 text-[12px] ${
-                demoNotice ? 'bg-coral/15 border-coral/50' : 'bg-gold-400/15 border-gold-400/40'
+              className={`sticky top-0 z-30 border-b px-3 sm:px-4 py-2 flex flex-wrap items-center gap-2 text-[12px] shadow-lg ${
+                demoNotice ? 'bg-coral/20 border-coral/60' : 'bg-gold-400/20 border-gold-400/50'
               }`}
             >
               <span className={`inline-flex items-center gap-1.5 font-black ${demoNotice ? 'text-coral' : 'text-gold-100'}`}>
                 <Icon name="eye" size={15} /> {tx(demoNotice ? 'وضع الديمو — مش بيتحفظ على السحابة' : 'وضع عرض — بيانات تجريبية')}
               </span>
+              {business ? (
+                <span className="text-[11.5px] font-bold text-slate-100" dir="auto">
+                  {business.name} · {business.accountNumber}
+                </span>
+              ) : null}
               <span className={demoNotice ? 'text-slate-100' : 'text-slate-300'}>
                 {tx(
                   demoNotice

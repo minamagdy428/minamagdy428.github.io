@@ -19,6 +19,7 @@ import { keepRow } from './access'
  */
 export type BranchScope = string[] | 'all' | undefined
 
+
 const CFG_KEY = 'mkp-cloud-cfg'
 const SESSION_KEY = 'mkp-cloud-session'
 const STATE_KEY = 'mkp-sync-state'
@@ -79,7 +80,10 @@ export const ENTITIES = [
   'stockItems',
   'stockCategories',
   'recipes'
-] as const
+]
+
+/** 502: الكيانات اللي بتتزامن فعلًا — أي جدول برّه القايمة (زي diagnostics) مش «صف معلّق» */
+const SYNC_ENTITY_SET: Set<string> = new Set<string>(ENTITIES)
 
 type Entity = (typeof ENTITIES)[number]
 
@@ -502,7 +506,11 @@ function signature(row: Record<string, unknown>): string {
   // 469: والحقول السرية (passwordHash/pinHash/…) مش داخلة في البصمة خالص،
   // فصفين مختلفين فيها بس = متطابقين.
   const clean: Record<string, unknown> = {}
-  for (const k of Object.keys(row)) if (!NO_COMPARE_FIELD.test(k)) clean[k] = row[k]
+  for (const k of Object.keys(row)) {
+    // 506: حقول السيرفر والطوابع مالهاش علاقة بمحتوى الصف
+    if (k === '__sat' || k === '__rev' || k === '__mt') continue
+    if (!NO_COMPARE_FIELD.test(k)) clean[k] = row[k]
+  }
   return stableStr(clean)
 }
 
@@ -543,6 +551,11 @@ function sanitizeForPush(row: Record<string, unknown>): Record<string, unknown> 
   const mt = (row.__mt && typeof row.__mt === 'object' ? (row.__mt as Record<string, string>) : {}) as Record<string, string>
   const out: Record<string, unknown> = { ...row }
   delete out.__mt
+  // 506: `__sat`/`__rev` حقول سيرفر (وقت السيرفر ورقم المراجعة) — مش بيانات الصف.
+  // كانت بتتبعت مع الـpayload، والسحب بيحدّثها كل دورة، فبصمة الصف بتتغير من
+  // غير أي تعديل حقيقي → نفس الصفوف تترفع كل دورة (130 stockMoves في كل مرة).
+  delete out.__sat
+  delete out.__rev
   for (const [k, v] of Object.entries(out)) {
     if (k === 'id') continue
     if (typeof v === 'string' && mt[k] && v === mt[k]) delete out[k]
@@ -1112,7 +1125,23 @@ function writeDirty(d: Record<string, Record<string, string>>) {
 /** 394: عدد الصفوف اللي عليها تعديل محلي لسه ماترفعش — «متزامن» مايظهرش وفيه واحد. */
 export function pendingEditCount(): number {
   const d = readDirty()
-  return Object.values(d).reduce((n, rows) => n + Object.keys(rows || {}).length, 0)
+  let n = 0
+  for (const [entity, rows] of Object.entries(d)) {
+    if (!SYNC_ENTITY_SET.has(entity)) continue
+    n += Object.keys(rows || {}).length
+  }
+  return n
+}
+
+/** 502: الصفوف المعلّقة **بأسمائها** — العدّاد لوحده مش بيقول مين المعلّق */
+export function pendingEditKeys(): string[] {
+  const d = readDirty()
+  const out: string[] = []
+  for (const [entity, rows] of Object.entries(d)) {
+    if (!SYNC_ENTITY_SET.has(entity)) continue
+    for (const id of Object.keys(rows || {})) out.push(`${entity}:${id}`)
+  }
+  return out
 }
 
 /**
@@ -1128,6 +1157,9 @@ export function pendingEditsSummary(): { entity: string; count: number }[] {
 
 export function markLocalEdit(entity: string, rowId: string) {
   if (!rowId) return
+  // 502: `diagnostics` (وسجل التشخيص) مش بيتزامن — تعليمه كـ«معلّق» كان بيخلي
+  // عدّاد «صفوف لسه مرفوعتش» واقف على 1 للأبد، فالبانر مايتشالش.
+  if (!SYNC_ENTITY_SET.has(entity)) return
   const d = readDirty()
   d[entity] = { ...(d[entity] || {}), [rowId]: new Date().toISOString() }
   writeDirty(d)
@@ -2017,6 +2049,8 @@ export type LastSyncResult = {
   blocked?: number
   /** 506: توزيع الصفوف المرفوعة على الكيانات في الدورة دي */
   byEntity?: Record<string, number>
+  /** 502: الصفوف اللي العدّاد شايفها بأسمائها */
+  pendingKeys?: string[]
   pushed?: number
   error?: string
 }

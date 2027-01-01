@@ -26,7 +26,7 @@ import { PERMISSIONS } from '@/lib/types'
 import { emptySeed } from '@/lib/seed-base'
 import { expectedCashOf } from '@/lib/metrics'
 import { clearUnsynced } from '@/lib/unsynced'
-import { highestKnownNumber, reserveNumberBlock, bootstrapPull, commitPullCursor, capAuditLog, getTombstones, isRowPending, markDeleted, markLocalEdit, mergeLocalOnlyRows, clearAllLocalEdits, pendingEditCount, pendingEditsSummary, purgeSecretFields, quarantineSummary, saveLastSync } from '@/lib/sync'
+import { highestKnownNumber, reserveNumberBlock, bootstrapPull, commitPullCursor, capAuditLog, getTombstones, isRowPending, markDeleted, markLocalEdit, mergeLocalOnlyRows, clearAllLocalEdits, pendingEditCount, pendingEditKeys, pendingEditsSummary, purgeSecretFields, quarantineSummary, saveLastSync } from '@/lib/sync'
 import { mergeDocs } from '@/lib/merge-docs'
 import { approverChain, totalsOfShift } from '@/lib/reports'
 import { branchScopeIds, can as canAccess, missingBranch } from '@/lib/access'
@@ -1244,6 +1244,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         foreign: res.foreign,
         keptLocal: res.keptLocal,
         blocked: res.blocked?.length || 0,
+        pendingKeys: pendingEditKeys(),
         error: res.quarantined?.length ? `السيرفر رفض ${res.quarantined.length} صف` : undefined
       })
       if (res.tables) {

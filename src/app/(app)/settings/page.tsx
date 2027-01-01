@@ -23,7 +23,7 @@ import EtaPanel from '@/components/EtaPanel'
 
 export default function SettingsPage() {
   const { tx } = useT()
-  const { business, businesses, branches, data, user, can, switchBusiness, update, insert, remove, resetDemo, setTheme, persistMany, cloud, setCloud, cloudSignIn, cloudSignUp, cloudSignOut, cloudSync, cloudJoin, reloadFromCloud, currentBlock } = useApp()
+  const { business, businesses, branches, data, user, can, switchBusiness, update, insert, remove, resetDemo, setTheme, persistMany, cloud, setCloud, cloudSignIn, cloudSignUp, cloudSignOut, cloudSync, cloudJoin, reloadFromCloud, currentBlock, pendingCount } = useApp()
   const toast = useToast()
   // 405: المفتاح المحفوظ **مايتعرضش** في الخانة ولا في الـDOM — الخانة للكتابة بس
   // 473: سحب كامل من السحابة
@@ -1623,6 +1623,7 @@ export default function SettingsPage() {
                 {(lastRes.foreign?.length ?? 0) > 0 ? ` · ${tx('صفوف نشاط تاني')} ${lastRes.foreign!.length}` : ''}
                 {(lastRes.outOfScope ?? 0) > 0 ? ` · ${tx('صفوف مش من فرعك اتخطت')} ${lastRes.outOfScope}` : ''}
                 {(lastRes.blocked ?? 0) > 0 ? ` · ${tx('صفوف مستنية مش بتترفع')} ${lastRes.blocked}` : ''}
+                {typeof pendingCount === 'number' ? ` · ${tx('قيمة البانر الآن')}: ${pendingCount}${pendingCount > 0 ? ` (${tx('طابور محلي')})` : ''}` : ''}
               </p>
             ) : null}
             <p className="text-[11px] text-slate-500">

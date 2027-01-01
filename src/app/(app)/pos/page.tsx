@@ -34,7 +34,7 @@ const COLOR_TILE: Record<string, string> = {
 
 export default function POSPage() {
   const { tx } = useT()
-  const { business, branch, data, user, can, checkout, claimSaleNumber, online, pendingCount, resumeHeld, rows, currentShift, openShift, closeShift, insert } = useApp()
+  const { business, branch, data, user, can, checkout, claimSaleNumber, confirmSaved, online, pendingCount, resumeHeld, rows, currentShift, openShift, closeShift, insert } = useApp()
   const toast = useToast()
   const cur = business?.currency || 'EGP'
 
@@ -593,6 +593,14 @@ export default function POSPage() {
       paying.current = false
       // رسالة صريحة تحت الكاشير بدل شاشة بيضاء — السلة تفضل زي ما هي
       toast.push((e as Error)?.message || tx('مش قادر أكمّل البيع'), 'err')
+      return
+    }
+    // 451: الإيصال مش بيتطبع غير لما الفاتورة تتأكد على القرص — رقم من غير صف
+    // معناه عميل دفع وإيصال مش موجود في السجل
+    const saved = await confirmSaved(sale.id)
+    if (!saved) {
+      paying.current = false
+      toast.push(tx('الفاتورة ماحفظتش — مفيش إيصال. جرّب تبيع تاني'), 'err')
       return
     }
     setPayOpen(false)

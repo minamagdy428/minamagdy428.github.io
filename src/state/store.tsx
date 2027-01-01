@@ -147,6 +147,21 @@ const BIZ_KEY = 'mkp.business'
 const OPENED_KEY = 'mkp.opened'
 const BRANCH_KEY = 'mkp.branch'
 
+/** 452: الفرع بيتحفظ للتاب الحالي (sessionStorage) وبيتسجل كآخر اختيار
+ *  للتابات الجديدة (localStorage) — التابات مابيغيّروش فرع بعض. */
+function saveBranchId(id: string) {
+  try {
+    sessionStorage.setItem(BRANCH_KEY, id)
+  } catch {
+    /* ignore */
+  }
+  try {
+    saveBranchId(id)
+  } catch {
+    /* ignore */
+  }
+}
+
 export interface CheckoutInput {
   lines: CartLine[]
   orderType: OrderType
@@ -256,6 +271,8 @@ interface Ctx {
   nextSaleNumber: (branchId?: string) => number
   /** 448: احجز رقم الفاتورة قبل الحفظ — التبويبات بتتشارك العدّاد في معاملة واحدة */
   claimSaleNumber: (branchId?: string) => Promise<number>
+  /** 451: تأكيد إن الفاتورة اتكتبت فعلًا قبل طباعة الإيصال */
+  confirmSaved: (saleId: string) => Promise<boolean>
   openShift: (openingCash: number, note?: string) => void
   closeShift: (closingCash: number, note?: string) => void
   currentShift: () => Tables['shifts'][number] | null
@@ -379,9 +396,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [businessId, setBusinessId] = useState<string | null>(() =>
     typeof window !== 'undefined' ? localStorage.getItem(BIZ_KEY) : null
   )
-  const [branchId, setBranchId] = useState<string | null>(() =>
-    typeof window !== 'undefined' ? localStorage.getItem(BRANCH_KEY) : null
-  )
+  // 452: الفرع المختار **حالة لكل تاب**. كان في localStorage، فالتاب التاني
+  // بيغيّر فرع التاب الأول، وبيعة في تاب تتسجل على فرع تاب تاني.
+  const [branchId, setBranchId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null
+    try {
+      return sessionStorage.getItem(BRANCH_KEY) || localStorage.getItem(BRANCH_KEY)
+    } catch {
+      return localStorage.getItem(BRANCH_KEY)
+    }
+  })
   const [online, setOnline] = useState(true)
   const [pendingCount, setPendingCount] = useState(0)
   const [cloud, setCloudState] = useState<{
@@ -764,7 +788,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (branch && branchId !== branch.id) {
       setBranchId(branch.id)
-      localStorage.setItem(BRANCH_KEY, branch.id)
+      saveBranchId(branch.id)
     }
   }, [branch, branchId])
 
@@ -1267,7 +1291,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const br = next.branches.find((b) => b.businessId === homeBiz.id)
       if (br) {
         setBranchId(br.id)
-        localStorage.setItem(BRANCH_KEY, br.id)
+        saveBranchId(br.id)
       }
       setCloudState((c) => ({
         ...c,
@@ -1635,7 +1659,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const br = dataRef.current.branches.find((b) => b.businessId === firstBiz.id)
       if (br) {
         setBranchId(br.id)
-        localStorage.setItem(BRANCH_KEY, br.id)
+        saveBranchId(br.id)
       }
     }
     return { ok: true }
@@ -1703,7 +1727,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const br = live.branches.find((b) => b.businessId === own.id && (u.branchIds || []).includes(b.id))
     if (br) {
       setBranchId(br.id)
-      localStorage.setItem(BRANCH_KEY, br.id)
+      saveBranchId(br.id)
     }
     return { ok: true, name: u.name }
   }
@@ -1738,7 +1762,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const br = dataRef.current.branches.find((b) => b.businessId === id)
     if (br) {
       setBranchId(br.id)
-      localStorage.setItem(BRANCH_KEY, br.id)
+      saveBranchId(br.id)
     }
   }
 
@@ -2090,7 +2114,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     setBusinessId(bizId)
     localStorage.setItem(BIZ_KEY, bizId)
     setBranchId(brId)
-    localStorage.setItem(BRANCH_KEY, brId)
+    saveBranchId(brId)
     // a self-registered account has to own its cloud key from minute one,
     // otherwise its public site and online orders land in a place it can't read
     try {
@@ -2362,7 +2386,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
 
   const switchBranch = (id: string) => {
     setBranchId(id)
-    localStorage.setItem(BRANCH_KEY, id)
+    saveBranchId(id)
   }
 
   const can: Ctx['can'] = (perm) => {
@@ -2825,6 +2849,19 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
    */
   // 442: العدّاد **لكل فرع** — كل فرع ليه سلسلته من `invoiceStart` بتاعه
   const saleCounterKey = (branchId?: string) => `mkp.lastSale.v2.${business?.id || 'none'}.${branchId || branch?.id || 'main'}`
+  /** 451: الإيصال مايطلعش قبل ما الفاتورة تتأكد على القرص — رقم من غير صف
+   *  معناه عميل دفع وإيصال برقم مش موجود في السجل. */
+  const confirmSaved = async (saleId: string): Promise<boolean> => {
+    const key = isDemo() ? DEMO_DATA_KEY : DATA_KEY
+    const has = (doc: Tables | null | undefined) => !!doc?.sales?.some((x) => x.id === saleId)
+    const first = await kvGet<Tables>(key).catch(() => undefined)
+    if (has(first)) return true
+    persist(dataRef.current)
+    await new Promise((r) => setTimeout(r, 300))
+    const again = await kvGet<Tables>(key).catch(() => undefined)
+    return has(again)
+  }
+
   const claimSaleNumber = async (branchId?: string): Promise<number> => {
     const b = branchId || branch?.id
     // 442: السلسلة **لكل فرع** — أكبر رقم على مستوى النشاط كان بيخلي الرئيسي
@@ -3966,7 +4003,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     setBusinessId(seed.businesses[0].id)
     setBranchId(seed.branches[0].id)
     localStorage.setItem(BIZ_KEY, seed.businesses[0].id)
-    localStorage.setItem(BRANCH_KEY, seed.branches[0].id)
+    saveBranchId(seed.branches[0].id)
   }
 
   // ---- alerts ----
@@ -4056,6 +4093,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     deleteHeld,
     nextSaleNumber,
     claimSaleNumber,
+    confirmSaved,
     openShift,
     closeShift,
     currentShift,

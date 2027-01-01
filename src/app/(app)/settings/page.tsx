@@ -648,10 +648,10 @@ export default function SettingsPage() {
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <button className="btn-dark px-2 py-1 text-[11.5px]" onClick={() => setBranchEdit({ ...b })}>
+                    <button className="btn-dark px-2 py-1 text-[11.5px]" onClick={() => setBranchEdit({ ...b, hours: b.hours || defaultWeekHours() })}>
                       <Icon name="clock" size={13} /> {tx('مواعيد العمل')}
                     </button>
-                    <button className="p-1.5 rounded-lg hover:bg-white/10" aria-label={tx('تعديل الفرع')} onClick={() => setBranchEdit({ ...b })}>
+                    <button className="p-1.5 rounded-lg hover:bg-white/10" aria-label={tx('تعديل الفرع')} onClick={() => setBranchEdit({ ...b, hours: b.hours || defaultWeekHours() })}>
                       <Icon name="edit" size={15} />
                     </button>
                     {branches.length > 1 && (
@@ -1614,7 +1614,9 @@ export default function SettingsPage() {
               <span className="label">{tx('مواعيد العمل')}</span>
               <div className="space-y-1.5">
                 {WEEK_DAYS.map((day, idx) => {
-                  const h = branchEdit.hours[String(idx)] || { open: '10:00', close: '23:00', closed: false }
+                  // 453: فرع قديم ممكن يكون من غير `hours` خالص — القراءة المباشرة
+                  // كانت بتوقّع الشاشة (Cannot read properties of undefined reading '0')
+                  const h = (branchEdit.hours || {})[String(idx)] || { open: '10:00', close: '23:00', closed: false }
                   return (
                     <div key={idx} className="flex items-center gap-2">
                       <span className="w-16 text-[12px] text-slate-400">{tx(day)}</span>
@@ -1622,17 +1624,17 @@ export default function SettingsPage() {
                         className="input input-sm w-24"
                         type="time"
                         value={h.open}
-                        onChange={(e) => setBranchEdit({ ...branchEdit, hours: { ...branchEdit.hours, [String(idx)]: { ...h, open: e.target.value } } })}
+                        onChange={(e) => setBranchEdit({ ...branchEdit, hours: { ...(branchEdit.hours || {}), [String(idx)]: { ...h, open: e.target.value } } })}
                       />
                       <input
                         className="input input-sm w-24"
                         type="time"
                         value={h.close}
-                        onChange={(e) => setBranchEdit({ ...branchEdit, hours: { ...branchEdit.hours, [String(idx)]: { ...h, close: e.target.value } } })}
+                        onChange={(e) => setBranchEdit({ ...branchEdit, hours: { ...(branchEdit.hours || {}), [String(idx)]: { ...h, close: e.target.value } } })}
                       />
                       <button
                         className={`chip ${h.closed ? 'chip-on' : ''}`}
-                        onClick={() => setBranchEdit({ ...branchEdit, hours: { ...branchEdit.hours, [String(idx)]: { ...h, closed: !h.closed } } })}
+                        onClick={() => setBranchEdit({ ...branchEdit, hours: { ...(branchEdit.hours || {}), [String(idx)]: { ...h, closed: !h.closed } } })}
                       >
                         {tx(h.closed ? 'مقفول' : 'مفتوح')}
                       </button>

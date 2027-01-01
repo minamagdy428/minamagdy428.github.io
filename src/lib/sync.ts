@@ -1323,6 +1323,10 @@ export async function pullChanges(data: Tables, businessId: string, cloudKey: st
   }
 
   setSnap(snap)
+  // 485: تشخيص مرئي لكل سحب — «pull: cursor=… → N صفوف» عشان أي جهاز متأخر يبان
+  // من السجل بدل ما يفضل يرفع ومايستقبلش
+  if (typeof console !== 'undefined')
+    console.info('[sync] pull', { cursor: since, applied, removed, cloudKey })
   setState({
     ...getState(),
     lastMoney: moneyStale ? new Date().toISOString() : st.lastMoney,

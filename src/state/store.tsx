@@ -1241,14 +1241,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   // keep pulling other devices' changes while the app is open
   useEffect(() => {
-    if (!cloud.configured || !cloud.email || !business) return
-    const t = setInterval(() => {
+    // 485: المزامنة الدورية كانت مربوطة بحالة React (`cloud.configured`/`email`)
+    // اللي بتفضل فاضية على جهاز فقد جلسته — فالجهاز كان يرفع مرة ومايسحبش تاني.
+    // الشرط بقى **وجود جلسة السحابة نفسها**، ومعاه تشخيص مرئي لكل دورة.
+    if (!business) return
+    const tick = () => {
       if (typeof navigator !== 'undefined' && !navigator.onLine) return
-      runSync(true)
-    }, 60000)
-    return () => clearInterval(t)
+      if (!getCloudSession()) return
+      void runSync(true)
+    }
+    const t = setInterval(tick, 45000)
+    const onVis = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') tick()
+    }
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVis)
+    tick()
+    return () => {
+      clearInterval(t)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVis)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cloud.configured, cloud.email, business?.id])
+  }, [business?.id])
 
   useEffect(() => {
     if (online && pendingCount > 0) flushOutbox()

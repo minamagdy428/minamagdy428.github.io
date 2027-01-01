@@ -462,6 +462,40 @@ export default function POSPage() {
     toast.push(tx('تم تطبيق') + (c.code))
   }
 
+  /**
+   * 439: الكوبون بيتعاد التحقق منه **لحظة تغيير العميل أو السلة** — مش عند الدفع.
+   * قبل كده الكاشير كان شايف خصم وإجمالي مخفّض لعميل مش مسموح له، ويعرف بس
+   * لما يدوس «تأكيد الدفع».
+   */
+  useEffect(() => {
+    if (!appliedCoupon || !business) return
+    const c = data.coupons.find((x) => x.businessId === business.id && x.code === appliedCoupon)
+    let reason = ''
+    if (!c) reason = 'الكوبون مش موجود'
+    else if (!c.active) reason = 'الكوبون مبقاش مفعّل'
+    else if (c.expiresAt && new Date(c.expiresAt).getTime() < Date.now()) reason = 'الكوبون منتهي'
+    else if (c.maxUses && Number(c.usedCount || 0) >= Number(c.maxUses)) reason = 'الكوبون خلص (الحد الأقصى)'
+    else if (c.perCustomer && !customerId) reason = 'الكوبون محتاج عميل'
+    else if (
+      c.perCustomer &&
+      data.sales.some(
+        (x) => x.businessId === business.id && (x.couponCode || '') === c.code && x.customerId === customerId && x.status !== 'void'
+      )
+    )
+      reason = 'العميل ده استخدم الكوبون قبل كده'
+    else if (c.minTotal && subtotal < c.minTotal) reason = 'الكوبون يحتاج حد أدنى'
+    else if (c.categoryId && !lines.some((l) => data.products.find((p) => p.id === l.productId)?.categoryId === c.categoryId))
+      reason = 'مفيش أصناف من تصنيف الكوبون'
+    if (reason) {
+      setAppliedCoupon('')
+      setDiscountType(null)
+      setDiscountValue(0)
+      setCouponErr(tx('الكوبون اتشال — ') + tx(reason))
+      toast.push(tx('الكوبون اتشال — ') + tx(reason), 'err')
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [customerId, appliedCoupon, lines.length])
+
   const hold = () => {
     if (!lines.length) return
     checkout({
@@ -1787,17 +1821,24 @@ export default function POSPage() {
           const sm = salesMetrics(shiftSales || [])
           const shiftTips = sm.tips ?? 0
           const totalSales = sm.net ?? 0
-          const refunds = data.sales.filter((x) => x.shiftId === shift.id && (x.status === 'refunded' || (x.refundedAmount || 0) > 0)).length
+          const refundedSales = data.sales.filter((x) => x.shiftId === shift.id && (x.status === 'refunded' || (x.refundedAmount || 0) > 0))
+          const refunds = refundedSales.length
+          const refundsValue =
+            Math.round(refundedSales.reduce((a, x) => a + (Number(x.refundedAmount) || (x.status === 'refunded' ? Number(x.total) : 0)), 0) * 100) / 100
           return (
             <div className="space-y-2">
               <div className="rounded-xl border border-white/10 bg-ink-850/60 p-3 space-y-1.5 text-[12.5px]">
                 <div className="flex justify-between"><span className="text-slate-400">{tx('بداية الوردية')}</span><b>{money(shift.openingCash, cur)}</b></div>
                 <div className="flex justify-between"><span className="text-slate-400">{tx('عدد الفواتير')}</span><b>{shiftSales.length}</b></div>
-                <div className="flex justify-between"><span className="text-slate-400">{tx('إجمالي المبيعات')}</span><b className="text-gold-200">{money(totalSales, cur)}</b></div>
+                {/* P0-5 UX: الرقم الصافي جنب المدفوعات كان بيبان «مش متطابق» —
+                    بقى فيه سطر صريح للإجمالي قبل المرتجعات وسطر للمرتجعات بالمبلغ */}
+                <div className="flex justify-between"><span className="text-slate-400">{tx('إجمالي قبل المرتجعات')}</span><b className="text-slate-200">{money(Math.round((totalSales + refundsValue) * 100) / 100, cur)}</b></div>
+                <div className="flex justify-between"><span className="text-slate-400">{tx('مرتجعات (مبلغ)')}</span><b className="text-coral">{money(refundsValue, cur)}</b></div>
+                <div className="flex justify-between"><span className="text-slate-400">{tx('صافي المبيعات (بعد المرتجعات)')}</span><b className="text-gold-200">{money(totalSales, cur)}</b></div>
                 {shiftTips > 0 && (
                   <div className="flex justify-between"><span className="text-slate-400">{tx('تيبس')}</span><b className="text-mint">{money(shiftTips, cur)}</b></div>
                 )}
-                <div className="flex justify-between"><span className="text-slate-400">{tx('مرتجعات')}</span><b className="text-coral">{refunds}</b></div>
+                <div className="flex justify-between"><span className="text-slate-400">{tx('عدد المرتجعات')}</span><b className="text-coral">{refunds}</b></div>
                 <div className="flex justify-between border-t border-white/10 pt-1.5"><span className="text-slate-400">{tx('المتوقع في الدرج')}</span><b className="text-mint">{money(shiftExpected, cur)}</b></div>
               </div>
               <div className="rounded-xl border border-white/10 bg-ink-850/60 p-3 text-[12.5px]">

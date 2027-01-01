@@ -2809,6 +2809,13 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     }
     const { subtotal, discount, tax, total } = computeTotals(input.lines, effDiscountType, effDiscountValue, input.tip)
     const table = input.tableId ? data.tables.find((t) => t.id === input.tableId) : undefined
+    // 438: طاولة واحدة = جلسة واحدة. ممنوع فتح جلسة تانية على نفس الطاولة
+    if (table && input.status === 'held') {
+      const open = data.sales.find(
+        (x) => x.businessId === business.id && x.tableId === table.id && (x.status === 'held' || x.status === 'partial') && x.id !== input.resumeId
+      )
+      if (open) throw new Error('الطاولة دي فيها جلسة مفتوحة (# ' + open.number + ') — كمّلها أو اقفلها الأول')
+    }
     const customer = input.customerId ? data.customers.find((c) => c.id === input.customerId) : undefined
     // 424: «على الحساب» = مديونية على العميل — لازم عميل، وبيتحسب على الحد الائتماني
     const accountAsked =
@@ -3000,10 +3007,15 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       }
     }
 
-    const nextTables =
-      sale.status === 'paid' && table
-        ? data.tables.map((t) => (t.id === table.id ? { ...t, status: 'free' as const, saleId: undefined, seatedAt: undefined } : t))
-        : data.tables
+    const nextTables = table
+      ? data.tables.map((t) => {
+          // الجلسة المفتوحة بتحجز الطاولة، والدفع بيفضاها
+          if (t.id !== table.id) return t
+          if (sale.status === 'paid' || sale.status === 'void') return { ...t, status: 'free' as const, saleId: undefined, seatedAt: undefined }
+          if (sale.status === 'held') return { ...t, status: 'occupied' as const, saleId: sale.id, seatedAt: t.seatedAt || sale.at }
+          return t
+        })
+      : data.tables
 
     const nextCustomers =
       sale.status === 'paid' && customer

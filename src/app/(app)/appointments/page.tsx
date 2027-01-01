@@ -348,6 +348,9 @@ export default function AppointmentsPage() {
       <Modal
         open={open}
         onClose={() => {
+          // 428: القايمة في الهيدر برّه النافذة — الضغط عليها «كليك بره» فالنافذة
+          // كانت بتتقفل والبيانات تضيع. مابقيناش نمسح الفورم عند الإغلاق؛
+          // بيتصفّر بعد الحجز بس، فأي إغلاق بالغلط = اضغط «حجز موعد جديد» وتلاقي كل حاجة.
           setOpen(false)
           if (formBranchId && formBranchId !== branch?.id) switchBranch(formBranchId)
         }}
@@ -356,7 +359,7 @@ export default function AppointmentsPage() {
         footer={
           <>
             <button className="btn-dark" onClick={() => setOpen(false)}>
-              {tx('إلغاء')}
+              {tx('إغلاق')}
             </button>
             <button className="btn-gold" onClick={submit}>
               {tx('تأكيد الحجز')}

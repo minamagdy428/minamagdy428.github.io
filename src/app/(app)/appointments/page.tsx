@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useApp } from '@/state/store'
 import { kvDel, kvGet, kvSet } from '@/lib/db'
 import { useT } from '@/i18n/useT'
-import { shortDayName } from '@/lib/utils'
+import { shortDayName, dayName } from '@/lib/utils'
 import { printBooking, printReport } from '@/lib/print'
 import { Badge, Card, Empty, Field, Modal, SectionTitle, useToast } from '@/components/ui'
 import { Icon } from '@/components/icons'
@@ -318,7 +318,7 @@ export default function AppointmentsPage() {
               </div>
             )
           })()}
-          <SectionTitle title={tx('أجندة اليوم')} hint={(minutesToHHMM(hours.open)) + ' — ' + (minutesToHHMM(hours.close)) + ' · ' + tx('اضغط موعد لتغيير حالته')} />
+          <SectionTitle title={tx('أجندة') + ' ' + dayName(new Date(date + 'T12:00:00')) + ' ' + new Date(date + 'T12:00:00').getDate()} hint={(minutesToHHMM(hours.open)) + ' — ' + (minutesToHHMM(hours.close)) + ' · ' + tx('اضغط موعد لتغيير حالته')} />
           <div className="min-w-[640px] space-y-2">
             {Array.from({ length: chairs }).map((_, idx) => {
               const chair = idx + 1

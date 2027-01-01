@@ -127,7 +127,10 @@ export function shortDayName(d: Date | string): string {
       /* fall back to Arabic below */
     }
   }
-  return (AR_DAYS[date.getDay()] || '').slice(0, 3)
+  // 461: the chips used to slice the Arabic name to 3 letters — «الا» could be
+  // الاثنين or الأحد or الأربعاء, and people read the strip as wrong days.
+  // The full name is the only unambiguous one.
+  return AR_DAYS[date.getDay()] || ''
 }
 
 export function fmtTime(d: Date | string): string {

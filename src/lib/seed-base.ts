@@ -11,9 +11,9 @@ const allPerms = PERMISSIONS.map((p) => p.key)
 
 export const rolePresets: RolePreset[] = [
   { id: 'rp_owner', name: 'مالك', base: 'owner', system: true, permissions: allPerms },
-  { id: 'rp_manager', name: 'مدير', base: 'manager', system: true, permissions: ['pos', 'discounts', 'refunds', 'products', 'inventory', 'tables', 'appointments', 'memberships', 'sessions', 'customers', 'marketing', 'suppliers', 'reports', 'staff'] },
-  { id: 'rp_supervisor', name: 'مشرف', base: 'manager', system: true, permissions: ['pos', 'discounts', 'refunds', 'products', 'tables', 'appointments', 'customers', 'reports'] },
-  { id: 'rp_accountant', name: 'محاسب', base: 'manager', system: true, permissions: ['reports', 'suppliers', 'inventory'] },
+  { id: 'rp_manager', name: 'مدير', base: 'manager', system: true, permissions: ['pos', 'discounts', 'refunds', 'products', 'inventory', 'tables', 'appointments', 'memberships', 'sessions', 'customers', 'marketing', 'suppliers', 'reports', 'accounting', 'staff'] },
+  { id: 'rp_supervisor', name: 'مشرف', base: 'manager', system: true, permissions: ['pos', 'discounts', 'refunds', 'products', 'tables', 'appointments', 'customers', 'reports', 'accounting'] },
+  { id: 'rp_accountant', name: 'محاسب', base: 'manager', system: true, permissions: ['reports', 'accounting', 'suppliers', 'inventory'] },
   { id: 'rp_cashier', name: 'كاشير', base: 'cashier', system: true, permissions: ['pos', 'discounts', 'customers'] },
   { id: 'rp_waiter', name: 'ويتر / صالة', base: 'cashier', system: true, permissions: ['pos', 'tables'] },
   { id: 'rp_storekeeper', name: 'أمين مخزن', base: 'cashier', system: true, permissions: ['inventory', 'products'] },

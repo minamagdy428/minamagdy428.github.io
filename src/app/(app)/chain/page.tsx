@@ -1,16 +1,21 @@
 'use client'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useApp } from '@/state/store'
 import { useT } from '@/i18n/useT'
-import { Badge, Card, Empty, SectionTitle } from '@/components/ui'
+import { Badge, Card, Empty, SectionTitle, Tabs, useToast } from '@/components/ui'
 import { approvalSteps, chainIssues, chainOf } from '@/lib/chain'
 import { grantsOf } from '@/lib/access'
+import { applyDecision, decisionFor } from '@/lib/reports'
+import { safePrompt } from '@/lib/confirm'
+import type { Report } from '@/lib/types'
 
-const ROLE_LABEL: Record<string, string> = { owner: 'مالك', manager: 'مدير', cashier: 'كاشير', staff: 'موظف' }
+const ROLE_LABEL: Record<string, string> = { owner: 'مالك', manager: 'مدير', accountant: 'محاسب', cashier: 'كاشير', staff: 'موظف' }
 
 export default function ChainPage() {
   const { tx } = useT()
-  const { data, business, branches, can } = useApp()
+  const { data, business, branches, can, user, update } = useApp()
+  const toast = useToast()
+  const [tab, setTab] = useState<'approvals' | 'chain'>('approvals')
 
   const users = useMemo(
     () => data.users.filter((u) => u.businessIds.includes(business?.id || '') && !u.isPlatformOwner),
@@ -32,12 +37,125 @@ export default function ChainPage() {
     (b) => !users.some((u) => u.role === 'manager' && grantsOf(u).some((g) => g.branchId === 'all' || g.branchId === b.id))
   )
 
-  if (!can('staff') && !can('reports')) {
-    return <Empty text={tx('الشاشة دي للمديرين والمالك')} icon="users" />
+  /* ---------- التقارير والاعتماد ---------- */
+  const reports = useMemo(
+    () => (data.reports || []).filter((r) => r.businessId === (business?.id || '')),
+    [data.reports, business?.id]
+  )
+  const daysWaiting = (r: Report) => Math.max(0, Math.floor((Date.now() - +new Date(r.submittedAt)) / 86400000))
+  const branchOf = (id: string) => branches.find((b) => b.id === id)?.name || tx('فرع محذوف')
+  const nameOf = (id?: string) => users.find((u) => u.id === id)?.name || data.users.find((u) => u.id === id)?.name || '—'
+  const KIND: Record<Report['kind'], string> = {
+    'shift-close': 'تقفيل وردية',
+    daily: 'ملخص يومي',
+    monthly: 'ملخص شهري',
+    purchase: 'أمر شراء'
+  }
+  const STATUS: Record<Report['status'], string> = {
+    pending: 'مستني اعتماد',
+    approved: 'معتمد',
+    returned: 'مرجوع',
+    closed: 'مقفول',
+    canceled: 'ملغي'
+  }
+  const mine = user ? reports.filter((r) => r.step === user.id && r.status === 'pending') : []
+  const submitted = user ? reports.filter((r) => r.submittedBy === user.id && r.status !== 'closed') : []
+  const done = reports.filter((r) => r.status === 'closed' || r.status === 'approved')
+  const canDecide = (r: Report) => (user ? decisionFor(r, user, data.users) : null)
+  const approve = (r: Report) => {
+    if (!user) return
+    const action = decisionFor(r, user, data.users)
+    if (!action) return
+    update('reports', r.id, applyDecision(r, user, data.users, action) as never)
+    toast.push(tx(action === 'self-approve' ? 'اتعتمد (اعتماد ذاتي) ✓' : 'اتعتمد ✓'))
+  }
+  const sendBack = async (r: Report) => {
+    if (!user) return
+    const note = await safePrompt(tx('اكتب سبب الرجوع — إلزامي'), { ok: tx('رجّعه'), value: '' })
+    if (note === null) return
+    if (!note.trim()) return toast.push(tx('الملاحظة إلزامية للرجوع'), 'err')
+    update('reports', r.id, applyDecision(r, user, data.users, 'return', note.trim()) as never)
+    toast.push(tx('التقرير رجع لصاحبه بملاحظتك'))
+  }
+  const trailText = (r: Report) =>
+    r.trail
+      .map((t) => {
+        const who = t.action === 'self-approve' ? tx('اعتماد ذاتي') : nameOf(t.userId)
+        const what = t.action === 'submit' ? tx('قدّم') : t.action === 'return' ? tx('رجّع') : tx('اعتمد')
+        return `${who} ${what}`
+      })
+      .join(' ← ')
+
+  const reportCard = (title: string, list: Report[], empty: string, actions: boolean) => (
+    <Card>
+      <SectionTitle title={title} hint={list.length ? `${list.length}` : undefined} />
+      {!list.length ? (
+        <Empty text={empty} />
+      ) : (
+        <div className="space-y-2 mt-2">
+          {list.map((r) => {
+            const action = canDecide(r)
+            return (
+              <div key={r.id} className="rounded-xl bg-white/5 p-2.5 text-[12px]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge tone={r.status === 'returned' ? 'coral' : r.status === 'pending' ? 'gold' : 'mint'}>{tx(KIND[r.kind] || r.kind)}</Badge>
+                  <span className="font-bold">{branchOf(r.branchId)}</span>
+                  <span className="text-slate-400">
+                    {new Date(r.periodFrom).toLocaleDateString('en-GB')} · {new Date(r.submittedAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
+                  </span>
+                  <span className="text-slate-400">{tx(STATUS[r.status] || r.status)}</span>
+                  {r.status === 'pending' && <span className="text-gold-200">{tx('مستني من')} {daysWaiting(r)} {tx('يوم')}</span>}
+                </div>
+                <div className="text-slate-300 mt-1">
+                  {tx('مبيعات')} {r.totals.sales} · {tx('كاش')} {r.totals.cash} · {tx('شبكة')} {r.totals.card} · {tx('مرتجعات')} {r.totals.refunds} · {tx('فرق الدرج')} {r.totals.difference}
+                </div>
+                <div className="text-slate-500 mt-1">{tx('الحركة:')} {trailText(r)}</div>
+                {actions && action && (
+                  <div className="flex gap-1.5 mt-1.5">
+                    <button className="btn-gold py-1 px-2.5 text-[11.5px]" onClick={() => approve(r)}>
+                      {action === 'self-approve' ? tx('اعتماد ذاتي') : tx('اعتمد')}
+                    </button>
+                    <button className="chip" onClick={() => void sendBack(r)}>{tx('رجّع')}</button>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </Card>
+  )
+
+  // السلسلة نفسها للمديرين والمالك؛ أما الاعتماد فبيشوفه أي حد ليه تقرير (حتى الكاشير
+  // اللي قدّم تقرير ورديته) — عشان يعرف تقريره واقف فين.
+  const canSeeChain = can('staff') || can('reports')
+  if (!canSeeChain && !mine.length && !submitted.length) {
+    return <Empty text={tx('مفيش تقارير عليك ولا حاجة مستنية منك')} icon="users" />
   }
 
   return (
     <div className="space-y-3 max-w-[1100px]">
+      <Tabs
+        tabs={
+          canSeeChain
+            ? [
+                { key: 'approvals', label: tx('الاعتماد'), badge: mine.length },
+                { key: 'chain', label: tx('السلسلة') }
+              ]
+            : [{ key: 'approvals', label: tx('تقاريري'), badge: mine.length }]
+        }
+        value={tab}
+        onChange={(k) => setTab(k as 'approvals' | 'chain')}
+      />
+      {tab === 'approvals' && (
+        <div className="space-y-3">
+          {reportCard(tx('مستني عندي'), mine, tx('مفيش تقارير مستنية عندك'), true)}
+          {reportCard(tx('اللي قدمته'), submitted, tx('مفيش تقارير قدمتها'), false)}
+          {reportCard(tx('تم'), done, tx('لسه مفيش تقارير مكتملة'), false)}
+        </div>
+      )}
+      {tab === 'chain' && canSeeChain && (
+        <>
       <Card>
         <SectionTitle
           title={tx('سلسلة التقارير')}
@@ -124,6 +242,8 @@ export default function ChainPage() {
         </div>
         {!users.length && <Empty text={tx('مفيش مستخدمين لسه')} />}
       </Card>
+        </>
+      )}
     </div>
   )
 }

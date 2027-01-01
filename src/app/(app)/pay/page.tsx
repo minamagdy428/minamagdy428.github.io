@@ -289,8 +289,8 @@ export default function PayPage() {
   if (!business) return <Empty text={tx('محتاج حساب شغال عشان تسجل معاملات')} icon="card" />
 
   // الشاشة دي مش من صلاحيات المستخدم: الناف بار بيخفيها، والحارس ده بيمنع الوصول بالرابط
-  if (!can('pos', branch?.id)) {
-    return <NoAccess what={'الشاشة دي محتاجة صلاحية الكاشير.'} />
+  if (!can('accounting', branch?.id)) {
+    return <NoAccess what={'ملك الدفع محتاج صلاحية «المحاسبي».'} />
   }
   return (
     <div className="space-y-4">

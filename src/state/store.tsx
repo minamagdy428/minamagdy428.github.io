@@ -25,7 +25,8 @@ import { migrateDeviceBranches, migrateProductBranchStock, migrateStockByBranch,
 import { PERMISSIONS } from '@/lib/types'
 import { emptySeed } from '@/lib/seed-base'
 import { expectedCashOf } from '@/lib/metrics'
-import { highestKnownNumber, reserveNumberBlock, bootstrapPull, commitPullCursor, capAuditLog, getTombstones, isRowPending, markDeleted, markLocalEdit, mergeLocalOnlyRows, pendingEditCount, purgeSecretFields, quarantineSummary, saveLastSync } from '@/lib/sync'
+import { clearUnsynced } from '@/lib/unsynced'
+import { highestKnownNumber, reserveNumberBlock, bootstrapPull, commitPullCursor, capAuditLog, getTombstones, isRowPending, markDeleted, markLocalEdit, mergeLocalOnlyRows, pendingEditCount, pendingEditsSummary, purgeSecretFields, quarantineSummary, saveLastSync } from '@/lib/sync'
 import { mergeDocs } from '@/lib/merge-docs'
 import { approverChain, totalsOfShift } from '@/lib/reports'
 import { branchScopeIds, can as canAccess, missingBranch } from '@/lib/access'
@@ -501,6 +502,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         )
         await kvSet(KEY, stored)
         localStorage.setItem(ROLE_MIG, '1')
+      }
+      // 497: «المحاسبي» بقت صلاحية مستقلة عن «التقارير» — أي حساب أو قالب كان
+      // بيفتح المحاسبي بصلاحية التقارير بياخدها هنا، وإلا الشاشة تتقفل عليه
+      // بعد التحديث من غير سبب مفهوم.
+      const ACC_MIG = 'mkp-accounting-perm-v1'
+      if (stored && !localStorage.getItem(ACC_MIG)) {
+        const addAcc = (perms: unknown): never[] | null => {
+          const list = (Array.isArray(perms) ? perms : []) as string[]
+          if (!list.includes('reports') || list.includes('accounting')) return null
+          return [...list, 'accounting'] as never[]
+        }
+        stored.users = (stored.users || []).map((u) => {
+          if (u.isPlatformOwner || u.role === 'owner') return u
+          const next = addAcc(u.permissions)
+          return next ? { ...u, permissions: next } : u
+        })
+        stored.rolePresets = (stored.rolePresets || []).map((r) => {
+          const next = addAcc(r.permissions)
+          return next ? { ...r, permissions: next } : r
+        })
+        await kvSet(KEY, stored)
+        localStorage.setItem(ACC_MIG, '1')
       }
       // 369: استحقاقات الموديولات بقت من تعريف الباقات — التوصيل لنمو، باي لاحترافية
       const PLAN_MIG = 'mkp-plan-modules-v2'
@@ -1216,15 +1239,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }))
       }
       const n = res.pushed + res.applied
+      // 494: الحالة بعد الدورة بتتحسب من الطابور الحقيقي — مش «صفر» على طول.
+      // الصفوف اللي فضلت معلّقة بتتسمى بالكيان، وسبب الرفض بيتقال.
+      const stillPending = pendingEditCount()
+      const dirty = pendingEditsSummary()
+      const refused = res.refused || []
+      const stuckText = dirty.map((d) => `${d.entity}: ${d.count}`).join(' · ')
+      const why = refused.length ? `${'كيانات فشل رفعها'}: ${refused.join(' · ')}` : ''
       setCloudState((c) => ({
         ...c,
         joinCode: getClaimCode(cloudKeyOf(business)),
-        status: pendingEditCount() ? 'pending' : 'ok',
+        status: stillPending ? 'pending' : 'ok',
         lastSync: new Date().toISOString(),
-        error: '',
+        error: stillPending
+          ? `${stillPending} ${'تعديل لسه معلّق على الجهاز بعد الرفع'} (${stuckText})${why ? ' — ' + why : ''}`
+          : '',
         synced: c.synced + n
       }))
-      setPendingCount(0)
+      setPendingCount(stillPending)
+      // 494: اللافتة «معلّق» بتتشال لما مفيش حاجة معلّقة فعلًا — قبل كده كانت
+      // بتفضل ظاهرة للأبد لو الدورة رجعت بخطأ مرة واحدة.
+      if (!stillPending) clearUnsynced()
       localStorage.setItem('mkp-last-sync', new Date().toISOString())
       // an approved shop with a menu goes live by itself, once
       if (business.approval === 'approved' && business.active !== false && business.site?.published === undefined) {

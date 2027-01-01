@@ -94,7 +94,7 @@ export default function OnlinePage() {
 
   // الشاشة دي مش من صلاحيات المستخدم: الناف بار بيخفيها، والحارس ده بيمنع الوصول بالرابط
   if (!can('products', branch?.id)) {
-    return <NoAccess what={'الشاشة دي محتاجة صلاحية المنتجات.'} />
+    return <NoAccess what={'ملك الأونلاين محتاج صلاحية «المنتجات والخدمات».'} />
   }
   return (
     <div className="space-y-3 max-w-[1100px]">

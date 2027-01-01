@@ -86,8 +86,8 @@ export default function AccountingPage() {
 
   if (!business) return null
   // من غير صلاحية التقارير: الشاشة مابتفتحش، والرسالة بتقول السبب
-  if (!can('reports', branch?.id)) {
-    return <NoAccess what={'المحاسبي محتاج صلاحية التقارير.'} />
+  if (!can('accounting', branch?.id)) {
+    return <NoAccess what={'ملك المحاسبي محتاج صلاحية «المحاسبي».'} />
   }
 
   const tabs: { k: Tab; label: string }[] = [

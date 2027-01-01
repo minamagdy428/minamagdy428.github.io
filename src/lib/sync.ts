@@ -649,6 +649,8 @@ export type PushResult = {
    * تفضل «بيرفع…» للأبد من غير سبب. دلوقتي بترجع بالاسم والسبب.
    */
   blocked?: { entity: string; id: string; reason: 'scope' | 'perm' }[]
+  /** 494: كيانات فشل رفعها في الدورة دي (اسم الكيان) — السبب بيتقال للمستخدم */
+  refused?: string[]
 }
 
 /**
@@ -963,16 +965,17 @@ export async function pushChanges(
   const committed: Record<string, Record<string, string>> = { ...snap }
   for (const entity of Object.keys(sent)) committed[entity] = sent[entity]
   setSnap(committed)
-  // 516: `lastPush` بيتكتب **بس** لو كل حاجة طلعت. قبل كده كان بيتقدّم حتى مع
-  // رفض 403، فالواجهة تقول «متزامن» والشغل على الجهاز.
-  if (!refused.length) setState({ ...getState(), lastPush: now, cloudKey })
+  // 494: الدورة خلصت — `lastPush` بيتكتب دايمًا. قبل كده كان بيتكتب بس لو كل
+  // حاجة طلعت، فصف واحد معلّق كان بيسيب `lastPush` فاضي للأبد والواجهة معلّقة
+  // على «بيرفع…». اللي ما اترفعش بيتقال في النتيجة (`refused`) وفي آخر مزامنة.
+  setState({ ...getState(), lastPush: now, cloudKey })
   // 399: أي رفض بيبان — مش الفواتير بس. رفض صامت = الجهاز فاكر نفسه متزامن وهو مش كده.
   if (firstError && refused.length) {
     const e = firstError as Error & { refused?: string[] }
     e.refused = refused
     throw e
   }
-  return { pushed: out.length - deleted, deleted, quarantined, foreign, blocked }
+  return { pushed: out.length - deleted, deleted, quarantined, foreign, blocked, refused }
 }
 
 export type PullResult = {
@@ -1079,6 +1082,17 @@ function writeDirty(d: Record<string, Record<string, string>>) {
 export function pendingEditCount(): number {
   const d = readDirty()
   return Object.values(d).reduce((n, rows) => n + Object.keys(rows || {}).length, 0)
+}
+
+/**
+ * 494: الصفوف اللي لسه معلّقة على الجهاز بالاسم — الرسالة بقت تقول أنهي كيان
+ * وأنهي صفوف، مش «فيه صفوف لسه مرفوعتش» من غير سبب.
+ */
+export function pendingEditsSummary(): { entity: string; count: number }[] {
+  const d = readDirty()
+  return Object.entries(d)
+    .map(([entity, rows]) => ({ entity, count: Object.keys(rows || {}).length }))
+    .filter((x) => x.count > 0)
 }
 
 export function markLocalEdit(entity: string, rowId: string) {
@@ -1688,8 +1702,14 @@ export async function reserveNumberBlock(
  *  510: المؤشر رقم rev من السيرفر، مش وقت جهاز. */
 export function commitPullCursor(rev: number) {
   const r = Math.floor(Number(rev) || 0)
-  if (!r) return
   const st = getState()
+  // 494: السحب حصل فعلًا — `lastPull` بيتكتب حتى لو السيرفر رجّع rev = 0
+  // (جهاز على حساب مفيهوش صفوف). قبل كده كان بيرجع من غير ما يكتب حاجة،
+  // فالشاشة تقول `lastPull: ""` كأن مفيش سحب حصل.
+  if (!r) {
+    if (!st.lastPull) setState({ ...st, lastPull: new Date().toISOString() })
+    return
+  }
   if (Number(st.lastRev) >= r) return
   setState({ ...st, lastRev: r, lastPull: new Date().toISOString() })
 }

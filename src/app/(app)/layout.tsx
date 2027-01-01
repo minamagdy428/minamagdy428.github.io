@@ -39,8 +39,8 @@ const NAV: { href: string; label: string; key: string; icon: string; perm?: stri
   { href: '/customers', label: 'العملاء', key: 'nav.customers', icon: 'users', perm: 'customers', sec: 'pos' },
   { href: '/qr', label: 'منيو QR', key: 'nav.qr', icon: 'qr', perm: 'products', sec: 'online' },
   { href: '/marketing', label: 'التسويق والولاء', key: 'nav.marketing', icon: 'spark', perm: 'marketing', sec: 'pos' },
-  { href: '/accounting', label: 'ملك المحاسبي', key: 'nav.accounting', icon: 'chart', perm: 'reports', sec: 'acc' },
-  { href: '/pay', label: 'ملك الدفع', key: 'nav.pay', icon: 'card', perm: 'pos', sec: 'acc' },
+  { href: '/accounting', label: 'ملك المحاسبي', key: 'nav.accounting', icon: 'chart', perm: 'accounting', sec: 'acc' },
+  { href: '/pay', label: 'ملك الدفع', key: 'nav.pay', icon: 'card', perm: 'accounting', sec: 'acc' },
   { href: '/hr', label: 'الموارد البشرية', key: 'nav.hr', icon: 'users', perm: 'staff', sec: 'acc' },
   { href: '/online', label: 'ملك الأونلاين', key: 'nav.online', icon: 'store', perm: 'products', sec: 'online' },
   { href: '/learn', label: 'ملك التعليم', key: 'nav.learn', icon: 'spark', sec: 'all' },
@@ -108,7 +108,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
     '/memberships': 'memberships', '/sessions': 'sessions', '/products': 'products',
     '/inventory': 'inventory', '/customers': 'customers', '/marketing': 'marketing',
     '/reports': 'reports', '/staff': 'staff', '/settings': 'settings', '/qr': 'products',
-    '/accounting': 'reports', '/hr': 'reports', '/pay': 'pos', '/audit': 'settings', '/online': 'settings',
+    '/accounting': 'accounting', '/hr': 'accounting', '/pay': 'accounting', '/audit': 'settings', '/online': 'products',
     '/backup': 'settings'
   }
   // 369/361: أي موديول غير مستحق في باقة الحساب بيتقفل بعلامة قفل وشاشة ترقية
@@ -121,7 +121,7 @@ const MODULE_OF: Record<string, string> = {
 }
 
 const NEED_LABEL: Record<string, string> = {
-    pos: 'شاشة الكاشير', tables: 'الطاولات والحجوزات', appointments: 'المواعيد', memberships: 'الاشتراكات',
+    pos: 'شاشة الكاشير', accounting: 'المحاسبي', tables: 'الطاولات والحجوزات', appointments: 'المواعيد', memberships: 'الاشتراكات',
     sessions: 'الجلسات بالوقت', products: 'المنتجات والخدمات', inventory: 'المخزون', customers: 'العملاء',
     marketing: 'التسويق والولاء', reports: 'التقارير', staff: 'الموظفين', settings: 'الإعدادات'
   }

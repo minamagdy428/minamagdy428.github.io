@@ -186,6 +186,9 @@ export interface CheckoutInput {
   resumeId?: string
   /** 448: رقم اتخصّص ذرّيًا قبل البيع — الطباعة لازم تطابق اللي اتحفظ */
   numberOverride?: number
+  /** 463: خصم فوق الحد لازم اعتماد مدير + سبب */
+  discountApprovedBy?: string
+  discountReason?: string
 }
 
 interface Ctx {
@@ -3230,6 +3233,8 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       discount,
       discountType: effDiscountType,
       discountValue: effDiscountValue,
+      discountReason: input.discountReason,
+      discountApprovedBy: input.discountApprovedBy,
       couponCode: input.couponCode,
       tax,
       tip: input.tip,
@@ -3405,6 +3410,15 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       pointsTxns: [...pointsRows, ...(data.pointsTxns || [])]
     })
 
+    // 463: خصم فوق الحد بيتسجل بالسبب ومين وافق — ومين اللي خصم
+    if (discount > 0) {
+      const pctOfSub = subtotal > 0 ? Math.round((discount / subtotal) * 1000) / 10 : 0
+      audit(
+        'خصم على فاتورة',
+        '#' + sale.number,
+        `${discount.toFixed(2)} (${pctOfSub}%)${input.discountReason ? ' · ' + input.discountReason : ''}${input.discountApprovedBy ? ' · اعتماد: ' + input.discountApprovedBy : ''}`
+      )
+    }
     // 464: البيعة لازم تبان في سجل العمليات — مين باع، بكام، بأنهي طريقة، على أي فرع
     if (sale.status === 'paid' || sale.status === 'partial') {
       const payLabel = (sale.payments || []).map((x) => `${x.method} ${Number(x.amount || 0).toFixed(2)}`).join(' + ')
@@ -3732,6 +3746,8 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       staffId: user.id,
       staffName: user.name,
       openedAt: new Date().toISOString(),
+      openedBy: user.id,
+      openedByName: user.name,
       openingCash,
       note,
       status: 'open'
@@ -3743,13 +3759,26 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
   const closeShift: Ctx['closeShift'] = (closingCash, note) => {
     const shift = currentShift()
     if (!shift) return
+    // 470: الكاشير يقفل ورديته هو بس — وردية حد تاني مش بتتقفل من حسابه
+    const owner = user?.isPlatformOwner || user?.role === 'owner' || user?.role === 'manager'
+    if (shift.staffId && user && shift.staffId !== user.id && !owner) throw new Error('الوردية دي مفتوحة على اسم موظف تاني — ماليهاش تقفيل من حسابك')
     // 362: نفس دالة المتوقع اللي الديالوج بيعرضها — ممنوع رقمين مختلفين لنفس الوردية
     const expected = expectedCashOf(shift, data.sales)
     persist({
       ...data,
       shifts: data.shifts.map((s) =>
         s.id === shift.id
-          ? { ...s, closedAt: new Date().toISOString(), closingCash, expectedCash: Math.round(expected * 100) / 100, difference: Math.round((closingCash - expected) * 100) / 100, note: note || s.note, status: 'closed' }
+          ? {
+              ...s,
+              closedAt: new Date().toISOString(),
+              closedBy: user?.id,
+              closedByName: user?.name,
+              closingCash,
+              expectedCash: Math.round(expected * 100) / 100,
+              difference: Math.round((closingCash - expected) * 100) / 100,
+              note: note || s.note,
+              status: 'closed'
+            }
           : s
       )
     })

@@ -1114,6 +1114,34 @@ export default function SettingsPage() {
                     }}
                   />
                 </Field>
+              <Field label={tx('حد اعتماد الخصم — نسبة %')}>
+                <input
+                  className="input tabular-nums"
+                  dir="ltr"
+                  inputMode="decimal"
+                  value={String(business.discountApprovalPct ?? 20)}
+                  onChange={(e) => update('businesses', business.id, { discountApprovalPct: Number(e.target.value) || 0 } as never)}
+                />
+              </Field>
+              <Field label={tx('حد اعتماد الخصم — مبلغ')}>
+                <input
+                  className="input tabular-nums"
+                  dir="ltr"
+                  inputMode="decimal"
+                  value={String(business.discountApprovalAmount ?? 50)}
+                  onChange={(e) => update('businesses', business.id, { discountApprovalAmount: Number(e.target.value) || 0 } as never)}
+                />
+              </Field>
+              <Field label={tx('السماح بالبيع من غير وردية مفتوحة')}>
+                <select
+                  className="input"
+                  value={business.allowSaleWithoutShift ? '1' : '0'}
+                  onChange={(e) => update('businesses', business.id, { allowSaleWithoutShift: e.target.value === '1' } as never)}
+                >
+                  <option value="0">{tx('لأ — لازم وردية')}</option>
+                  <option value="1">{tx('نعم — مسموح')}</option>
+                </select>
+              </Field>
                 <Field label={tx('اسم البائع بالإنجليزي')}>
                   <input
                     className="input"

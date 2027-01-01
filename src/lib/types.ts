@@ -385,6 +385,9 @@ export interface Business {
   createdAt: string
   /** 469: إعداد صريح من المالك — السماح بالبيع من غير وردية مفتوحة (افتراضي: ممنوع) */
   allowSaleWithoutShift?: boolean
+  /** 463: حد الموافقة على الخصم — نسبة من الإجمالي ومبلغ (افتراضي 20% / 50) */
+  discountApprovalPct?: number
+  discountApprovalAmount?: number
 }
 
 export interface Brand {
@@ -862,6 +865,11 @@ export interface Shift {
   branchId?: ID
   staffId: ID
   staffName: string
+  /** 470: مين فتح ومين قفل — على صف الوردية نفسه مش على السجل بس */
+  openedBy?: ID
+  openedByName?: string
+  closedBy?: ID
+  closedByName?: string
   openedAt: string
   closedAt?: string
   openingCash: number

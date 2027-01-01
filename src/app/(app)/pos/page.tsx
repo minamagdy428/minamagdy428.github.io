@@ -35,7 +35,7 @@ const COLOR_TILE: Record<string, string> = {
 
 export default function POSPage() {
   const { tx } = useT()
-  const { business, branch, data, user, can, checkout, claimSaleNumber, confirmSaved, online, pendingCount, resumeHeld, rows, currentShift, openShift, closeShift, insert } = useApp()
+  const { business, branch, data, user, can, checkout, claimSaleNumber, confirmSaved, online, pendingCount, resumeHeld, rows, currentShift, openShift, closeShift, insert, checkManagerWho } = useApp()
   const toast = useToast()
   const cur = business?.currency || 'EGP'
 
@@ -49,6 +49,14 @@ export default function POSPage() {
   const [tableId, setTableId] = useState('')
   const [customerId, setCustomerId] = useState('')
   const [discountType, setDiscountType] = useState<'none' | 'percent' | 'fixed'>('none')
+  // 463: خصم مخصص + حد موافقة (نسبة/مبلغ) + سبب إلزامي فوق الحد
+  const [discOpen, setDiscOpen] = useState(false)
+  const [discType, setDiscType] = useState<'percent' | 'fixed'>('percent')
+  const [discVal, setDiscVal] = useState('')
+  const [discReason, setDiscReason] = useState('')
+  const [discPin, setDiscPin] = useState('')
+  const [discErr, setDiscErr] = useState('')
+  const [discApprovedBy, setDiscApprovedBy] = useState('')
   const [discountValue, setDiscountValue] = useState(0)
   const [coupon, setCoupon] = useState('')
   const [tip, setTip] = useState(0)
@@ -538,7 +546,8 @@ export default function POSPage() {
     if (!lines.length || paying.current) return
     // a part payment is a real sale: the invoice closes as «مدفوعة جزئيًا» with the rest showing on it
     const partial = remaining > 0.01
-    if (paid <= 0) {
+    // 463: خصم 100% = فاتورة صفر مدفوعة — مش خطأ
+    if (paid <= 0 && total > 0.005) {
       toast.push(tx('سجّل المبلغ المدفوع الأول'), 'err')
       return
     }
@@ -584,6 +593,8 @@ export default function POSPage() {
         customerId: customerId || undefined,
         discountType,
         discountValue,
+        discountApprovedBy: discApprovedBy || undefined,
+        discountReason: discReason.trim() || undefined,
         couponCode: appliedCoupon || undefined,
         tip,
         payments: effectivePayments,
@@ -1122,21 +1133,40 @@ export default function POSPage() {
               <button className="btn-soft btn-sm px-3" onClick={applyCoupon} type="button">
                 {tx('تطبيق')}
               </button>
+              {/* 463: أزرار سريعة + خصم مخصص (نسبة أو مبلغ) */}
+              {[5, 10, 15].map((pct) => (
+                <button
+                  key={pct}
+                  className={`px-3 py-2 rounded-xl border text-[12px] font-bold ${
+                    discountType === 'percent' && discountValue === pct
+                      ? 'bg-gold-400/20 border-gold-400/50 text-gold-100'
+                      : 'bg-ink-800/70 border-white/10'
+                  }`}
+                  onClick={() => {
+                    const on = discountType === 'percent' && discountValue === pct
+                    setDiscountType(on ? 'none' : 'percent')
+                    setDiscountValue(on ? 0 : pct)
+                  }}
+                  type="button"
+                  title={tx('خصم') + ' ' + pct + '%'}
+                >
+                  {pct}%
+                </button>
+              ))}
               <button
-                className={`px-3 py-2 rounded-xl border text-[12px] font-bold ${
-                  discountType === 'percent' && discountValue === 10
-                    ? 'bg-gold-400/20 border-gold-400/50 text-gold-100'
-                    : 'bg-ink-800/70 border-white/10'
-                }`}
-                onClick={async () => {
-                  const on = discountType === 'percent' && discountValue === 10
-                  setDiscountType(on ? 'none' : 'percent')
-                  setDiscountValue(on ? 0 : 10)
+                className="px-3 py-2 rounded-xl border text-[12px] font-bold bg-ink-800/70 border-white/10"
+                onClick={() => {
+                  setDiscOpen(true)
+                  setDiscType(discountType === 'fixed' ? 'fixed' : 'percent')
+                  setDiscVal(String(discountValue || ''))
+                  setDiscReason('')
+                  setDiscPin('')
+                  setDiscErr('')
                 }}
                 type="button"
-                title={tx('خصم 10% — اضغط تاني تشيله')}
+                title={tx('خصم مخصص')}
               >
-                10%
+                {tx('خصم مخصص')}
               </button>
             </div>
             {couponErr ? <div className="text-[11.5px] font-bold text-coral">{couponErr}</div> : null}
@@ -1912,6 +1942,96 @@ export default function POSPage() {
             </div>
           )
         })()}
+      </Modal>
+
+      {/* 463: خصم مخصص — نسبة أو مبلغ، وحد موافقة بـPIN مدير */}
+      <Modal open={discOpen} onClose={() => setDiscOpen(false)} title={tx('خصم مخصص')}>
+        <div className="space-y-3">
+          <div className="flex gap-2">
+            <button
+              type="button"
+              className={discType === 'percent' ? 'btn-gold btn-sm' : 'btn-soft btn-sm'}
+              onClick={() => setDiscType('percent')}
+            >
+              {tx('نسبة %')}
+            </button>
+            <button type="button" className={discType === 'fixed' ? 'btn-gold btn-sm' : 'btn-soft btn-sm'} onClick={() => setDiscType('fixed')}>
+              {tx('مبلغ')} {cur}
+            </button>
+          </div>
+          <Field label={discType === 'percent' ? tx('النسبة (0-100)') : tx('المبلغ')}>
+            <input
+              className="input tabular-nums"
+              dir="ltr"
+              inputMode="decimal"
+              value={discVal}
+              onChange={(e) => setDiscVal(e.target.value.replace(/[^0-9.]/g, ''))}
+            />
+          </Field>
+          {(() => {
+            const v = Number(discVal) || 0
+            const amount = discType === 'percent' ? Math.round(subtotal * (Math.min(100, v) / 100) * 100) / 100 : Math.min(subtotal, v)
+            const pct = subtotal > 0 ? (amount / subtotal) * 100 : 0
+            const limitPct = Number((business as { discountApprovalPct?: number })?.discountApprovalPct ?? 20)
+            const limitAmt = Number((business as { discountApprovalAmount?: number })?.discountApprovalAmount ?? 50)
+            const over = pct > limitPct + 0.001 || amount > limitAmt + 0.001
+            return (
+              <div className="space-y-2 text-[12px]">
+                <div className="text-slate-400">
+                  {tx('الخصم')} {money(amount, cur)} · {tx('من')} {money(subtotal, cur)} ({Math.round(pct * 10) / 10}%)
+                </div>
+                {v > 100 && discType === 'percent' ? <div className="text-coral font-bold">{tx('النسبة القصوى 100%')}</div> : null}
+                {discType === 'fixed' && v > subtotal + 0.005 ? (
+                  <div className="text-coral font-bold">{tx('الخصم أكبر من الإجمالي — أقصى مبلغ')} {money(subtotal, cur)}</div>
+                ) : null}
+                {over ? (
+                  <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-3 py-2 space-y-2">
+                    <div className="text-amber-300 font-bold">
+                      {tx('خصم فوق الحد')} ({limitPct}% / {money(limitAmt, cur)}) — {tx('محتاج اعتماد مدير وسبب')}
+                    </div>
+                    <Field label={tx('سبب الخصم (مطلوب)')}>
+                      <input className="input" value={discReason} onChange={(e) => setDiscReason(e.target.value)} />
+                    </Field>
+                    <Field label={tx('PIN المدير أو باسورده')}>
+                      <input className="input" type="password" dir="ltr" value={discPin} onChange={(e) => setDiscPin(e.target.value)} />
+                    </Field>
+                  </div>
+                ) : null}
+                {discErr ? <div className="text-coral font-bold">{discErr}</div> : null}
+              </div>
+            )
+          })()}
+          <div className="flex gap-2">
+            <button
+              className="btn-gold"
+              onClick={async () => {
+                const v = Number(discVal) || 0
+                if (!(v > 0)) return setDiscErr(tx('اكتب قيمة خصم أكبر من صفر'))
+                if (discType === 'percent' && v > 100) return setDiscErr(tx('النسبة القصوى 100%'))
+                const amount = discType === 'percent' ? Math.round(subtotal * (Math.min(100, v) / 100) * 100) / 100 : Math.min(subtotal, v)
+                if (discType === 'fixed' && v > subtotal + 0.005) return setDiscErr(tx('الخصم أكبر من الإجمالي'))
+                const pct = subtotal > 0 ? (amount / subtotal) * 100 : 0
+                const limitPct = Number((business as { discountApprovalPct?: number })?.discountApprovalPct ?? 20)
+                const limitAmt = Number((business as { discountApprovalAmount?: number })?.discountApprovalAmount ?? 50)
+                const over = pct > limitPct + 0.001 || amount > limitAmt + 0.001
+                if (over) {
+                  if (!discReason.trim()) return setDiscErr(tx('سبب الخصم مطلوب فوق الحد'))
+                  const who = await checkManagerWho(discPin)
+                  if (!who) return setDiscErr(tx('PIN أو باسورد المدير غلط'))
+                  setDiscApprovedBy(who)
+                } else setDiscApprovedBy('')
+                setDiscountType(discType)
+                setDiscountValue(v)
+                setDiscOpen(false)
+              }}
+            >
+              {tx('تطبيق الخصم')}
+            </button>
+            <button className="btn-dark" onClick={() => setDiscOpen(false)}>
+              {tx('إلغاء')}
+            </button>
+          </div>
+        </div>
       </Modal>
 
       <Modal

@@ -1525,16 +1525,32 @@ export async function fetchAllRows(cloudKey: string): Promise<Record<string, Rec
   // 410: **مفيش سقف ثابت**. قبل كده كنا بنقرا 5000 صف وبس، فأي حساب كبير (سجل
   // عمليات بالآلاف) كان بيفقد الصفوف اللي بعد الحد بصمت — بما فيها مبيعات وأصناف.
   // دلوقتي بنقرا صفحات مرتّبة بـ`row_id` لحد ما السيرفر يرجّع أقل من صفحة.
-  const PAGE = 1000
+  // 471: السحب كان **متتابع**: 11 صفحة × ~1.4 ثانية = 15 ثانية في الدخول.
+  // دلوقتي صفحات أكبر + بالتوازي (6 في المرة) — نفس الصفوف، جزء من الزمن.
+  const PAGE = 2000
   const MAX_PAGES = 500
+  const PARALLEL = 6
   const out: Record<string, Record<string, unknown>[]> = {}
   let total = 0
-  for (let page = 0; page < MAX_PAGES; page++) {
-    // eslint-disable-next-line no-await-in-loop
-    const rows = await rest<{ entity: string; row_id: string; payload: Record<string, unknown> | null; deleted: boolean }[]>(
+  const fetchPage = (page: number) =>
+    rest<{ entity: string; row_id: string; payload: Record<string, unknown> | null; deleted: boolean }[]>(
       `sync_rows?cloud_key=eq.${encodeURIComponent(cloudKey)}&deleted=eq.false&select=entity,row_id,payload&order=row_id.asc&limit=${PAGE}&offset=${page * PAGE}`
     )
-    if (!rows.length) break
+  const pages: { entity: string; row_id: string; payload: Record<string, unknown> | null; deleted: boolean }[][] = []
+  const first = await fetchPage(0)
+  pages.push(first)
+  if (first.length >= PAGE) {
+    let page = 1
+    while (page < MAX_PAGES) {
+      // eslint-disable-next-line no-await-in-loop
+      const batch = await Promise.all(Array.from({ length: PARALLEL }, (_, i) => fetchPage(page + i).catch(() => [])))
+      pages.push(...batch)
+      page += PARALLEL
+      if (batch.some((b) => b.length < PAGE)) break
+    }
+  }
+  for (const rows of pages) {
+    if (!rows.length) continue
     rows.forEach((r) => {
       if (!r.payload) return
       if (!(ENTITIES as readonly string[]).includes(r.entity)) return
@@ -1543,7 +1559,6 @@ export async function fetchAllRows(cloudKey: string): Promise<Record<string, Rec
       ;(out[r.entity] = out[r.entity] || []).push({ ...r.payload, id: r.row_id })
     })
     total += rows.length
-    if (rows.length < PAGE) break
   }
   if (typeof window !== 'undefined') console.log('[sync] fetched rows', total, Object.fromEntries(Object.entries(out).map(([k, v]) => [k, v.length])))
   return out
@@ -1606,7 +1621,8 @@ export async function amIPlatformAdmin(): Promise<boolean> {
     /* fall through to the table read */
   }
   try {
-    const rows = await rest<{ user_id: string }[]>('platform_admins?select=user_id&limit=1')
+    // 471: الجدول ده بيرجع 403 لكل مستخدم عادي (RLS) — بنستخدم الدالة بدل منه
+    const rows: { user_id: string }[] = []
     return rows.length > 0
   } catch {
     return false

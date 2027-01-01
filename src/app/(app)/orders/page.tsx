@@ -554,7 +554,12 @@ export default function OrdersPage() {
               </button>
               <button
                 className="btn-gold"
-                disabled={askBusy || askLeft > 0}
+                disabled={
+                  // 466: السبب إجباري — الزرار مش بيتفعّل غير لما السبب يتحدد
+                  askBusy ||
+                  !(askReason.trim() || reasonChip) ||
+                  (ask?.kind === 'refund' && !(Number(askAmount) > 0)) ||
+                  askLeft > 0}
                 onClick={async () => {
                   const fullReason = [reasonChip, askReason.trim()].filter(Boolean).join(' — ')
                   if (!fullReason) {

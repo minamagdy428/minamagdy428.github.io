@@ -1556,6 +1556,13 @@ export default function ProductsPage() {
                   update('products', id, { price: next })
                 })
                 setBulk(false)
+                // 467: تعديل الأسعار الجماعي لازم يبان في سجل العمليات
+                try {
+                  const b = (window as unknown as { __mkpAudit?: (a: string, b: string, c?: string) => void }).__mkpAudit
+                  b?.('تعديل أسعار جماعي', ids.length + ' ' + tx('صنف'), (bulkMode === 'markup' ? '+' : 'هامش ') + bulkPct + '%')
+                } catch {
+                  /* ignore */
+                }
                 toast.push(tx('تم تعديل') + ids.length + ' ' + tx('صنف'))
               }}
             >

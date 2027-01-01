@@ -758,6 +758,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
+  // 467: الشاشات تقدر تسجل عملية في السجل من غير ما تكرر منطق الـaudit
+  useEffect(() => {
+    ;(window as unknown as { __mkpAudit?: (a: string, b: string, c?: string) => void }).__mkpAudit = audit
+  }, [])
+
   const user = useMemo(() => data.users.find((u) => u.id === userId) || null, [data.users, userId])
   const businesses = useMemo(() => {
     if (!user) return []
@@ -1410,6 +1415,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         lastSync: new Date().toISOString(),
         synced: 0
       }))
+      audit('تسجيل دخول', clean)
       return { ok: true }
     } catch (e) {
       return { ok: false, error: String((e as Error)?.message || e).slice(0, 120) }
@@ -1528,7 +1534,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         } catch (e) {
           r = { ok: false, error: 'مش قادر أوصل للسحابة — جرّب تاني: ' + String((e as Error)?.message || e).slice(0, 60) }
         }
-        if (r.ok) return { ok: true }
+        if (r.ok) {
+          audit('تسجيل دخول', email)
+          return { ok: true }
+        }
         if (r.choices) return { ok: false, error: 'choose-business', choices: r.choices } as never
         // حساب اتعمل من لوحة المنصة مالوش مستخدم Supabase: السيرفر بيتحقق
         // من الباسورد وبيجيب الصفوف، وبعدها نعيد المحاولة محليًا

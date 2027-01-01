@@ -32,6 +32,7 @@ const NAV: { href: string; label: string; key: string; icon: string; perm?: stri
   { href: '/appointments', label: 'المواعيد', key: 'nav.appointments', icon: 'calendar', perm: 'appointments', module: 'appointments', sec: 'pos' },
   { href: '/memberships', label: 'الاشتراكات', key: 'nav.memberships', icon: 'users', perm: 'memberships', module: 'memberships', sec: 'pos' },
   { href: '/sessions', label: 'الجلسات بالوقت', key: 'nav.sessions', icon: 'clock', perm: 'sessions', module: 'sessions', sec: 'pos' },
+  { href: '/shifts', label: 'الورديات', key: 'nav.shifts', icon: 'clock', perm: 'pos', sec: 'pos' },
   { href: '/products', label: 'المنتجات والخدمات', key: 'nav.products', icon: 'box', perm: 'products', sec: 'pos' },
   { href: '/inventory', label: 'المخزون', key: 'nav.inventory', icon: 'layers', perm: 'inventory', sec: 'pos' },
   { href: '/customers', label: 'العملاء', key: 'nav.customers', icon: 'users', perm: 'customers', sec: 'pos' },

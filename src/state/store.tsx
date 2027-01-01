@@ -2826,9 +2826,12 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     // 442: سلسلة كل فرع لوحدها — الفاتورة اللي مالهاش فرع تتحسب على الفرع
     // الرئيسي (أول فرع) بس، مش على كل الفروع
     const mainBranchId = live.branches.find((b) => b.businessId === business?.id)?.id
+    // 442: سلسلة الفرع = أرقامه **جوه نطاقه** (من invoiceStart لحد +999).
+    // الأرقام القديمة اللي اتحطت غلط في سلسلة تانية ماينفعش تسحب سلسلة الفرع.
     const nums = live.sales
       .filter((s) => s.businessId === business?.id && (s.branchId || mainBranchId) === bid)
       .map((s) => Number(s.number) || 0)
+      .filter((n) => n >= start && n < start + 1000)
     const maxLocal = nums.length ? Math.max(...nums, start - 1) : start - 1
     let counter = 0
     try {

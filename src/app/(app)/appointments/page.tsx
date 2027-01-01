@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useApp } from '@/state/store'
+import { kvDel, kvGet, kvSet } from '@/lib/db'
 import { useT } from '@/i18n/useT'
 import { shortDayName } from '@/lib/utils'
 import { printBooking, printReport } from '@/lib/print'
@@ -35,10 +36,9 @@ export default function AppointmentsPage() {
   // اتعملها remount (تغيير فرع/إعادة تحميل) البيانات ترجع زي ما هي
   const DRAFT_KEY = 'mkp-appt-draft'
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(DRAFT_KEY) || sessionStorage.getItem(DRAFT_KEY)
-      if (!raw) return
-      const d = JSON.parse(raw) as { serviceIds?: string[]; staffId?: string; chairNo?: number; start?: string; name?: string; phone?: string; note?: string }
+    type Draft = { serviceIds?: string[]; staffId?: string; chairNo?: number; start?: string; name?: string; phone?: string; note?: string }
+    const apply = (d: Draft | null) => {
+      if (!d) return
       if (d.serviceIds?.length) setServiceIds(d.serviceIds)
       if (d.staffId) setStaffId(d.staffId)
       if (d.chairNo) setChairNo(d.chairNo)
@@ -46,24 +46,46 @@ export default function AppointmentsPage() {
       if (d.name) setName(d.name)
       if (d.phone) setPhone(d.phone)
       if (d.note) setNote(d.note)
-    } catch {
-      /* ignore */
     }
+    let local: Draft | null = null
+    try {
+      const raw = localStorage.getItem(DRAFT_KEY) || sessionStorage.getItem(DRAFT_KEY)
+      if (raw) local = JSON.parse(raw) as Draft
+    } catch {
+      local = null
+    }
+    if (local) {
+      apply(local)
+      return
+    }
+    void kvGet<Draft>(DRAFT_KEY).then((d) => apply(d || null))
   }, [])
   useEffect(() => {
-    try {
-      const empty = !serviceIds.length && !name && !phone && !start
-      const payload = JSON.stringify({ serviceIds, staffId, chairNo, start, name, phone, note })
-      if (empty) {
+    const draft = { serviceIds, staffId, chairNo, start, name, phone, note }
+    const empty = !serviceIds.length && !name && !phone && !start
+    // 428: بنكتب في التلاتة (IndexedDB + localStorage + sessionStorage) —
+    // لو واحدة اتقفلت أو امتلت، المسودة بتفضل موجودة في اللي بعدها
+    if (empty) {
+      try {
         localStorage.removeItem(DRAFT_KEY)
         sessionStorage.removeItem(DRAFT_KEY)
-      } else {
-        localStorage.setItem(DRAFT_KEY, payload)
-        sessionStorage.setItem(DRAFT_KEY, payload)
+      } catch {
+        /* ignore */
       }
+      void kvDel(DRAFT_KEY)
+      return
+    }
+    try {
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(draft))
     } catch {
       /* ignore */
     }
+    try {
+      sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft))
+    } catch {
+      /* ignore */
+    }
+    void kvSet(DRAFT_KEY, draft)
   }, [serviceIds, staffId, chairNo, start, name, phone, note])
 
   // 428: الخدمات بتتشال من الأصناف اللي نوعها «خدمة» — والصفوف القديمة اللي

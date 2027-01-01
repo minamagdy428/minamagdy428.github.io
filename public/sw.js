@@ -1,6 +1,6 @@
 /* Mina King POS service worker — app shell cache + offline navigation fallback */
 // the build stamp changes on every deploy, so the browser always installs the new worker
-const BUILD = '1798768365083'
+const BUILD = '1798768809785'
 const VERSION = 'mkp-' + BUILD
 const SHELL = ['/', '/dashboard', '/pos', '/orders', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png']
 

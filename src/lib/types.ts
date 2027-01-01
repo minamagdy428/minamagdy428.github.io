@@ -282,6 +282,8 @@ export interface PointsTxn {
 export interface Business {
   id: ID
   accountNumber: string
+  /** 455: وقت ترحيل ترقيم الفواتير — بيتزامن، فمايتكررش على جهاز تاني */
+  renumberedAt?: string
   name: string
   type: BusinessType
   slug: string

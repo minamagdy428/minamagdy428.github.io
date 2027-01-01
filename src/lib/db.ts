@@ -227,6 +227,71 @@ export async function kvClaimNumber(key: string, floor: number): Promise<number>
   }
 }
 
+/** 455: رقم الفاتورة بيتخصّص **جوه معاملة واحدة** بتقرا المستند نفسه (مش حالة
+ *  React) وتحسب أعلى رقم في النشاط — فالرقم اللي بيتحفظ هو اللي بيتطبع، ومفيش
+ *  تبويب/جهاز ياخد رقم مستخدم، ومفيش إعادة ترقيم بعد كده. */
+export async function kvClaimSaleNumber(docKey: string, counterKey: string, businessId: string): Promise<number> {
+  const maxOf = (doc: unknown): number => {
+    const rows = (doc as { sales?: { businessId?: string; number?: number }[] } | null)?.sales || []
+    return rows.reduce((m, x) => (x && x.businessId === businessId ? Math.max(m, Number(x.number) || 0) : m), 0)
+  }
+  if (!idbAvailable()) {
+    let cur = 0
+    let doc: unknown = null
+    try {
+      cur = Number(localStorage.getItem(LS + counterKey)) || 0
+      const raw = localStorage.getItem(LS + docKey)
+      doc = raw ? JSON.parse(raw) : null
+    } catch {
+      cur = 0
+    }
+    const n = Math.max(cur, maxOf(doc)) + 1
+    try {
+      lsSet(LS + counterKey, String(n))
+    } catch {
+      /* ignore */
+    }
+    return n
+  }
+  try {
+    const db = await openDB()
+    return await new Promise<number>((resolve) => {
+      const t = db.transaction(KV, 'readwrite')
+      const store = t.objectStore(KV)
+      let claimed = 1
+      let pending = 2
+      const done = () => {
+        pending -= 1
+        if (pending === 0) resolve(claimed)
+      }
+      const gDoc = store.get(docKey)
+      const gCnt = store.get(counterKey)
+      let docMax = 0
+      let counter = 0
+      let read = 0
+      const compute = () => {
+        read += 1
+        if (read < 2) return
+        claimed = Math.max(counter, docMax) + 1
+        store.put(claimed, counterKey)
+      }
+      gDoc.onsuccess = () => {
+        docMax = maxOf(gDoc.result)
+        compute()
+      }
+      gCnt.onsuccess = () => {
+        counter = Number(gCnt.result) || 0
+        compute()
+      }
+      t.oncomplete = () => resolve(claimed)
+      t.onerror = () => done()
+      t.onabort = () => done()
+    })
+  } catch {
+    return 1
+  }
+}
+
 export async function kvDel(key: string): Promise<void> {
   if (!idbAvailable()) {
     lsDel(LS + key)

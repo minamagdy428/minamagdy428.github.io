@@ -29,7 +29,7 @@ import { checkPassword } from '@/lib/password'
 import { buildReceipt, etaConfigured, etaDrain, etaEnqueue, etaNextNumber, etaPrevUuid } from '@/lib/eta'
 import { hashPassword, isHashed, needsHashing, verifyPassword } from '@/lib/passwords'
 import { DEMO_DATA_KEY, exitDemo, isDemo } from '@/lib/demo-mode'
-import { kvClaimNumber, kvGet, kvMergeSet, kvSet, outboxAdd, outboxDelete, outboxList } from '@/lib/db'
+import { kvClaimNumber, kvClaimSaleNumber, kvGet, kvMergeSet, kvSet, outboxAdd, outboxDelete, outboxList } from '@/lib/db'
 import { addDays, dateKey, hhmmToMinutes, minutesToHHMM, setDateLocale, sum, timeKey, uid } from '@/lib/utils'
 import { defaultWeekHours, isSlotFree, servicesDuration, servicesPrice } from '@/lib/booking'
 import { cartTotals, taxModeOf } from '@/lib/cart'
@@ -888,7 +888,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const msg = rlsNow
         ? 'بيتم تجهيز صلاحيات الحساب على السيرفر — الفواتير والتعديلات محفوظة على الجهاز وهتترفع لوحدها خلال ثواني.'
         : refused.length
-          ? 'اترفع كل حاجة ما عدا: ' + refused.join('، ') + ' — مش مسموح لك بيها. الباقي (ومنها الفواتير) محفوظ على الجهاز وهيتزامن لوحده.'
+          ? // 454: «مش مسموح لك بـsales» كانت بتطلع للمالك وهو مش عارف يعمل إيه،
+            // وبعد 30 ثانية كل الصفوف كانت مرفوعة فعلًا. الرفض المؤقت بيتصلح
+            // بإعادة المحاولة، فالرسالة بقت مطمنة وصادقة ومابتنكرش إن فيه تأخير.
+            'فيه صفوف لسه بتتزامن — محفوظة على الجهاز وهتترفع لوحدها خلال ثواني.'
           : friendlyCloudError(raw, err?.status)
       setCloudState((c) => ({ ...c, status: raw === 'signed-out' ? 'signed-out' : 'error', error: msg }))
       // 388: إعادة محاولة لوحدها بـbackoff (5s → 10 → 20 → 40 → 60 بحد أقصى)
@@ -2696,6 +2699,12 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
   useEffect(() => {
     if (dedupeDone.current || !data.sales.length || !business) return
     dedupeDone.current = true
+    // 455: الرقم بيتقفل عند الحفظ. إعادة الترقيم كانت بتشتغل مع كل تحميل/مزامنة
+    // فتغيّر أرقام إيصالات مطبوعة (٦ من ٧ في الجولة). بقت **مرة واحدة لكل نشاط**
+    // وبعلامة محفوظة، وبعد كده مفيش أي إعادة ترقيم تلقائي.
+    // العلامة محفوظة **على صف النشاط** (بتتزامن) مش على الجهاز — ترحيل اتعمل على
+    // جهاز مايتكررش على جهاز تاني لنفس النشاط.
+    if ((business as { renumberedAt?: string }).renumberedAt) return
     const live = dataRef.current
     const seen = new Set<number>()
     let max = live.sales.reduce((a, s) => Math.max(a, Number(s.number) || 0), 0)
@@ -2711,12 +2720,33 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       seen.add(max)
       fixed.set(s.id, max)
     }
-    if (!fixed.size) return
-    audit('تصحيح ترقيم فاتورة', [...fixed.keys()].length + ' فاتورة', 'رقم مكرر — اتعاد ترقيمه')
-    persist({
-      ...live,
-      sales: live.sales.map((s) => (fixed.has(s.id) ? { ...s, number: fixed.get(s.id) as number } : s))
+    const stamp = new Date().toISOString()
+    const markRenumbered = (live2: typeof live) => ({
+      ...live2,
+      businesses: live2.businesses.map((b) =>
+        b.id === business.id ? ({ ...b, renumberedAt: stamp } as typeof b) : b
+      )
     })
+    if (!fixed.size) {
+      // مفيش مكرر: بنسجل إن الترحيل اتعمل (نجح) عشان ميتكررش
+      persist(markRenumbered(live))
+      return
+    }
+    const pairs = [...fixed.entries()]
+      .slice(0, 10)
+      .map(([id, n]) => {
+        const row = live.sales.find((x) => x.id === id)
+        return (Number(row?.number) || 0) + '→' + n
+      })
+      .join(' · ')
+    audit('تصحيح ترقيم فاتورة', [...fixed.keys()].length + ' فاتورة', 'رقم مكرر — ' + pairs)
+    // الترحيل + علامة «اتعمل» في كتابة واحدة: العلامة ماتتحفظش غير مع نجاح الترحيل
+    persist(
+      markRenumbered({
+        ...live,
+        sales: live.sales.map((s) => (fixed.has(s.id) ? { ...s, number: fixed.get(s.id) as number } : s))
+      })
+    )
     try {
       localStorage.setItem(saleCounterKey(branch?.id), String(max))
     } catch {
@@ -2864,13 +2894,21 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
 
   const claimSaleNumber = async (branchId?: string): Promise<number> => {
     const b = branchId || branch?.id
-    // 442: السلسلة **لكل فرع** — أكبر رقم على مستوى النشاط كان بيخلي الرئيسي
-    // ياخد 3053 من الفرع الصغير. الأرقام بتتحسب من فواتير نفس الفرع بس.
-    const rows = dataRef.current.sales.filter((x) => (x.branchId || '') === (b || ''))
-    const maxUsed = rows.reduce((m, x) => Math.max(m, Number(x.number) || 0), 0)
-    const start = nextSaleNumber(b) - 1
-    const floor = Math.max(start, maxUsed)
-    return kvClaimNumber(`mkp.salenum.${business?.id || 'biz'}.${b || 'all'}`, floor)
+    // 453: **رقم واحد لكل فاتورة على مستوى النشاط** — الترقيم لكل فرع خلّى
+    // الرئيسي يدخل جوه نطاق الفرع الصغير (6 أرقام مكررة في الداتا والسحابة).
+    // الرقم بيكمّل من أعلى رقم في النشاط كله، وأول فاتورة في نشاط جديد بتحترم
+    // «أول رقم فاتورة» بتاع الفرع. الصفوف المكررة القديمة بيتصلح ترقيمها في
+    // `dedupeDone` (بتحتفظ بكل الفواتير وتعيد ترقيم المكرر بس).
+    const rows = dataRef.current.sales.filter((x) => x.businessId === business?.id)
+    const start = rows.length ? 0 : Math.max(1000, nextSaleNumber(b) - 1)
+    // 455: الرقم بيتحسب **جوه معاملة IndexedDB** من المستند المحفوظ نفسه (مش حالة
+    // React اللي ممكن تكون قديمة) + العدّاد — فأعلى رقم في النشاط هو الأساس دايمًا.
+    const claimed = await kvClaimSaleNumber(isDemo() ? DEMO_DATA_KEY : DATA_KEY, `mkp.salenum.${business?.id || 'biz'}`, business?.id || 'biz')
+    if (start > 0 && claimed <= start) {
+      await kvClaimNumber(`mkp.salenum.${business?.id || 'biz'}`, start)
+      return start + 1
+    }
+    return claimed
   }
 
   const nextSaleNumber = (branchId?: string) => {

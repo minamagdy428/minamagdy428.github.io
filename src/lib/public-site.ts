@@ -51,10 +51,15 @@ export async function fetchPublicSite(cloudKey: string): Promise<PublicSiteData>
   let key = cloudKey.trim().toUpperCase()
   const bizOf = async (k: string) =>
     restPublic<Row[]>(`public_business_card?cloud_key=eq.${encodeURIComponent(k)}&select=entity,row_id,payload,deleted`)
-  const restOf = async (k: string) =>
-    restPublic<Row[]>(
-      `sync_rows?cloud_key=eq.${encodeURIComponent(k)}&entity=in.(products,categories,branches)&select=entity,row_id,payload,deleted`
-    )
+  // products/categories come from the public view: the table itself is closed to anon now
+  const restOf = async (k: string) => [
+    ...(await restPublic<Row[]>(
+      `public_menu_row?cloud_key=eq.${encodeURIComponent(k)}&select=entity,row_id,payload,deleted`
+    )),
+    ...(await restPublic<Row[]>(
+      `sync_rows?cloud_key=eq.${encodeURIComponent(k)}&entity=eq.branches&select=entity,row_id,payload,deleted`
+    ))
+  ]
   let rows = [...(await bizOf(key)), ...(await restOf(key))]
   if (!rows.length) {
     // someone opened /site/<slug>: find the account that owns that menu slug

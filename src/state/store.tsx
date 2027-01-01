@@ -1167,7 +1167,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         quarantined: res.quarantined,
         foreign: res.foreign,
         keptLocal: res.keptLocal,
-        outOfScope: res.outOfScope,
+        blocked: res.blocked?.length || 0,
         error: res.quarantined?.length ? `السيرفر رفض ${res.quarantined.length} صف` : undefined
       })
       if (res.tables) {
@@ -1189,6 +1189,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       if (res.keptLocal?.length) {
         diag('صفوف محلية محفوظة', `${res.keptLocal.length} صف`, res.keptLocal.slice(0, 6).map((k) => `${k.entity}.${k.id}`).join(' · '))
+      }
+      if (res.blocked?.length) {
+        // 494: صفوف مش بتترفع من الجهاز ده — لازم تبان بسببها، مش تفضل الطابور معلّق
+        const scoped = res.blocked.filter((b) => b.reason === 'scope').length
+        const perm = res.blocked.filter((b) => b.reason === 'perm').length
+        const entities = Array.from(new Set(res.blocked.filter((b) => b.reason === 'perm').map((b) => b.entity))).slice(0, 4)
+        const parts: string[] = []
+        if (scoped) parts.push(`${scoped} ${'صف فرعه برّه نطاق جهازك'}`)
+        if (perm) parts.push(`${perm} ${'كيان مش من صلاحيتك'} (${entities.join(' · ')})`)
+        const msg = `${res.blocked.length} ${'صف مستني ومش بيترفع من الجهاز ده'}: ${parts.join(' · ')} — ${'البيانات محفوظة على الجهاز، وبتترفع من جهاز أو حساب صلاحيته تغطي الفرع ده'}`
+        diag('صفوف مش بتترفع', `${res.blocked.length} صف`, res.blocked.slice(0, 6).map((b) => `${b.entity}.${b.id} (${b.reason})`).join(' · '))
+        setCloudState((c) => ({ ...c, status: 'error', error: msg }))
       }
       if (res.foreign?.length) {
         diag('صفوف نشاط تاني', `${res.foreign.length} صف`, res.foreign.slice(0, 6).map((f) => `${f.entity}.${f.id} → ${f.businessId}`).join(' · '))

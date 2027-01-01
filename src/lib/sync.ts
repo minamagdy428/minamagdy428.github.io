@@ -643,6 +643,12 @@ export type PushResult = {
   quarantined?: { entity: string; row_id: string; status: number; message: string }[]
   /** 517: صفوف نشاط تاني اتلقت على الجهاز — مبتترفعش ومبتتحذفش */
   foreign?: { entity: string; id: string; businessId: string }[]
+  /**
+   * 494: صفوف **اتخطت في الرفع** — يا فرعها برّه نطاق الجهاز، يا الكيان مش من
+   * صلاحية المستخدم. قبل كده كانت بتتشال في السكوت: الطابور مايفضاش، والواجهة
+   * تفضل «بيرفع…» للأبد من غير سبب. دلوقتي بترجع بالاسم والسبب.
+   */
+  blocked?: { entity: string; id: string; reason: 'scope' | 'perm' }[]
 }
 
 /**
@@ -724,11 +730,17 @@ export async function pushChanges(
   let deleted = 0
   // 517: صفوف نشاط تاني بتتلقط هنا وبتتبعت في التقرير — مبتترفعش ومبتتحذفش
   const foreign: { entity: string; id: string; businessId: string }[] = []
+  // 494: كل صف اتخطى في الرفع بيتسجل بسببه — مفيش تخطّي في السكوت
+  const blocked: { entity: string; id: string; reason: 'scope' | 'perm' }[] = []
 
   for (const entity of ENTITIES) {
     // 345: الكيانات اللي مش من صلاحية المستخدم ماتتبعتش من الأصل
     const need = ENTITY_PERM[entity]
-    if (canWrite && need && !canWrite(need)) continue
+    if (canWrite && need && !canWrite(need)) {
+      // 494: الكيان كله مش من صلاحية المستخدم — بيتسجل بدل ما يختفي
+      blocked.push({ entity, id: '*', reason: 'perm' })
+      continue
+    }
     const prev = snap[entity] || {}
     const next: Record<string, string> = {}
     const rows = rowsOf(data, entity, businessId)
@@ -746,7 +758,10 @@ export async function pushChanges(
         }
       }
       // نطاق الفرع: الجهاز مايرفعش صف لفرع مش في نطاقه
-      if (scope && scope !== 'all' && !keepRow(scope, row as { branchId?: string })) continue
+      if (scope && scope !== 'all' && !keepRow(scope, row as { branchId?: string })) {
+        blocked.push({ entity, id, reason: 'scope' })
+        continue
+      }
       const raw = sanitizeForPush(syncableRow(entity, row as Record<string, unknown>))
       // 390: ادمج حقل بحقل مع آخر نسخة من السيرفر قبل الرفع
       const payload = mergeByField(raw, readRemote()[entity]?.[id])
@@ -784,7 +799,12 @@ export async function pushChanges(
     nextSnap[entity] = next
   }
 
-  if (!out.length) return { pushed: 0, deleted: 0 }
+  if (!out.length) {
+    // 494: مفيش حاجة تترفع — دورة سليمة، لازم تبان كده (كانت بتسيب lastPush فاضي
+    // والواجهة على «بيرفع…» للأبد). لو فيه صفوف اتخطت، مش بنعلن نجاح: بنرجّعها بالسبب.
+    if (!blocked.length) setState({ ...getState(), lastPush: now, cloudKey })
+    return { pushed: 0, deleted: 0, blocked }
+  }
 
   // 338: الرفع بقى **لكل كيان على حدة**. قبل كده الدفعة كلها كانت بتروح في
   // طلب واحد، فكيان واحد مرفوع بالصلاحية (زي «الحسابات») كان بيسقّط معاه
@@ -952,7 +972,7 @@ export async function pushChanges(
     e.refused = refused
     throw e
   }
-  return { pushed: out.length - deleted, deleted, quarantined, foreign }
+  return { pushed: out.length - deleted, deleted, quarantined, foreign, blocked }
 }
 
 export type PullResult = {
@@ -1876,6 +1896,8 @@ export type LastSyncResult = {
   quarantined?: { entity: string; row_id: string }[]
   /** صفوف فرعها برّه نطاق الجهاز — اتخطت */
   outOfScope?: number
+  /** 494: صفوف اتخطت في الرفع (فرع برّه النطاق أو كيان مش من الصلاحية) */
+  blocked?: number
   pushed?: number
   error?: string
 }

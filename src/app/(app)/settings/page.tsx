@@ -1622,6 +1622,7 @@ export default function SettingsPage() {
                 {(lastRes.keptLocal?.length ?? 0) > 0 ? ` · ${tx('صفوف محفوظة')} ${lastRes.keptLocal!.length}` : ''}
                 {(lastRes.foreign?.length ?? 0) > 0 ? ` · ${tx('صفوف نشاط تاني')} ${lastRes.foreign!.length}` : ''}
                 {(lastRes.outOfScope ?? 0) > 0 ? ` · ${tx('صفوف مش من فرعك اتخطت')} ${lastRes.outOfScope}` : ''}
+                {(lastRes.blocked ?? 0) > 0 ? ` · ${tx('صفوف مستنية مش بتترفع')} ${lastRes.blocked}` : ''}
               </p>
             ) : null}
             <p className="text-[11px] text-slate-500">

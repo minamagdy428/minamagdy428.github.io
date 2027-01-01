@@ -23,7 +23,7 @@ import EtaPanel from '@/components/EtaPanel'
 
 export default function SettingsPage() {
   const { tx } = useT()
-  const { business, businesses, branches, data, user, can, switchBusiness, update, insert, remove, resetDemo, setTheme, persistMany, cloud, setCloud, cloudSignIn, cloudSignUp, cloudSignOut, cloudSync, cloudJoin, reloadFromCloud } = useApp()
+  const { business, businesses, branches, data, user, can, switchBusiness, update, insert, remove, resetDemo, setTheme, persistMany, cloud, setCloud, cloudSignIn, cloudSignUp, cloudSignOut, cloudSync, cloudJoin, reloadFromCloud, currentBlock } = useApp()
   const toast = useToast()
   // 405: المفتاح المحفوظ **مايتعرضش** في الخانة ولا في الـDOM — الخانة للكتابة بس
   // 473: سحب كامل من السحابة
@@ -1551,6 +1551,20 @@ export default function SettingsPage() {
                 ? tx('آخر نسخة:') + ' ' + fmtDate(snaps[0].date) + ' · ' + new Date(snaps[0].at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + ' — ' + tx('بيتحفظ نسخة كل يوم تلقائيًا (آخر') + ' ' + snaps.length + ' ' + tx('أيام).')
                 : tx('لسه مفيش نسخة — هتتحفظ أول ما تفتح النظام بكرة.')}
             </p>
+            {/* 502: حالة بلوك أرقام الفواتير — شفافية للمالك وإثبات إنه محفوظ */}
+            {(() => {
+              const blk = currentBlock()
+              return (
+                <div className="rounded-xl border border-white/10 bg-ink-850/60 p-3">
+                  <div className="text-[12.5px] font-bold">{tx('بلوك أرقام الفواتير')}</div>
+                  <p className="text-[11.5px] text-slate-400 mt-1">
+                    {blk
+                      ? tx('البلوك الحالي') + ': ' + blk.from + '..' + blk.to + ' · ' + tx('آخر رقم مستخدم') + ': ' + (blk.next - 1)
+                      : tx('مفيش بلوك محجوز على الجهاز ده لسه — أول بيعة هتحجز واحد.')}
+                  </p>
+                </div>
+              )
+            })()}
             <Link href="/backup" className="btn-gold w-fit">
               <Icon name="download" size={16} /> {tx('افتح مركز النسخ والتصدير')}
             </Link>

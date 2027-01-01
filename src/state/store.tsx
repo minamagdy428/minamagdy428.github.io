@@ -286,6 +286,8 @@ interface Ctx {
   claimSaleNumber: (branchId?: string) => Promise<number>
   /** 500: ترجيع رقم اتحجز وماحصلتش بيعة — مفيش فجوات من غير فاتورة */
   releaseSaleNumber: (n: number) => void
+  /** 502: حالة بلوك الأرقام الحالي — للعرض في الإعدادات */
+  currentBlock: () => { from: number; to: number; next: number } | null
   /** 473: إعادة تحميل كل البيانات من السحابة (خطة نجاة لأي جهاز فاضي) */
   reloadFromCloud: () => Promise<{ ok: boolean; rows: number; applied: number; error?: string }>
   /** 473: لسه بنسحب بيانات الحساب من السحابة — الوييزارد مايظهرش قبلها */
@@ -4813,6 +4815,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     nextSaleNumber,
     claimSaleNumber,
     releaseSaleNumber,
+    currentBlock: readBlock,
     reloadFromCloud,
     booting,
     cloudEmpty,

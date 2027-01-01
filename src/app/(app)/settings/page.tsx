@@ -135,6 +135,11 @@ export default function SettingsPage() {
   const [sessionEmail, setSessionEmail] = useState('')
   /** 512: «فيه جلسة» = التوكن موجود فعلًا على الجهاز (مصدر واحد لكل الشاشة) */
   const linked = !!sessionEmail
+  // 523: مصدر واحد للحقيقة — لو الستور قال «مفيش جلسة» (توكن مرفوض/refresh فشل)
+  // الشاشة مالهاش حق تقول «متصل» لأنها بتقرا نسخة قديمة من التخزين
+  useEffect(() => {
+    if (cloud.status === 'signed-out' || /signed-out/.test(cloud.error || '')) setSessionEmail('')
+  }, [cloud.status, cloud.error])
   useEffect(() => {
     const read = () => {
       try {

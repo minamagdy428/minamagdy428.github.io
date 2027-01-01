@@ -980,6 +980,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const after = (merged.sales || []).map((x) => x.id + ':' + x.number).join('|')
     // 491: الترقيم بيحصل **بعد** الرفع، فلازم رفع تاني — من غيره السحابة تفضل
     // بالأرقام القديمة وكل جهاز يعمل سحب يرجع يشوفها.
+    // 522: إعادة الرفع بعد الترقيم بتمر بنفس التبريد — دورة واحدة، مش حلقة
     if (before !== after) setTimeout(() => void runSync(true), 600)
     // 486: فحص تكرار بعد الدمج — لو رقمين متطابقين والاتنين مرفوعين، ده خطأ دمج
     // بيتسجل في سجل التشخيص بدل ما يظهر للمستخدم كأنه سليم
@@ -1470,26 +1471,48 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
    * بيتسجل ويتنفّذ مرة واحدة بعدها.
    */
   const syncInFlight = useRef<Promise<{ ok: boolean; error?: string }> | null>(null)
-  const syncQueued = useRef(false)
+  // 522: الحلقة اللي كانت بتضرب السيرفر — كل تعديل في `data` بيفتح دورة، والدورة
+  // بتغيّر `data`، فدورة تانية... 55 طلب في 12 ثانية. الحل: دورة واحدة في المرة،
+  // تبريد بين الدورات التلقائية، سقف فشل متتالي، ومهلة قاطعة بترجّع نتيجة.
+  const lastAutoSyncAt = useRef(0)
+  const autoFailStreak = useRef(0)
+  const AUTO_COOLDOWN_MS = 12_000
+  const AUTO_MAX_FAILS = 3
+  const SYNC_TIMEOUT_MS = 25_000
   const runSync = async (silent = false): Promise<{ ok: boolean; error?: string }> => {
     // 502: لو فيه دورة شغالة، النداء الجديد **بيستنى نتيجتها الحقيقية** بدل ما
-    // يرجّع «تم» على طول. قبل كده كان بيرجّع ok:true من غير ما يحصل حاجة،
-    // فالواجهة تقول نجاح و`mkp-last-sync` مايتكتبش والبانر يفضل.
-    if (syncInFlight.current) {
-      syncQueued.current = true
-      return syncInFlight.current
+    // يرجّع «تم» على طول.
+    if (syncInFlight.current) return syncInFlight.current
+    if (silent) {
+      // 522: تبريد + سقف فشل — مفيش إعادة محاولة في حلقة
+      if (Date.now() - lastAutoSyncAt.current < AUTO_COOLDOWN_MS) return { ok: false, error: 'cooldown' }
+      if (autoFailStreak.current >= AUTO_MAX_FAILS) return { ok: false, error: 'paused-after-failures' }
+    } else {
+      autoFailStreak.current = 0
     }
+    lastAutoSyncAt.current = Date.now()
     const p = (async () => {
+      let timer: ReturnType<typeof setTimeout> | null = null
       try {
-        return await runSyncUnlocked(silent)
-      } finally {
-        syncInFlight.current = null
-        if (syncQueued.current) {
-          syncQueued.current = false
-          setTimeout(() => {
-            void runSync(true)
-          }, 1500)
+        // 522: الدورة **لازم** تتقفل بنتيجة. من غير مهلة كانت بتفضل معلّقة
+        // والواجهة تعيد المحاولة للأبد.
+        const timeout = new Promise<{ ok: boolean; error?: string }>((resolve) => {
+          timer = setTimeout(() => resolve({ ok: false, error: 'timeout' }), SYNC_TIMEOUT_MS)
+        })
+        const r = await Promise.race([runSyncUnlocked(silent), timeout])
+        if (r.ok) {
+          autoFailStreak.current = 0
+        } else {
+          autoFailStreak.current += 1
+          if (r.error === 'timeout') {
+            saveLastSync({ at: new Date().toISOString(), kind: 'push', ok: false, pushed: 0, error: 'timeout' })
+            diag('مزامنة', 'timeout', `${SYNC_TIMEOUT_MS}ms`)
+          }
         }
+        return r
+      } finally {
+        if (timer) clearTimeout(timer)
+        syncInFlight.current = null
       }
     })()
     syncInFlight.current = p
@@ -1589,6 +1612,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // push local edits shortly after they happen (settings changes go out at once)
   useEffect(() => {
     if (!cloud.configured || !cloud.email || !business) return
+    // 522: الدورة بتتفتح لما يكون فيه **شغل محلي مستني رفع**، مش لمجرد إن
+    // `data` اتغيرت — وإلا كل دورة تفتح دورة (الحلقة اللي ضربت السيرفر)
+    if (!pendingEditCount()) return
     const urgent = urgentSync.current
     urgentSync.current = false
     const t = setTimeout(() => {
@@ -3347,7 +3373,9 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
         (!u.businessIds.length || u.businessIds.includes(business?.id || ''))
     )
     const typed = secret.trim()
-    for (const b of bosses) {
+    // 525: صاحب النشاط/المدير المسجّل بنفسه ليه الأولوية — سرّه هو اللي بيكتبه
+    const self = [me, ...bosses.filter((b) => b.id !== me.id)]
+    for (const b of self) {
       if (await verifyPassword(typed, b.passwordHash || b.password)) {
         lastApprover.name = b.name
         return true
@@ -4268,7 +4296,8 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
             const used = Math.round(rl.qty * line.qty * 1000) / 1000
             const item = nextStockItems[i]
             // رصيد الفرع أولًا، ولو مفيش خريطة فروع بنستخدم الرصيد الكلي
-            const perBranch = item.stockByBranch && soldBranch ? { ...item.stockByBranch } : undefined
+            // 524: خريطة الفروع بتتعمل لو النشاط ليه فرع، حتى لو الصنف مالوش خريطة قبل كده
+            const perBranch = soldBranch ? { ...(item.stockByBranch || {}) } : undefined
             if (perBranch && soldBranch) {
               const before = Number(perBranch[soldBranch] ?? 0)
               perBranch[soldBranch] = Math.round((before - used) * 1000) / 1000
@@ -4557,6 +4586,8 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       refundMoves.push({
         id: uid('mv'),
         businessId: business?.id || sale.businessId,
+        // 524: حركة المرتجع لازم تتحمل فرع الفاتورة — من غيرها رصيد الفرع يفضل ناقص
+        branchId: sale.branchId,
         productId: it.id,
         itemId: it.id,
         productName: it.name,
@@ -4569,7 +4600,8 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       })
       // 517: الرصيد بيرجع على **فرع الفاتورة** كمان، مش الإجمالي بس
       const backBranch = sale.branchId
-      const perBranch = it.stockByBranch && backBranch ? { ...it.stockByBranch } : undefined
+      // 524: الرجوع على فرع الفاتورة دايمًا — مش بس لو الصنف عنده خريطة فروع
+      const perBranch = backBranch ? { ...(it.stockByBranch || {}) } : undefined
       if (perBranch && backBranch) {
         perBranch[backBranch] = Math.round((Number(perBranch[backBranch] ?? 0) + qtyBack) * 1000) / 1000
       }
@@ -4690,6 +4722,8 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       voidMoves.push({
         id: uid('mv'),
         businessId: business?.id || sale.businessId,
+        // 524: نفس قاعدة المرتجع — الفرع اللي فيه الفاتورة
+        branchId: sale.branchId,
         productId: it.id,
         itemId: it.id,
         productName: it.name,
@@ -4702,7 +4736,8 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       })
       // 517: الرصيد بيرجع على **فرع الفاتورة** كمان، مش الإجمالي بس
       const backBranch = sale.branchId
-      const perBranch = it.stockByBranch && backBranch ? { ...it.stockByBranch } : undefined
+      // 524: الرجوع على فرع الفاتورة دايمًا — مش بس لو الصنف عنده خريطة فروع
+      const perBranch = backBranch ? { ...(it.stockByBranch || {}) } : undefined
       if (perBranch && backBranch) {
         perBranch[backBranch] = Math.round((Number(perBranch[backBranch] ?? 0) + qtyBack) * 1000) / 1000
       }

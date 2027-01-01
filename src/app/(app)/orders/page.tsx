@@ -22,7 +22,13 @@ function useAppPayments() {
 
 export default function OrdersPage() {
   const { tx } = useT()
-  const { data, business, branch, refundSale, voidSale, can, update, reload, checkManager, checkManagerWho, hasStaffPin, collectRemaining } = useApp()
+  const { data, business, branch, refundSale, voidSale, can, update, reload, checkManager, checkManagerWho, hasStaffPin, collectRemaining, user } = useApp()
+  /**
+   * 525: اللي معاه صلاحية الاسترجاع **مش** بيتطلب منه اعتماد نفسه. قبل كده
+   * المالك كان لازم يكتب باسورده تاني وهو داخل، والباسورد الصح كان بيترفض
+   * أحيانًا لأن التحقق بيدور على الهاش المحلي اللي بيتشال من صفوف السحابة.
+   */
+  const selfApproves = can('refunds')
   const toast = useToast()
   const cur = business?.currency || 'EGP'
   const kingPay = useAppPayments()
@@ -658,7 +664,7 @@ export default function OrdersPage() {
                     setAskErr(ask?.kind === 'void' ? tx('اختار سبب الإلغاء الأول (أو اكتبه في التفاصيل)') : tx('اختار سبب الاسترجاع الأول (أو اكتبه في التفاصيل)'))
                     return toast.push(tx('اختار سبب أو اكتبه'), 'err')
                   }
-                  if (!askSecret.trim()) {
+                  if (!selfApproves && !askSecret.trim()) {
                     setAskErr(tx('اكتب PIN المدير أو باسورده — الاعتماد مطلوب'))
                     return toast.push(tx('PIN مطلوب'), 'err')
                   }
@@ -676,7 +682,8 @@ export default function OrdersPage() {
                   }
                   setAskErr('')
                   setAskBusy(true)
-                  const approver = await checkManagerWho(askSecret)
+                  // 525: صاحب الصلاحية بيعتمد بنفسه — من غير ما يكتب سره تاني
+                  const approver = selfApproves ? user?.name || 'صاحب الصلاحية' : await checkManagerWho(askSecret)
                   const ok = !!approver
                   setAskBusy(false)
                   if (!ok) {

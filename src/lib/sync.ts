@@ -26,7 +26,7 @@ export type CloudSession = {
   user_id: string
   email: string
 }
-export type SyncState = { lastPull: string; lastPush: string; cloudKey: string; lastMoney?: string }
+export type SyncState = { lastPull: string; lastPush: string; cloudKey: string; lastMoney?: string; /** 510: مؤشر السحب = rev من السيرفر (مش وقت جهاز) */ lastRev?: number }
 export type SyncStatus = 'off' | 'signed-out' | 'idle' | 'syncing' | 'ok' | 'pending' | 'error'
 
 /** Entities mirrored to the cloud (every table whose rows carry businessId, plus businesses). */
@@ -848,7 +848,7 @@ export async function pushChanges(
   return { pushed: out.length - deleted, deleted }
 }
 
-export type PullResult = { applied: number; removed: number; tables: Tables | null; incomplete?: boolean; cursor?: string }
+export type PullResult = { applied: number; removed: number; tables: Tables | null; incomplete?: boolean; cursor?: number }
 
 /**
  * Rows merged into the local copy. Shared by the incremental pull and the money
@@ -1104,12 +1104,14 @@ function applyRows(
   next: Tables,
   snap: Record<string, Record<string, string>>,
   me: string
-): { applied: number; removed: number; maxSeen: string } {
+): { applied: number; removed: number; maxSeen: string; maxRev: number } {
   let applied = 0
   let removed = 0
   let maxSeen = ''
+  let maxRev = 0
   for (const r of rows) {
     if (r.updated_at && r.updated_at > maxSeen) maxSeen = r.updated_at
+    if (typeof r.rev === 'number' && r.rev > maxRev) maxRev = r.rev
     if (!(ENTITIES as readonly string[]).includes(r.entity)) continue
     // 372: النسخة هي الحكم مش الفاعل. قبل كده أي صف كتبه نفس الجهاز كان بيتخطى
     // للأبد، فتغيير من لوحة المنصة أو جهاز تاني أو الداتابيز ماكانش بيوصل.
@@ -1256,7 +1258,7 @@ function applyRows(
     if (r.updated_at) snap[atBucket] = { ...(snap[atBucket] || {}), [r.row_id]: r.updated_at }
     applied += 1
   }
-  return { applied, removed, maxSeen }
+  return { applied, removed, maxSeen, maxRev }
 }
 
 /**
@@ -1272,16 +1274,14 @@ export async function pullChanges(data: Tables, businessId: string, cloudKey: st
   const st = getState()
   const key = encodeURIComponent(cloudKey)
   const sameAccount = st.cloudKey === cloudKey
-  // a cursor from the device clock can sit ahead of the server clock, so each
-  // round re-reads a minute of overlap instead of trusting the exact instant
-  const OVERLAP_MS = 60_000
+  // 510: المؤشر بقى **rev** اللي السيرفر بيحطه (bigint من sequence في trigger).
+  // قبل كده كان `updated_at`، والرفع بيبعته من **ساعة الجهاز** — فأي فرق ثانية
+  // بين ساعة الجهاز والسيرفر كان بيخلّي صفوف تتخطى **للأبد** (فاتورة #3532 ضاعت
+  // كده). مفيش قيمة من ساعة الجهاز تدخل في المؤشر تاني.
   // 473 (P0): جهاز جديد أو تخزين متمسوح = مستند فاضي. المستند الفاضي **مش** بياخد
   // فرق تاريخ — بياخد كل الصفوف، وإلا المطعم بيقوم فاضي والسحب بيقول «تم».
   const looksEmpty = !(data.products || []).length && !(data.sales || []).length
-  const since =
-    !looksEmpty && sameAccount && st.lastPull
-      ? new Date(new Date(st.lastPull).getTime() - OVERLAP_MS).toISOString()
-      : '1970-01-01T00:00:00Z'
+  const sinceRev = !looksEmpty && sameAccount && Number(st.lastRev) > 0 ? Number(st.lastRev) : 0
 
   const me = deviceId()
   const snap = getSnap()
@@ -1293,12 +1293,13 @@ export async function pullChanges(data: Tables, businessId: string, cloudKey: st
   // 1) incremental pull, paged: a truncated page must never advance the cursor
   // past rows it did not deliver
   const PAGE = 1000
-  let cursor = since
+  let cursor = sinceRev
   let incomplete = false
+  let maxRev = 0
   for (let page = 0; page < 60; page++) {
     if (page === 59) incomplete = true
     const rows = await rest<SyncRow[]>(
-      `sync_rows?cloud_key=eq.${key}&entity=neq.auditLog&updated_at=gte.${encodeURIComponent(cursor)}&order=updated_at.asc&limit=${PAGE}`
+      `sync_rows?cloud_key=eq.${key}&entity=neq.auditLog&rev=gt.${cursor}&order=rev.asc&limit=${PAGE}`
     )
     if (!rows.length) break
     // 410: السجل يفضل على السيرفر — مابنزّلوش للجهاز
@@ -1306,8 +1307,9 @@ export async function pullChanges(data: Tables, businessId: string, cloudKey: st
     applied += r.applied
     removed += r.removed
     if (r.maxSeen > maxSeen) maxSeen = r.maxSeen
+    if (r.maxRev > maxRev) maxRev = r.maxRev
     if (rows.length < PAGE) break
-    const last = rows[rows.length - 1].updated_at
+    const last = Number(rows[rows.length - 1].rev) || 0
     if (!last || last === cursor) break
     cursor = last
     incomplete = false
@@ -1327,6 +1329,7 @@ export async function pullChanges(data: Tables, businessId: string, cloudKey: st
       const r = applyRows(money, next, snap, me)
       applied += r.applied
       removed += r.removed
+      if (r.maxRev > maxRev) maxRev = r.maxRev
       if (money.length < 1000) break
     }
   }
@@ -1335,14 +1338,14 @@ export async function pullChanges(data: Tables, businessId: string, cloudKey: st
   // 485: تشخيص مرئي لكل سحب — «pull: cursor=… → N صفوف» عشان أي جهاز متأخر يبان
   // من السجل بدل ما يفضل يرفع ومايستقبلش
   if (typeof console !== 'undefined')
-    console.info('[sync] pull', { cursor: since, applied, removed, cloudKey })
+    console.info('[sync] pull', { rev: sinceRev, applied, removed, cloudKey })
   setState({
     ...getState(),
     lastMoney: moneyStale ? new Date().toISOString() : st.lastMoney,
     cloudKey
   })
   // 473.2: المؤشر بيتكتب **بعد** ما الصفوف تتحفظ محليًا — `commitPullCursor`.
-  return { applied, removed, tables: applied || removed ? next : null, cursor: maxSeen || '' }
+  return { applied, removed, tables: applied || removed ? next : null, cursor: maxRev || sinceRev }
 }
 
 /**
@@ -1408,12 +1411,14 @@ export async function reserveNumberBlock(
   }
 }
 
-/** 473.2: يثبّت مؤشر السحب بعد نجاح الكتابة المحلية (مش قبلها). */
-export function commitPullCursor(at: string) {
-  if (!at) return
+/** 473.2: يثبّت مؤشر السحب بعد نجاح الكتابة المحلية (مش قبلها).
+ *  510: المؤشر رقم rev من السيرفر، مش وقت جهاز. */
+export function commitPullCursor(rev: number) {
+  const r = Math.floor(Number(rev) || 0)
+  if (!r) return
   const st = getState()
-  if (st.lastPull && at <= st.lastPull) return
-  setState({ ...st, lastPull: at })
+  if (Number(st.lastRev) >= r) return
+  setState({ ...st, lastRev: r, lastPull: new Date().toISOString() })
 }
 
 /**
@@ -1423,7 +1428,7 @@ export function commitPullCursor(at: string) {
 export async function bootstrapPull(
   data: Tables,
   cloudKey: string
-): Promise<{ applied: number; removed: number; rows: number; tables: Tables | null; cursor: string }> {
+): Promise<{ applied: number; removed: number; rows: number; tables: Tables | null; cursor: number }> {
   const key = encodeURIComponent(cloudKey)
   const me = deviceId()
   const snap = getSnap()
@@ -1432,21 +1437,67 @@ export async function bootstrapPull(
   let removed = 0
   let rows = 0
   let maxSeen = ''
+  let maxRev = 0
+  // 512: الزر بقى **إصلاح فعلي** مش إعادة تطبيق أعمى. أول حاجة بنقرا كل صفوف
+  // السيرفر ونشوف الـids الناقصة محليًا **بالظبط**، وبعدين نضيفها هي بس.
+  // قبل كده كان بيعيد نفس `applyRows` اللي بترفض الصفوف اللي مش عاجباها
+  // (فشل السحب 624 و«اتطبّق 0») — وطريق الإنقاذ نفسه كان مكسور.
+  const serverRows: SyncRow[] = []
   for (let page = 0; page < 60; page++) {
     // eslint-disable-next-line no-await-in-loop
     const chunk = await rest<SyncRow[]>(
-      `sync_rows?cloud_key=eq.${key}&entity=neq.auditLog&order=updated_at.asc&limit=1000&offset=${page * 1000}`
+      `sync_rows?cloud_key=eq.${key}&entity=neq.auditLog&order=rev.asc&limit=1000&offset=${page * 1000}`
     )
     if (!chunk.length) break
     rows += chunk.length
-    const r = applyRows(chunk, next, snap, me)
-    applied += r.applied
-    removed += r.removed
-    if (r.maxSeen > maxSeen) maxSeen = r.maxSeen
+    serverRows.push(...chunk)
     if (chunk.length < 1000) break
   }
+  // الصفوف اللي موجودة عندنا بالـid — أي id مش هنا يبقى **ناقص** ويتضاف
+  const have: Record<string, Set<string>> = {}
+  for (const e of ENTITIES) {
+    const list = (next[e as Entity] as unknown as { id?: string }[]) || []
+    have[e] = new Set(list.map((x) => String(x.id)))
+  }
+  const addedPerEntity: Record<string, number> = {}
+  let rejected = 0
+  for (const r of serverRows) {
+    if (r.rev && r.rev > maxRev) maxRev = r.rev
+    if (r.updated_at && r.updated_at > maxSeen) maxSeen = r.updated_at
+    if (!(ENTITIES as readonly string[]).includes(r.entity)) continue
+    const entity = r.entity as Entity
+    const set = have[entity]
+    if (!set) continue
+    if (set.has(r.row_id)) continue // موجود عندنا: الزر مابيلمسش الموجود
+    if (r.deleted || !r.payload) {
+      rejected += 1
+      continue
+    }
+    const row = { ...(r.payload as Record<string, unknown>), id: r.row_id, __sat: r.updated_at, __rev: r.rev } as unknown as Record<string, unknown>
+    ;(next[entity] as unknown as Record<string, unknown>[]).push(row)
+    set.add(r.row_id)
+    addedPerEntity[entity] = (addedPerEntity[entity] || 0) + 1
+    applied += 1
+  }
+  // سطر تشخيص صادق: كام صف على السيرفر، وكام اتضاف، وكام كان محذوف/فاضي
+  try {
+    const dg = (next.diagnostics || []).slice()
+    const detail = Object.entries(addedPerEntity)
+      .map(([e, n]) => `${e}+${n}`)
+      .join(' ')
+    dg.unshift({
+      id: 'dg' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+      at: new Date().toISOString(),
+      kind: 'إصلاح من السحابة',
+      target: cloudKey,
+      detail: `سيرفر=${rows} مضاف=${applied} موجود=${rows - applied - rejected} محذوف=${rejected} ${detail}`.trim()
+    } as never)
+    next.diagnostics = dg.slice(0, 2000)
+  } catch {
+    /* ignore */
+  }
   setSnap(snap)
-  return { applied, removed, rows, tables: applied || removed ? next : null, cursor: maxSeen }
+  return { applied, removed, rows, tables: applied || removed ? next : null, cursor: maxRev }
 }
 
 /** Forgets what was already uploaded, so the next push sends everything again. */
@@ -1526,7 +1577,7 @@ export async function syncNow(
   businessId: string,
   cloudKey: string,
   canWrite?: (perm: string) => boolean
-): Promise<{ pushed: number; deleted: number; applied: number; removed: number; tables: Tables | null; cursor: string }> {
+): Promise<{ pushed: number; deleted: number; applied: number; removed: number; tables: Tables | null; cursor: number }> {
   await ensureMembership(cloudKey)
   await refreshClaimCode(cloudKey)
   // the "already uploaded" snapshot is per account: after the platform owner
@@ -1562,7 +1613,8 @@ export async function syncNow(
   const tables = after?.tables || q.tables
   // 484: المؤشر **آخر صف شافه السحب فعلًا** — ممنوع «الوقت الحالي». ساعة الجهاز
   // لو مقدمة على السيرفر، أي صف اتكتب قبله بدقايق بيتخطى للأبد (بيانات مش بتنزل).
-  const cursor = after?.cursor || q.cursor || ''
+  // 510: المؤشر = أعلى **rev** من السيرفر (مش وقت، ومش ساعة جهاز)
+  const cursor = Math.max(Number(after?.cursor) || 0, Number(q.cursor) || 0)
   return {
     ...p,
     applied: q.applied + (after?.applied || 0),

@@ -742,7 +742,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     try {
       const res = await bootstrapPull(dataRef.current, key)
       if (res.tables) applySyncResult(res.tables)
-      commitPullCursor(res.cursor || '')
+      commitPullCursor(Number(res.cursor) || 0)
       audit('إعادة تحميل من السحابة', `${key} · ${res.rows} صف`, res.applied ? `${res.applied} اتطبّق` : 'مفيش جديد')
       return { ok: true, rows: res.rows, applied: res.applied }
     } catch (e) {
@@ -1120,7 +1120,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         applySyncResult(res.tables)
       }
       // 473.2: المؤشر بيتثبّت بعد ما الصفوف بقت على القرص، مش قبلها
-      commitPullCursor(res.cursor || '')
+      commitPullCursor(Number(res.cursor) || 0)
       const n = res.pushed + res.applied
       setCloudState((c) => ({
         ...c,
@@ -1860,7 +1860,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           try {
             const res = await syncNow(dataRef.current, own.id, own.accountNumber)
             if (res.tables) applySyncResult(res.tables)
-            commitPullCursor(res.cursor || '')
+            commitPullCursor(Number(res.cursor) || 0)
             ok(keep!.email, res.pushed)
             return
           } catch {

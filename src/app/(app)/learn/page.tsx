@@ -42,7 +42,7 @@ export default function LearnPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: GEMINI_SYSTEM }] },
-          contents: [{ role: 'user', parts: [{ text: `محتوى ملك بيو إديوكيشن:\n${learnCorpus()}\n\nالسؤال: ${question}` }] }],
+          contents: [{ role: 'user', parts: [{ text: `محتوى ملك بيو التعليم:\n${learnCorpus()}\n\nالسؤال: ${question}` }] }],
           generationConfig: { temperature: 0.2, maxOutputTokens: 600 }
         })
       })
@@ -92,7 +92,7 @@ export default function LearnPage() {
   return (
     <div className="space-y-4">
       <SectionTitle
-        title={tx('ملك إديوكيشن')}
+        title={tx('ملك التعليم')}
         hint={tx('شرح مكتوب بالصور لكل حاجة في النظام — منفصل تمامًا عن فيديوهات الشرح')}
       />
 

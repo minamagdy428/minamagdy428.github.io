@@ -101,7 +101,7 @@ export default function AccountingPage() {
   return (
     <div className="space-y-3 max-w-[1200px]">
       <div>
-        <h1 className="text-[20px] font-black">{tx('ملك أكاونتنج')}</h1>
+        <h1 className="text-[20px] font-black">{tx('ملك المحاسبي')}</h1>
         <p className="text-[12.5px] text-slate-400">
           {tx('قيود مزدوجة بتتولد أوتوماتيك من الفواتير والمرتجعات والمصروفات والمرتبات — كل رقم هنا من الحركة نفسها.')}
         </p>

@@ -48,7 +48,7 @@ export default function LandingPage() {
     { icon: 'cart', title: 'كاشير سريع', body: 'بيع في ثانيتين، دفع كاش وكارت ومحفظة، تقفيل وردية — ويشتغل حتى لو النت قطع.' },
     { icon: 'layers', title: 'مخزون ووصفات', body: 'مواد خام ووصفات، تكلفة كل صنف، حدود دنيا، جرد وأوامر شراء.' },
     { icon: 'chart', title: 'محاسبي كامل', body: 'قيود أوتوماتيك من كل فاتورة، أستاذ وميزان مراجعة وضرائب — والموارد البشرية والمرتبات جوه نفس الموديول.' },
-    { icon: 'store', title: 'ملك أونلاين', body: 'منيو QR وموقع للنشاط على لينك خاص، طلبات أونلاين وتوصيل ودفع.' },
+    { icon: 'store', title: 'ملك الأونلاين', body: 'منيو QR وموقع للنشاط على لينك خاص، طلبات أونلاين وتوصيل ودفع.' },
     { icon: 'printer', title: 'مطبخ وطابعات', body: 'شاشة مطبخ (KDS) للطلبات الشغالة، طابعات كاشير ومطبخ، باركود وإيصالات.' },
     { icon: 'users', title: 'فريق وصلاحيات', body: 'أدوار وصلاحيات لكل شاشة، PIN للكاشير على العمليات الحساسة، وسجل لكل حركة.' }
   ]
@@ -371,9 +371,9 @@ export default function LandingPage() {
           </div>
           <div className="space-y-1.5">
             <div className="font-bold text-slate-300 mb-1">{tx('الموديولات')}</div>
-            <span className="block text-slate-500">ملك · ملك أونلاين</span>
+            <span className="block text-slate-500">ملك · ملك الأونلاين</span>
             <span className="block text-slate-500">ملك أكاونتيد · ملك الدفع</span>
-            <span className="block text-slate-500">ملك إديوكيشن</span>
+            <span className="block text-slate-500">ملك التعليم</span>
           </div>
         </div>
         <div className="border-t border-white/5">

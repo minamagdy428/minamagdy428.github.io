@@ -16,7 +16,7 @@
   "nav.admin": "لوحة المنصة",
   "nav.settings": "الإعدادات",
   "nav.backup": "النسخ الاحتياطي",
-  "nav.online": "ملك أونلاين",
+  "nav.online": "ملك الأونلاين",
   "nav.audit": "سجل العمليات",
   "nav.about": "حول النظام",
   "nav.profile": "حسابي",
@@ -78,8 +78,8 @@
   "common.platformOn": "على حساب",
   "common.noLimits": "(بدون حدود فروع أو مستخدمين أو اشتراك)",
   "nav.pay": "ملك الدفع",
-  "nav.learn": "ملك إديوكيشن",
-  "nav.accounting": "ملك أكاونتنج",
+  "nav.learn": "ملك التعليم",
+  "nav.accounting": "ملك المحاسبي",
   "nav.hr": "الموارد البشرية",
   "nav.kds": "شاشة المطبخ"
 }

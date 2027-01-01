@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useMemo, useState } from 'react'
-import { kvGet, kvSet } from '@/lib/db'
+import { kvGet, kvMergeSet, kvSet } from '@/lib/db'
+import { mergeDocs } from '@/lib/merge-docs'
 import { fetchPublicSite, postOnlineOrder } from '@/lib/public-site'
 import { money, uid } from '@/lib/utils'
 import { cartTotals, taxModeOf } from '@/lib/cart'
@@ -193,7 +194,10 @@ export default function PublicSite() {
       }
     } else {
       const next: Tables = { ...data, sales: [order, ...(data.sales || [])] } as Tables
-      await kvSet(DATA_KEY, next)
+      // 456: كتابة دمجية — طلب أونلاين مايمسحش صفوف اتكتبت في تبويب/دورة تانية
+      await kvMergeSet(DATA_KEY, next, (stored, incoming) =>
+        mergeDocs(stored as Tables | null, incoming as Tables, {})
+      )
       setData(next)
     }
     setOrderNo(number)

@@ -1,4 +1,5 @@
 'use client'
+import { sameValue, stableStr } from '@/lib/stable'
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   Appointment,
@@ -22,7 +23,7 @@ import { migrateDeviceBranches, migrateProductBranchStock, migrateStockByBranch,
 import { PERMISSIONS } from '@/lib/types'
 import { buildSeed, emptySeed } from '@/lib/seed'
 import { expectedCashOf } from '@/lib/metrics'
-import { capAuditLog, getTombstones, markDeleted, markLocalEdit, pendingEditCount, purgeSecretFields } from '@/lib/sync'
+import { capAuditLog, getTombstones, isRowPending, markDeleted, markLocalEdit, pendingEditCount, purgeSecretFields } from '@/lib/sync'
 import { mergeDocs } from '@/lib/merge-docs'
 import { sellingBlocked } from '@/lib/trial'
 import { checkPassword } from '@/lib/password'
@@ -150,13 +151,17 @@ const BRANCH_KEY = 'mkp.branch'
 /** 452: الفرع بيتحفظ للتاب الحالي (sessionStorage) وبيتسجل كآخر اختيار
  *  للتابات الجديدة (localStorage) — التابات مابيغيّروش فرع بعض. */
 function saveBranchId(id: string) {
+  // 452: التاب الحالي
   try {
     sessionStorage.setItem(BRANCH_KEY, id)
   } catch {
     /* ignore */
   }
+  // 457: و«آخر اختيار» للتابات الجديدة. كان هنا نداء لنفس الدالة (تكرار لا نهائي
+  // بيتمسك في catch) فـlocalStorage **عمره ما اتكتب** — أي تاب جديد كان بيفتح على
+  // الفرع الأول (الرئيسي) والبيعة تتحفظ على فرع غلط.
   try {
-    saveBranchId(id)
+    localStorage.setItem(BRANCH_KEY, id)
   } catch {
     /* ignore */
   }
@@ -592,7 +597,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         let changed = false
         for (const k of Object.keys(row as Record<string, unknown>)) {
           if (SKIP.has(k)) continue
-          if (prevRow && JSON.stringify((row as Record<string, unknown>)[k]) === JSON.stringify((prevRow as Record<string, unknown>)[k])) continue
+          // 455: مقارنة مش حساسة لترتيب المفاتيح — صف راجع من jsonb مش «متغيّر»
+          if (prevRow && sameValue((row as Record<string, unknown>)[k], (prevRow as Record<string, unknown>)[k])) continue
           mt[k] = at
           changed = true
         }
@@ -618,6 +624,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     } catch {
       /* ignore */
     }
+  }
+
+  /**
+   * 456 (P0): نسخة الدورة بتيجي من لقطة وقت بدايتها. أي صف اتعمل/اتعدّل محليًا في
+   * نص الدورة (وبالتالي لسه ما اترفعش) بيضيع لو أخدنا نسخة الدورة زي ما هي.
+   * الدالة بترجّع نسخة الدورة + الصفوف المحلية اللي **لسه مستنية رفع** بس —
+   * مش كل الصفوف الغايبة، عشان صف محذوف في السحابة مايرجعش تاني.
+   */
+  const keepUnsynced = (fromRound: Tables, local: Tables): Tables => {
+    const out = { ...fromRound } as unknown as Record<string, unknown[]>
+    const mine = local as unknown as Record<string, unknown[]>
+    const tombs = getTombstones()
+    for (const table of Object.keys(mine)) {
+      if (!Array.isArray(mine[table])) continue
+      const round = (Array.isArray(out[table]) ? out[table] : []) as { id?: string }[]
+      const have = new Set(round.map((r) => String(r?.id || '')))
+      const tombsFor = tombs[table] || {}
+      const extra = (mine[table] as { id?: string }[]).filter((r) => {
+        const id = String(r?.id || '')
+        return !!id && !have.has(id) && !tombsFor[id] && isRowPending(table, id)
+      })
+      if (extra.length) out[table] = [...round, ...extra]
+    }
+    return out as unknown as Tables
   }
 
   const persist = (next: Tables) => {
@@ -853,14 +883,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         // the pull was computed from a snapshot taken before this round: keep any
         // account/branch added meanwhile, otherwise a sync silently drops the
         // account the owner just opened and every later write lands elsewhere
+        // 456 (P0): الدورة بتبدأ من نسخة وقت بدايتها، وأي بيعة بتتعمل في نص الدورة
+        // كانت بتضيع — الكود كان بيكتب نسخة الدورة على القرص بـ`kvSet` (استبدال)،
+        // والصف الجديد مش موجود فيها. وكان بيرجّع النشاط والفرع بس.
+        // دلوقتي: دمج **كل** الجداول (صف موجود محليًا وماوصلش للسحابة يفضل)،
+        // وكتابة دمجية بدون ختم `updatedAt` (الصفوف الراجعة من السيرفر مش تعديل محلي).
         const keep = dataRef.current
-        const merged: Tables = { ...res.tables }
-        const missingBiz = keep.businesses.filter((b) => !merged.businesses.some((x) => x.id === b.id))
-        if (missingBiz.length) merged.businesses = [...merged.businesses, ...missingBiz]
-        const missingBr = keep.branches.filter((b) => !merged.branches.some((x) => x.id === b.id))
-        if (missingBr.length) merged.branches = [...merged.branches, ...missingBr]
+        const merged = keepUnsynced(res.tables, keep)
+        if (merged.sales.length < keep.sales.length) {
+          // شبكة أمان: عدد الفواتير ماينزلش بسبب مزامنة — لو حصل بنسجّله بصوت عالي
+          audit('مزامنة حاولت تقلل عدد الفواتير', `${keep.sales.length} ← ${merged.sales.length}`, 'اتمنع — الفواتير المحلية اتسابت')
+          merged.sales = keep.sales
+        }
+        dataRef.current = merged
+        storedRef.current = merged
         setData(merged)
-        kvSet(isDemo() ? DEMO_DATA_KEY : DATA_KEY, merged)
+        kvMergeSet(
+          isDemo() ? DEMO_DATA_KEY : DATA_KEY,
+          {
+            ...merged,
+            users: merged.users.map((u) => ({ ...u, passwordHash: undefined, password: undefined }))
+          },
+          (stored, incoming) => mergeDocs(stored as Tables | null, incoming as Tables, getTombstones())
+        )
       }
       const n = res.pushed + res.applied
       setCloudState((c) => ({
@@ -1079,8 +1124,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     // الصفحة ترجع /login من غير أي سبب — دلوقتي بنقولها صريح
     const restored = (tables.users || []).some((u) => (u.email || '').toLowerCase() === clean)
     if (!restored) return { ok: false, error: 'الحساب ده لسه مظبوطش على السيرفر — كلّم مالك المنصة يفعّله ويرفع بياناته تاني' }
-    persist(tables)
-    await kvSet(isDemo() ? DEMO_DATA_KEY : DATA_KEY, tables)
+    // 456: الدخول بيدمج مع اللي على القرص (مش استبدال) — بيعة اتعملت قبل الدخول
+    // بثانية مايضيعش، والصفوف القديمة مايتغيّرش `updatedAt` بتاعها لمجرد الدخول.
+    const mergedLogin = mergeDocs(tables, dataRef.current, getTombstones()) as Tables
+    persist(mergedLogin)
+    await kvMergeSet(
+      isDemo() ? DEMO_DATA_KEY : DATA_KEY,
+      {
+        ...mergedLogin,
+        users: mergedLogin.users.map((u) => ({ ...u, passwordHash: undefined, password: undefined }))
+      },
+      (stored, incoming) => mergeDocs(stored as Tables | null, incoming as Tables, getTombstones())
+    )
     // 401: السيرفر تحقق من الباسورد في المحاولة دي — الدخول التالي على نفس
     // المحاولة مايعيدش التحقق محليًا (ومفيش هاش على الجهاز أصلًا)
     serverVerifiedEmail = clean

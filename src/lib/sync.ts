@@ -8,6 +8,7 @@
  *
  * No SDK: plain fetch, so the static bundle stays small.
  */
+import { sameValue, stableStr } from '@/lib/stable'
 import type { AuditRow, Tables } from './types'
 import { ENTITY_PERM } from './entity-perms'
 
@@ -453,7 +454,8 @@ function rowsOf(data: Tables, entity: Entity, businessId: string): Record<string
 }
 
 function signature(row: Record<string, unknown>): string {
-  return JSON.stringify(row)
+  // 455: ترتيب المفاتيح مش فرق — jsonb بيرجّع نفس القيم بترتيب تاني
+  return stableStr(row)
 }
 
 /**
@@ -769,7 +771,7 @@ export async function pushChanges(
           const sentPayload = sentRow.payload as Record<string, unknown>
           for (const k of Object.keys(sentPayload)) {
             if (SKIP.has(k)) continue
-            if (JSON.stringify(sentPayload[k]) !== JSON.stringify((r.payload as Record<string, unknown>)[k])) {
+            if (!sameValue(sentPayload[k], (r.payload as Record<string, unknown>)[k])) {
               lost.push(`${entity}.${k}`)
             }
           }
@@ -897,6 +899,11 @@ function clearLocalEdits(entity: string, rowIds: string[]) {
 
 function isDirty(entity: string, rowId: string): boolean {
   return !!readDirty()[entity]?.[rowId]
+}
+
+/** صف محلي لسه ما اترفعش — يُستخدم عشان المزامنة ما تمسحش شغل حصل في نص الدورة */
+export function isRowPending(entity: string, rowId: string): boolean {
+  return isDirty(entity, rowId)
 }
 
 /**

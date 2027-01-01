@@ -1129,6 +1129,19 @@ export function markLocalEdit(entity: string, rowId: string) {
   writeDirty(d)
 }
 
+/**
+ * 502: دورة نجحت بالكامل (مفيش صف مرفوض/معزول/متخطّى) = مفيش حاجة معلّقة.
+ * العلامات القديمة كانت بتفضل في `mkp-local-edits` فالبانر «بيتزامن» يفضل ظاهر
+ * للأبد رغم إن كل حاجة اترفعت.
+ */
+export function clearAllLocalEdits() {
+  try {
+    localStorage.removeItem(DIRTY_KEY)
+  } catch {
+    /* ignore */
+  }
+}
+
 function clearLocalEdits(entity: string, rowIds: string[]) {
   if (!rowIds.length) return
   const d = readDirty()

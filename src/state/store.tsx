@@ -26,7 +26,7 @@ import { PERMISSIONS } from '@/lib/types'
 import { emptySeed } from '@/lib/seed-base'
 import { expectedCashOf } from '@/lib/metrics'
 import { clearUnsynced } from '@/lib/unsynced'
-import { highestKnownNumber, reserveNumberBlock, bootstrapPull, commitPullCursor, capAuditLog, getTombstones, isRowPending, markDeleted, markLocalEdit, mergeLocalOnlyRows, pendingEditCount, pendingEditsSummary, purgeSecretFields, quarantineSummary, saveLastSync } from '@/lib/sync'
+import { highestKnownNumber, reserveNumberBlock, bootstrapPull, commitPullCursor, capAuditLog, getTombstones, isRowPending, markDeleted, markLocalEdit, mergeLocalOnlyRows, clearAllLocalEdits, pendingEditCount, pendingEditsSummary, purgeSecretFields, quarantineSummary, saveLastSync } from '@/lib/sync'
 import { mergeDocs } from '@/lib/merge-docs'
 import { approverChain, totalsOfShift } from '@/lib/reports'
 import { branchScopeIds, can as canAccess, missingBranch } from '@/lib/access'
@@ -1301,7 +1301,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setCloudState((c) => ({
         ...c,
         joinCode: getClaimCode(cloudKeyOf(business)),
-        status: stillPending ? 'pending' : 'ok',
+        status: stillPending && !clean ? 'pending' : 'ok',
         lastSync: new Date().toISOString(),
         error: stillPending
           ? `${stillPending} ${'تعديل لسه معلّق على الجهاز بعد الرفع'} (${stuckText})${why ? ' — ' + why : ''}`
@@ -1311,7 +1311,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setPendingCount(stillPending)
       // 494: اللافتة «معلّق» بتتشال لما مفيش حاجة معلّقة فعلًا — قبل كده كانت
       // بتفضل ظاهرة للأبد لو الدورة رجعت بخطأ مرة واحدة.
-      if (!stillPending) clearUnsynced()
+      // 502: دورة نضيفة = مفيش حاجة معلّقة فعلًا. العلامات القديمة بتتشال،
+      // وإلا البانر «بيتزامن — فيه صفوف لسه مرفوعتش» يفضل ظاهر بعد النجاح.
+      const clean = !res.refused?.length && !res.quarantined?.length && !res.blocked?.length
+      if (clean) clearAllLocalEdits()
+      if (!stillPending || clean) clearUnsynced()
       localStorage.setItem('mkp-last-sync', new Date().toISOString())
       // an approved shop with a menu goes live by itself, once
       if (business.approval === 'approved' && business.active !== false && business.site?.published === undefined) {

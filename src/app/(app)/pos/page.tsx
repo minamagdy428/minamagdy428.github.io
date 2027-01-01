@@ -1170,7 +1170,7 @@ export default function POSPage() {
             <div className="flex gap-1.5">
               <input
                 className={`input input-sm flex-1 ${couponErr ? 'border-coral/60' : ''}`}
-                placeholder={tx('كود خصم')}
+                placeholder={tx('كود خصم أو كوبون')}
                 value={coupon}
                 onChange={(e) => {
                   setCoupon(e.target.value.toUpperCase())
@@ -1178,7 +1178,7 @@ export default function POSPage() {
                 }}
               />
               <button className="btn-soft btn-sm px-3" onClick={applyCoupon} type="button">
-                {tx('تأكيد الكود')}
+                {tx('تطبيق كود الخصم')}
               </button>
               {/* 463: أزرار سريعة + خصم مخصص (نسبة أو مبلغ) */}
               {[5, 10, 15].map((pct) => (

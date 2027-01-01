@@ -1705,6 +1705,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }
 
   const logout = () => {
+    // 448: revoke the cloud session on the server before dropping it locally
+    signOutCloud()
     setUserId(null)
     localStorage.removeItem(SESSION_KEY)
     // a signed-out device must not keep the previous session's app shell: drop

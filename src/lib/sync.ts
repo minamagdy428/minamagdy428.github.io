@@ -242,6 +242,21 @@ async function accessToken(): Promise<string> {
 }
 
 export function signOutCloud() {
+  // 448: sign-out must kill the session on the server, not only in this browser.
+  // A copied access/refresh token used to keep working after the person signed out.
+  try {
+    const ses = getSession()
+    const cfg = getCloudCfg()
+    if (cfg?.url && ses?.access_token) {
+      void fetch(`${cfg.url}/auth/v1/logout`, {
+        method: 'POST',
+        keepalive: true,
+        headers: { apikey: cfg.key, Authorization: `Bearer ${ses.access_token}` }
+      }).catch(() => undefined)
+    }
+  } catch {
+    /* never block a sign-out on the network */
+  }
   saveSession(null)
   setState({ lastPull: '', lastPush: '', cloudKey: '' })
 }

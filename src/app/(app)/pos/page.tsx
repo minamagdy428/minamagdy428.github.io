@@ -952,9 +952,22 @@ export default function POSPage() {
                 <button className="btn-dark" onClick={() => setShiftReport(true)}>
                   <Icon name="file" size={15} /> {tx('تقرير الوردية')}
                 </button>
-                <button className="btn-dark" onClick={async () => { setShiftCash(''); setShiftModal('close') }}>
-                  <Icon name="cash" size={16} /> {tx('تقفيل الوردية')}
-                </button>
+                {(() => {
+                  // 470: نفس حارس /shifts — الكاشير ميقفلش وردية مش بتاعته، والزرار نفسه ميتفعّلش
+                  const sh = currentShift()
+                  const mineShift = !sh?.staffId || sh.staffId === user?.id || !!user?.isPlatformOwner || user?.role === 'owner' || user?.role === 'manager'
+                  if (!mineShift)
+                    return (
+                      <span className="text-[11.5px] text-amber-300 self-center px-2">
+                        {tx('الوردية دي مفتوحة على اسم')} {sh?.staffName || sh?.staffId} — {tx('مالهاش تقفيل من حسابك')}
+                      </span>
+                    )
+                  return (
+                    <button className="btn-dark" onClick={async () => { setShiftCash(''); setShiftModal('close') }}>
+                      <Icon name="cash" size={16} /> {tx('تقفيل الوردية')}
+                    </button>
+                  )
+                })()}
               </div>
             </>
           ) : (
@@ -2002,7 +2015,16 @@ export default function POSPage() {
               dir="ltr"
               inputMode="decimal"
               value={discVal}
-              onChange={(e) => setDiscVal(e.target.value.replace(/[^0-9.]/g, ''))}
+              onChange={(e) => {
+                const raw = e.target.value.replace(/[^0-9.]/g, '')
+                // 479: نسبة أكبر من 100 مرفوضة عند الكتابة نفسها، مش مقصوصة في الحساب
+                if (discType === 'percent' && Number(raw) > 100) {
+                  setDiscVal('100')
+                  toast.push(tx('النسبة القصوى 100% — تم ضبطها على 100'), 'err')
+                  return
+                }
+                setDiscVal(raw)
+              }}
             />
           </Field>
           {(() => {
@@ -2108,9 +2130,16 @@ export default function POSPage() {
                   openShift(v)
                   toast.push(tx('تم فتح الوردية'))
                 } else if (shift) {
-                  closeShift(v)
-                  const diff = Math.round((v - shiftExpected) * 100) / 100
-                  toast.push(diff === 0 ? tx('تم تقفيل الوردية — الصندوق مطابق') : tx('تم التقفيل') + '— ' + tx('فرق') + (money(diff, cur)))
+                  try {
+                    closeShift(v)
+                    const diff = Math.round((v - shiftExpected) * 100) / 100
+                    toast.push(diff === 0 ? tx('تم تقفيل الوردية — الصندوق مطابق') : tx('تم التقفيل') + '— ' + tx('فرق') + (money(diff, cur)))
+                  } catch (e) {
+                    // 470: الرفض بيتقال — قبل كده كان استثناء بيضيع والنافذة بتقفل كأنه نجح
+                    toast.push(String((e as Error)?.message || tx('مش قادر أقفل الوردية')), 'err')
+                    setShiftModal(null)
+                    return
+                  }
                 }
                 setShiftModal(null)
               }}

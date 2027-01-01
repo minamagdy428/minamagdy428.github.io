@@ -741,10 +741,58 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
+  /**
+   * 476 (P0): جهازين أوفلاين ممكن ياخدوا نفس رقم الفاتورة. الحارس المحلي مش
+   * شايف التاني، فالتكرار بيوصل السحابة. هنا بنعيد ترقيم **اللي اتسجل بعدين**
+   * لأعلى رقم متاح، وبنكتب سطر سجل بالرقم القديم والجديد — مفيش حذف ومفيش تكرار.
+   */
+  const dedupeSaleNumbers = (t: Tables): Tables => {
+    const sales = t.sales || []
+    if (sales.length < 2) return t
+    const maxOf = new Map<string, number>()
+    for (const s of sales) {
+      const b = s.businessId || ''
+      maxOf.set(b, Math.max(maxOf.get(b) || 0, Number(s.number) || 0))
+    }
+    const used = new Map<string, Set<number>>()
+    const ordered = [...sales].sort((a, b) => String(a.createdAt || a.at || '').localeCompare(String(b.createdAt || b.at || '')))
+    const renumbered: { id: string; from: number; to: number }[] = []
+    const fixed = new Map<string, number>()
+    for (const s of ordered) {
+      const b = s.businessId || ''
+      const set = used.get(b) || new Set<number>()
+      used.set(b, set)
+      let n = Number(s.number) || 0
+      if (n > 0 && set.has(n)) {
+        const next = (maxOf.get(b) || 0) + 1
+        maxOf.set(b, next)
+        renumbered.push({ id: s.id, from: n, to: next })
+        fixed.set(s.id, next)
+        n = next
+      }
+      if (n > 0) set.add(n)
+    }
+    if (!renumbered.length) return t
+    const rows = renumbered.map((r) => ({
+      id: 'aud-renum-' + r.id + '-' + Math.random().toString(36).slice(2, 6),
+      businessId: sales.find((x) => x.id === r.id)?.businessId || '',
+      at: new Date().toISOString(),
+      who: 'المزامنة',
+      action: 'إعادة ترقيم بسبب تعارض مزامنة',
+      target: '#' + r.from + ' → #' + r.to,
+      extra: 'فاتورة ' + r.id
+    }))
+    return {
+      ...t,
+      sales: sales.map((s) => (fixed.has(s.id) ? { ...s, number: fixed.get(s.id) as number } : s)),
+      auditLog: [...rows, ...(t.auditLog || [])] as Tables['auditLog']
+    }
+  }
+
   /** 466: تطبيق نتيجة دورة مزامنة — كل مسار جاي من السحابة يمر من هنا */
   const applySyncResult = (round: Tables) => {
     const keep = dataRef.current
-    const merged = keepUnsynced(round, keep)
+    const merged = dedupeSaleNumbers(keepUnsynced(round, keep))
     if (merged.sales.length < keep.sales.length) {
       audit('مزامنة حاولت تقلل عدد الفواتير', `${keep.sales.length} ← ${merged.sales.length}`, 'اتمنع — الفواتير المحلية اتسابت')
       merged.sales = keep.sales
@@ -1460,7 +1508,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         lastSync: new Date().toISOString(),
         synced: 0
       }))
-      audit('تسجيل دخول', clean)
+      {
+        const who = dataRef.current.users.find((u) => (u.email || '').toLowerCase() === clean)
+        audit('تسجيل دخول', clean, undefined, who?.businessIds?.[0], who ? `${who.name} (${who.email})` : clean)
+      }
       return { ok: true }
     } catch (e) {
       return { ok: false, error: String((e as Error)?.message || e).slice(0, 120) }
@@ -1581,7 +1632,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
         if (r.ok) {
           const u = dataRef.current.users.find((x) => (x.email || '').toLowerCase() === String(email || '').toLowerCase())
-          audit('تسجيل دخول', String(email || ''), undefined, u?.businessIds?.[0])
+          audit('تسجيل دخول', String(email || ''), undefined, u?.businessIds?.[0], u ? `${u.name} (${u.email})` : String(email || ''))
           return { ok: true }
         }
         if (r.choices) return { ok: false, error: 'choose-business', choices: r.choices } as never

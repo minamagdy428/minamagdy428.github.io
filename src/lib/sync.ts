@@ -200,15 +200,23 @@ async function authCall<T>(path: string, body: unknown, cfg: CloudCfg): Promise<
     /* ignore */
   }
   let res: Response
+  // 546: نداء المصادقة كان **بلا مهلة** — تحديث التوكن المعلّق كان بيسيب كل
+  // نداءات الدورة مستنية للأبد (وده اللي ظهر «طلب من غير رد» في التتبّع).
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 8_000)
   try {
     res = await fetch(`${cfg.url}/auth/v1/${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', apikey: cfg.key },
-      body: JSON.stringify(body)
+      body: JSON.stringify(body),
+      signal: ctrl.signal
     })
   } catch (e) {
     entry.ms = Date.now() - t0
+    entry.status = 0
     throw e
+  } finally {
+    clearTimeout(timer)
   }
   entry.ms = Date.now() - t0
   entry.status = res.status
@@ -254,12 +262,20 @@ export async function signUp(email: string, password: string): Promise<CloudSess
   return s
 }
 
+let refreshInFlight: Promise<string> | null = null
+let refreshFailedAt = 0
+
 async function accessToken(): Promise<string> {
   const cfg = getCloudCfg()
   if (!cfg) throw new Error('cloud-not-configured')
   const s = getSession()
   if (!s) throw new Error('signed-out')
   if (s.expires_at - 60_000 > Date.now()) return s.access_token
+  // 546: تجديد واحد فقط في المرة، ومفيش إعادة محاولة لمدة دقيقة بعد فشل —
+  // قبل كده كل نداء كان بيعمل refresh لوحده، والبطء كان بيتضاعف
+  if (refreshFailedAt && Date.now() - refreshFailedAt < 60_000) throw new Error('signed-out')
+  if (refreshInFlight) return refreshInFlight
+  refreshInFlight = (async () => {
   try {
     const r = await authCall<AuthReply>('token?grant_type=refresh_token', { refresh_token: s.refresh_token }, cfg)
     const next: CloudSession = {
@@ -269,11 +285,17 @@ async function accessToken(): Promise<string> {
       expires_at: Date.now() + (r.expires_in || 3600) * 1000
     }
     saveSession(next)
+    refreshFailedAt = 0
     return next.access_token
   } catch {
+    refreshFailedAt = Date.now()
     saveSession(null)
     throw new Error('signed-out')
+  } finally {
+    refreshInFlight = null
   }
+  })()
+  return refreshInFlight
 }
 
 export function signOutCloud() {
@@ -321,6 +343,21 @@ export function abortActiveSync() {
 async function rest<T>(path: string, init: RequestInit = {}, timeoutMs = 45_000): Promise<T> {
   const cfg = getCloudCfg()
   if (!cfg) throw new Error('cloud-not-configured')
+  // 546: المدخل بيتسجل **قبل** انتظار التوكن كمان — التعليق كان في التجديد،
+  // والمدة كانت بتظهر كأنها «طلب من غير رد» بلا اسم
+  const netStart0 = Date.now()
+  const netEntry0: { method: string; path: string; ms: number; stage: string; status?: number } = {
+    method: String(init.method || 'GET').toUpperCase(),
+    path: String(path).split('?')[0],
+    ms: -1,
+    stage: currentStage
+  }
+  try {
+    netLog.push(netEntry0)
+    if (netLog.length > 60) netLog = netLog.slice(-40)
+  } catch {
+    /* ignore */
+  }
   const token = await accessToken()
   // 494: من غير مهلة، أي طلب بيتعلّق (شبكة بطيئة/سيرفر ساكت) بيسيب دورة
   // المزامنة شغالة للأبد والزرار على «بيرفع…» من غير رسالة. 15 ثانية وبعدها
@@ -337,18 +374,7 @@ async function rest<T>(path: string, init: RequestInit = {}, timeoutMs = 45_000)
    * نداء — والسبب كان الطلب المعلّق نفسه. دلوقتي المدخل موجود من أول لحظة،
    * ومدة الطلب المعلّق بتظهر سالبة (-1) لو لسه ما خلصش وقت الـflush.
    */
-  const netEntry: { method: string; path: string; ms: number; stage: string; status?: number } = {
-    method: netMethod,
-    path: netPath,
-    ms: -1,
-    stage: currentStage
-  }
-  try {
-    netLog.push(netEntry)
-    if (netLog.length > 60) netLog = netLog.slice(-40)
-  } catch {
-    /* ignore */
-  }
+  const netEntry = netEntry0
   const recordNet = (status?: number) => {
     try {
       netEntry.ms = Date.now() - netStart
@@ -1043,6 +1069,24 @@ export async function pushChanges(
   let firstError: (Error & { status?: number }) | null = null
   const sent: Record<string, Record<string, string>> = {}
   for (const [entity, rows] of byEntity) {
+    /**
+     * 547: كيانات التعريف (`businesses`/`users`) بتتغير نادرًا، ومهلة الرفع فيها
+     * كانت بتاكل نص الدورة لما تعلّق. بنحاول مرة كل 5 دقايق بس، ولو فشلت تفضل
+     * للدورة الجاية — الدورة تكمل باقي الكيانات.
+     */
+    if (entity === 'businesses' || entity === 'users') {
+      const k = `mkp-push-at-${entity}`
+      try {
+        const last = Number(sessionStorage.getItem(k) || 0)
+        if (last && Date.now() - last < 5 * 60_000) {
+          traceMark(`push:${entity}-skip`)
+          continue
+        }
+        sessionStorage.setItem(k, String(Date.now()))
+      } catch {
+        /* ignore */
+      }
+    }
     traceMark(`push:${entity}`, `rows=${rows.length}`)
     const attemptSend = async () => {
       for (let i = 0; i < rows.length; i += CHUNK) {

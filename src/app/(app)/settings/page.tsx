@@ -23,9 +23,12 @@ import EtaPanel from '@/components/EtaPanel'
 
 export default function SettingsPage() {
   const { tx } = useT()
-  const { business, businesses, branches, data, user, can, switchBusiness, update, insert, remove, resetDemo, setTheme, persistMany, cloud, setCloud, cloudSignIn, cloudSignUp, cloudSignOut, cloudSync, cloudJoin } = useApp()
+  const { business, businesses, branches, data, user, can, switchBusiness, update, insert, remove, resetDemo, setTheme, persistMany, cloud, setCloud, cloudSignIn, cloudSignUp, cloudSignOut, cloudSync, cloudJoin, reloadFromCloud } = useApp()
   const toast = useToast()
   // 405: المفتاح المحفوظ **مايتعرضش** في الخانة ولا في الـDOM — الخانة للكتابة بس
+  // 473: سحب كامل من السحابة
+  const [reloading, setReloading] = useState(false)
+  const [reloadMsg, setReloadMsg] = useState('')
   const [aiKeyDraft, setAiKeyDraft] = useState<string>('')
   // 390: لو تعديل على الجهاز ده اتغطى بتعديل أحدث من جهاز تاني — لازم يعرف
   const [overwritten, setOverwritten] = useState<OpenConflict[]>([])
@@ -1551,6 +1554,25 @@ export default function SettingsPage() {
             <Link href="/backup" className="btn-gold w-fit">
               <Icon name="download" size={16} /> {tx('افتح مركز النسخ والتصدير')}
             </Link>
+            {/* 473: خطة النجاة — أي جهاز بيلاقي نفسه فاضي بيسحب كل حاجة من السحابة */}
+            <button
+              className="btn-soft w-fit"
+              disabled={reloading}
+              onClick={async () => {
+                setReloading(true)
+                setReloadMsg('')
+                const r = await reloadFromCloud()
+                setReloading(false)
+                setReloadMsg(
+                  r.ok
+                    ? tx('اتسحب') + ' ' + r.rows + ' ' + tx('صف') + ' · ' + tx('اتطبّق') + ' ' + r.applied
+                    : tx('السحب فشل:') + ' ' + (r.error || '')
+                )
+              }}
+            >
+              <Icon name="refresh" size={16} /> {reloading ? tx('بيسحب من السحابة…') : tx('إعادة تحميل البيانات من السحابة')}
+            </button>
+            {reloadMsg ? <p className="text-[11.5px] text-slate-300">{reloadMsg}</p> : null}
             <p className="text-[11px] text-slate-500">
               {tx('من هناك: تصدير CSV لكل نوع بيانات، نسخة كاملة بملف واحد، واسترجاع بمراجعة الملف وتأكيد صريح قبل أي مسح.')}
             </p>

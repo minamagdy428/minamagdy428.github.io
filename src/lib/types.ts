@@ -870,6 +870,8 @@ export interface Shift {
   openedByName?: string
   closedBy?: ID
   closedByName?: string
+  /** 472: الجهاز اللي اتفتحت منه الوردية (الدرج مربوط بالجهاز) */
+  deviceId?: string
   openedAt: string
   closedAt?: string
   openingCash: number

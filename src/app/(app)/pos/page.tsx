@@ -50,6 +50,7 @@ export default function POSPage() {
   const [customerId, setCustomerId] = useState('')
   const [discountType, setDiscountType] = useState<'none' | 'percent' | 'fixed'>('none')
   // 463: خصم مخصص + حد موافقة (نسبة/مبلغ) + سبب إلزامي فوق الحد
+  const [payErr, setPayErr] = useState('')
   const [discOpen, setDiscOpen] = useState(false)
   const [discType, setDiscType] = useState<'percent' | 'fixed'>('percent')
   const [discVal, setDiscVal] = useState('')
@@ -543,11 +544,21 @@ export default function POSPage() {
   // T8: الدفع مرة واحدة — ضغطة مزدوجة مابتعملش فاتورتين ولا بتفضّي السلة من غير فاتورة
   const paying = useRef(false)
   const doCheckout = async () => {
-    if (!lines.length || paying.current) return
+    if (!lines.length) {
+      setPayErr(tx('السلة فاضية — ضيف صنف الأول'))
+      return
+    }
+    if (paying.current) {
+      // ضغطة تانية والبيعة الأولى شغالة: بنقولها، مش بنسكت
+      setPayErr(tx('البيعة الأولى لسه بتتحفظ — استنى ثانية'))
+      return
+    }
     // a part payment is a real sale: the invoice closes as «مدفوعة جزئيًا» with the rest showing on it
     const partial = remaining > 0.01
     // 463: خصم 100% = فاتورة صفر مدفوعة — مش خطأ
     if (paid <= 0 && total > 0.005) {
+      console.error('[pos] reject: NO_PAYMENT', { total, paid })
+      setPayErr(tx('سجّل المبلغ المدفوع الأول'))
       toast.push(tx('سجّل المبلغ المدفوع الأول'), 'err')
       return
     }
@@ -559,6 +570,7 @@ export default function POSPage() {
     if (appliedCoupon && business) {
       const claim = await claimCoupon(business.accountNumber, appliedCoupon, customerId || undefined)
       if (!claim.ok) {
+        console.error('[pos] reject: COUPON', claim)
         paying.current = false
         const why =
           claim.reason === 'exhausted'
@@ -580,8 +592,14 @@ export default function POSPage() {
     // بيطبعوا نفس الرقم على إيصالين، والداتا بعدين تتصحح والورق يفضل غلط
     let numberOverride: number | undefined
     try {
-      numberOverride = await claimSaleNumber()
-    } catch {
+      // 474: تخصيص الرقم بيفتح معاملة IndexedDB — لو علّق لأي سبب، الزرار كان
+      // يفضل «مضغوط» بلا نهاية ولا بيعة ولا رسالة. مهلة صريحة وبعدها نكمّل بالعدّاد المحلي.
+      numberOverride = await Promise.race([
+        claimSaleNumber(),
+        new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 2500))
+      ])
+    } catch (e) {
+      console.error('[pos] claimSaleNumber failed:', e)
       numberOverride = undefined
     }
     try {
@@ -605,6 +623,8 @@ export default function POSPage() {
       paying.current = false
       // رسالة صريحة تحت الكاشير بدل شاشة بيضاء — السلة تفضل زي ما هي
       const msg = (e as Error)?.message || tx('مش قادر أكمّل البيع')
+      console.error('[pos] checkout failed:', e)
+      setPayErr(msg)
       toast.push(msg, 'err')
       // 469: البيعة اتوقفت عشان مفيش وردية — نفتح نافذة الوردية على طول،
       // والسلة بتفضل زي ما هي فالكاشير مايخسرش الأوردر.
@@ -615,13 +635,20 @@ export default function POSPage() {
     // معناه عميل دفع وإيصال مش موجود في السجل
     const saved = await confirmSaved(sale.id)
     if (!saved) {
+      console.error('[pos] reject: NOT_SAVED', { id: sale.id, number: sale.number })
       paying.current = false
+      setPayErr(tx('الفاتورة ماحفظتش — مفيش إيصال. جرّب تبيع تاني'))
       toast.push(tx('الفاتورة ماحفظتش — مفيش إيصال. جرّب تبيع تاني'), 'err')
       return
     }
     setPayOpen(false)
     setReceipt(sale)
+    console.info('[pos] sale ok', { id: sale.id, number: sale.number, total: sale.total })
     reset()
+    // 474 (P0): الحارس ده كان بيفضل مقفول بعد **أول بيعة ناجحة**، فكل بيعة بعدها
+    // كانت ترجع من غير ما تعمل حاجة ولا تقول سبب — «البيعة مش بتكتمل، ومفيش رسالة».
+    paying.current = false
+    setPayErr('')
     toast.push(tx('تم البيع') + '— ' + tx('فاتورة') + '#' + (sale.number))
   }
 
@@ -789,6 +816,7 @@ export default function POSPage() {
           setPayments([])
           setCashInput(String(Math.max(0, Math.round((total - tip) * 100) / 100)))
           paying.current = false
+          setPayErr('')
           setPayOpen(true)
         }
         } catch (err) {
@@ -1404,10 +1432,15 @@ export default function POSPage() {
         wide
         footer={
           <>
+            {payErr ? (
+              <div className="w-full mb-2 rounded-xl bg-coral/10 border border-coral/40 px-3 py-2 text-[12.5px] font-bold text-coral" role="alert">
+                {payErr}
+              </div>
+            ) : null}
             <button className="btn-dark" onClick={() => setPayOpen(false)}>
               {tx('رجوع')}
             </button>
-            <button className="btn-gold" onClick={doCheckout} disabled={paid <= 0}>
+            <button className="btn-gold" onClick={doCheckout} disabled={paid <= 0 || paying.current}>
               {remaining > 0.01 ? `${tx('تأكيد دفع جزئي')} · ${tx('المتبقي')} ${money(remaining, cur)}` : tx('تأكيد الدفع')}
             </button>
           </>
@@ -1992,9 +2025,23 @@ export default function POSPage() {
                     <Field label={tx('سبب الخصم (مطلوب)')}>
                       <input className="input" value={discReason} onChange={(e) => setDiscReason(e.target.value)} />
                     </Field>
-                    <Field label={tx('PIN المدير أو باسورده')}>
-                      <input className="input" type="password" dir="ltr" value={discPin} onChange={(e) => setDiscPin(e.target.value)} />
+                    <Field label={tx('اعتماد المدير — PIN أو باسورد')}>
+                      <input
+                        className="input"
+                        type="password"
+                        dir="ltr"
+                        value={discPin}
+                        onChange={(e) => setDiscPin(e.target.value)}
+                        aria-label={tx('اعتماد المدير — PIN من 4 لـ8 أرقام، أو باسورد المالك/المدير')}
+                        placeholder={tx('PIN من 4 لـ8 أرقام، أو باسورد المالك')}
+                      />
+                      <div className="text-[11px] text-slate-400 mt-1">
+                        {tx('PIN المدير من 4 لـ8 أرقام، أو باسورد المالك/المدير')}
+                      </div>
                     </Field>
+                    {discApprovedBy ? (
+                      <div className="text-[12px] font-bold text-emerald-400">✓ {tx('اتعتمد من')} {discApprovedBy}</div>
+                    ) : null}
                   </div>
                 ) : null}
                 {discErr ? <div className="text-coral font-bold">{discErr}</div> : null}
@@ -2017,8 +2064,14 @@ export default function POSPage() {
                 if (over) {
                   if (!discReason.trim()) return setDiscErr(tx('سبب الخصم مطلوب فوق الحد'))
                   const who = await checkManagerWho(discPin)
-                  if (!who) return setDiscErr(tx('PIN أو باسورد المدير غلط'))
+                  if (!who) return setDiscErr(tx('PIN أو باسورد المدير غلط — جرّب تاني'))
                   setDiscApprovedBy(who)
+                  setDiscErr('')
+                  // اعتماد ناجح: نطبّق الخصم على طول عشان مفيش خطوة تانية مخفية
+                  setDiscountType(discType)
+                  setDiscountValue(v)
+                  setDiscOpen(false)
+                  return
                 } else setDiscApprovedBy('')
                 setDiscountType(discType)
                 setDiscountValue(v)

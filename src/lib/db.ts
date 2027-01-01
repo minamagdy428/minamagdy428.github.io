@@ -259,11 +259,17 @@ export async function kvClaimSaleNumber(docKey: string, counterKey: string, busi
       const t = db.transaction(KV, 'readwrite')
       const store = t.objectStore(KV)
       let claimed = 1
-      let pending = 2
-      const done = () => {
-        pending -= 1
-        if (pending === 0) resolve(claimed)
+      // 474: الحارس كان بيستنى **حدثين** (onerror + onabort) قبل ما يحل الوعد،
+      // ولو الحدثين مش جم مع بعض الزرار يفضل «مضغوط» للأبد: مفيش بيعة ومفيش
+      // رسالة. أي نهاية للمعاملة بتحل الوعد مرة واحدة، والـtimeout شبكة أمان.
+      let settled = false
+      const settle = () => {
+        if (settled) return
+        settled = true
+        resolve(claimed)
       }
+      const done = settle
+      setTimeout(settle, 4000)
       const gDoc = store.get(docKey)
       const gCnt = store.get(counterKey)
       let docMax = 0
@@ -283,7 +289,7 @@ export async function kvClaimSaleNumber(docKey: string, counterKey: string, busi
         counter = Number(gCnt.result) || 0
         compute()
       }
-      t.oncomplete = () => resolve(claimed)
+      t.oncomplete = () => settle()
       t.onerror = () => done()
       t.onabort = () => done()
     })

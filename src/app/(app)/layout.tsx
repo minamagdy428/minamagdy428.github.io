@@ -54,7 +54,7 @@ const NAV: { href: string; label: string; key: string; icon: string; perm?: stri
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const { t , tx } = useT()
-  const { ready, user, business, branch, businesses, branches, switchBusiness, switchBranch, logout, can, online, pendingCount, cloud, alerts, flushOutbox, data, currentShift, setLocale, demoNotice, ackDemoNotice, changeOwnPassword, cloudSync } = useApp()
+  const { booting, cloudEmpty, ready, user, business, branch, businesses, branches, switchBusiness, switchBranch, logout, can, online, pendingCount, cloud, alerts, flushOutbox, data, currentShift, setLocale, demoNotice, ackDemoNotice, changeOwnPassword, cloudSync } = useApp()
   const locale = user?.locale || business?.defaultLocale || 'ar'
   // a cashier tied to one branch stays on it: no branch switcher for them
   const canSeeAllBranches =
@@ -222,6 +222,11 @@ const NEED_LABEL: Record<string, string> = {
     if (!ready || !user || !business) return
     const path = window.location.pathname.replace(/\/$/, '')
     if (path === '/start') return
+    // 473 (P0): لسه بنسحب بيانات الحساب من السحابة — مفيش تحويل لمعالج التأسيس
+    // قبل ما السحب يخلص ويرجع صفر. «مطعم فاضي» قرار بيتاخد بعد السحب مش قبله.
+    if (booting) return
+    // 473.4: الوييزارد مش بيظهر غير لما السحابة تأكد إن الحساب فاضي فعلًا
+    if (!cloudEmpty) return
     if (user.isPlatformOwner) return
     // الوييزارد للمالك بس: الكاشير بيدخل على شاشة الكاشير على طول
     if (user.role !== 'owner') return

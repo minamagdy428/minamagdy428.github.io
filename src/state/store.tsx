@@ -24,7 +24,7 @@ import { migrateDeviceBranches, migrateProductBranchStock, migrateStockByBranch,
 import { PERMISSIONS } from '@/lib/types'
 import { buildSeed, emptySeed } from '@/lib/seed'
 import { expectedCashOf } from '@/lib/metrics'
-import { capAuditLog, getTombstones, isRowPending, markDeleted, markLocalEdit, pendingEditCount, purgeSecretFields } from '@/lib/sync'
+import { bootstrapPull, commitPullCursor, capAuditLog, getTombstones, isRowPending, markDeleted, markLocalEdit, pendingEditCount, purgeSecretFields } from '@/lib/sync'
 import { mergeDocs } from '@/lib/merge-docs'
 import { sellingBlocked } from '@/lib/trial'
 import { checkPassword } from '@/lib/password'
@@ -284,6 +284,12 @@ interface Ctx {
   nextSaleNumber: (branchId?: string) => number
   /** 448: احجز رقم الفاتورة قبل الحفظ — التبويبات بتتشارك العدّاد في معاملة واحدة */
   claimSaleNumber: (branchId?: string) => Promise<number>
+  /** 473: إعادة تحميل كل البيانات من السحابة (خطة نجاة لأي جهاز فاضي) */
+  reloadFromCloud: () => Promise<{ ok: boolean; rows: number; applied: number; error?: string }>
+  /** 473: لسه بنسحب بيانات الحساب من السحابة — الوييزارد مايظهرش قبلها */
+  booting: boolean
+  /** 473.4: السحابة **أكدت** إن الحساب فاضي — الوييزارد بيظهر بس ساعتها */
+  cloudEmpty: boolean
   /** 451: تأكيد إن الفاتورة اتكتبت فعلًا قبل طباعة الإيصال */
   confirmSaved: (saleId: string) => Promise<boolean>
   openShift: (openingCash: number, note?: string) => void
@@ -714,6 +720,59 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     )
   }
 
+  /**
+   * 473 (P0): مطعم بيقوم فاضي. لو المستند المحلي فاضي (جهاز جديد · تخزين متمسوح ·
+   * متصفح تاني) بنسحب **كل** الصفوف من السحابة قبل أي قرار «نشاط جديد».
+   */
+  const reloadFromCloud = async (): Promise<{ ok: boolean; rows: number; applied: number; error?: string }> => {
+    const biz = business || dataRef.current.businesses[0]
+    if (!biz) return { ok: false, rows: 0, applied: 0, error: 'no-account' }
+    const key = biz.accountNumber
+    if (!key) return { ok: false, rows: 0, applied: 0, error: 'no-cloud-key' }
+    try {
+      const res = await bootstrapPull(dataRef.current, key)
+      if (res.tables) applySyncResult(res.tables)
+      commitPullCursor(res.cursor || '')
+      audit('إعادة تحميل من السحابة', `${key} · ${res.rows} صف`, res.applied ? `${res.applied} اتطبّق` : 'مفيش جديد')
+      return { ok: true, rows: res.rows, applied: res.applied }
+    } catch (e) {
+      const msg = String((e as Error)?.message || e)
+      return { ok: false, rows: 0, applied: 0, error: msg }
+    }
+  }
+
+  // 473: على جهاز فاضي، السحب الكامل بيحصل **قبل** أي تحويل لمعالج التأسيس
+  const [booting, setBooting] = useState(true)
+  const [cloudEmpty, setCloudEmpty] = useState(true)
+  const bootTried = useRef(false)
+  useEffect(() => {
+    if (!ready) return
+    if (bootTried.current) return
+    const biz = business
+    if (!user || !biz) {
+      setBooting(false)
+      return
+    }
+    const empty = !data.products.some((p) => p.businessId === biz.id) && !data.sales.some((x) => x.businessId === biz.id)
+    if (!empty) {
+      bootTried.current = true
+      setBooting(false)
+      return
+    }
+    bootTried.current = true
+    void (async () => {
+      try {
+        const r = await reloadFromCloud()
+        // 473.4: قفل الوييزارد — بيظهر بس لو السحابة رجّعت صفر صف.
+        // حساب موجود على السحابة ومستند فاضي = ممنوع «نشاط جديد».
+        if (r.ok && r.rows > 0) setCloudEmpty(false)
+      } finally {
+        setBooting(false)
+      }
+    })()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, user?.id, business?.id])
+
   /** 466: تطبيق نتيجة دورة مزامنة — كل مسار جاي من السحابة يمر من هنا */
   const applySyncResult = (round: Tables) => {
     const keep = dataRef.current
@@ -971,6 +1030,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         // وكتابة دمجية بدون ختم `updatedAt` (الصفوف الراجعة من السيرفر مش تعديل محلي).
         applySyncResult(res.tables)
       }
+      // 473.2: المؤشر بيتثبّت بعد ما الصفوف بقت على القرص، مش قبلها
+      commitPullCursor(res.cursor || '')
       const n = res.pushed + res.applied
       setCloudState((c) => ({
         ...c,
@@ -1681,6 +1742,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           try {
             const res = await syncNow(dataRef.current, own.id, own.accountNumber)
             if (res.tables) applySyncResult(res.tables)
+            commitPullCursor(res.cursor || '')
             ok(keep!.email, res.pushed)
             return
           } catch {
@@ -3737,6 +3799,22 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
 
   const openShift: Ctx['openShift'] = (openingCash, note) => {
     if (!business || !user) return
+    // 472: وردية واحدة لكل (فرع + جهاز) — الدرج واحد، ووريتين مفتوحتين على نفس
+    // الدرج بتخلّي «المتوقع» ناقص والفرق النقدي بلا معنى.
+    {
+      const brId = branch?.id
+      const mine = (dataRef.current.shifts || []).filter(
+        (x) => x.businessId === business.id && x.status === 'open' && (x.branchId || '') === (brId || '')
+      )
+      const other = mine.find((x) => x.staffId !== user.id)
+      if (mine.length) {
+        throw new Error(
+          other
+            ? `فيه وردية مفتوحة على الفرع ده باسم ${other.staffName} — لازم تتقفل الأول (كلّم المدير لو مش بتاعتك)`
+            : 'فيه وردية مفتوحة على الفرع ده — اقفلها الأول قبل ما تفتح واحدة جديدة'
+        )
+      }
+    }
     // 468: نقدية البداية جزء من العهدة — قيمة مش صالحة = مفيش فتح وردية
     if (!Number.isFinite(Number(openingCash)) || Number(openingCash) < 0) return
     const shift: Tables['shifts'][number] = {
@@ -3748,6 +3826,13 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       openedAt: new Date().toISOString(),
       openedBy: user.id,
       openedByName: user.name,
+      deviceId: (() => {
+        try {
+          return localStorage.getItem('mkp-device-id') || ''
+        } catch {
+          return ''
+        }
+      })(),
       openingCash,
       note,
       status: 'open'
@@ -4376,6 +4461,9 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     deleteHeld,
     nextSaleNumber,
     claimSaleNumber,
+    reloadFromCloud,
+    booting,
+    cloudEmpty,
     confirmSaved,
     openShift,
     closeShift,

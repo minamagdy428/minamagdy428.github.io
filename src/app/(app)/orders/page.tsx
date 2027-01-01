@@ -430,10 +430,9 @@ export default function OrdersPage() {
                           <Icon name="printer" size={15} />
                         </button>
                         {/* 460: فاتورة مدفوعة جزئيًا — لازم زرار لتحصيل المتبقي */}
-                        {(s.status === 'partial' ||
-                          (s.status === 'paid' &&
-                            (s.payments || []).reduce((a, p) => a + (Number(p.amount) || 0), 0) <
-                              Number(s.total) - 0.005)) && (
+                        {s.status !== 'void' &&
+                          s.status !== 'held' &&
+                          (s.payments || []).reduce((a, p) => a + (Number(p.amount) || 0), 0) < Number(s.total) - 0.005 && (
                           <button
                             className="p-1.5 rounded-lg hover:bg-white/10 text-emerald-300"
                             aria-label={tx('تحصيل المتبقي')}
@@ -773,6 +772,20 @@ export default function OrdersPage() {
             >
               <Icon name="bell" size={15} /> {tx("إرسال واتساب")}
             </button>
+            {view &&
+            view.status !== 'void' &&
+            (view.payments || []).reduce((a, p) => a + (Number(p.amount) || 0), 0) < Number(view.total) - 0.005 ? (
+              <button
+                className="btn-soft"
+                onClick={() => {
+                  const paid = (view.payments || []).reduce((a, p) => a + (Number(p.amount) || 0), 0)
+                  setCollect({ sale: view, amount: String(Math.round((Number(view.total) - paid) * 100) / 100), method: 'cash' })
+                  setCollectErr('')
+                }}
+              >
+                <Icon name="card" size={15} /> {tx('تحصيل المتبقي')}
+              </button>
+            ) : null}
             <button className="btn-gold" onClick={printReceipt}>
               <Icon name="printer" size={16} /> {tx('طباعة')}
             </button>

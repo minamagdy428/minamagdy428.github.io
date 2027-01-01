@@ -1411,7 +1411,26 @@ export async function syncNow(
   if (q.incomplete) throw Object.assign(new Error('pull-incomplete'), { status: 0, code: 'pull-incomplete' })
   const merged = q.tables || data
   const p = await pushChanges(merged, businessId, cloudKey, canWrite)
-  return { ...p, applied: q.applied, removed: q.removed, tables: q.tables, cursor: q.cursor || '' }
+  // 481: جهاز رفع تغييراته لازم يشوف تغييرات الأجهزة التانية في **نفس** الجلسة —
+  // قبل كده كان بيفضل شايف أسعار/مخزون/ورديات قديمة لحد الدورة الجاية.
+  let after: PullResult | null = null
+  if (p.pushed > 0) {
+    try {
+      after = await pullChanges(merged, businessId, cloudKey)
+    } catch {
+      after = null
+    }
+  }
+  const tables = after?.tables || q.tables
+  // المؤشر: آخر صف شافه السحب، ولو مفيش جديد خلاص يبقى الوقت الحالي (الجهاز متزامن)
+  const cursor = after?.cursor || q.cursor || new Date().toISOString()
+  return {
+    ...p,
+    applied: q.applied + (after?.applied || 0),
+    removed: q.removed + (after?.removed || 0),
+    tables,
+    cursor
+  }
 }
 
 /** Checks that the configured project answers and that our tables exist. */

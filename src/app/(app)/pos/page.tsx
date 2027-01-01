@@ -1536,6 +1536,13 @@ export default function POSPage() {
                   placeholder="0"
                 />
                 {tipNeg ? <span className="text-[11.5px] text-coral font-bold">{tx('الإكرامية لازم تكون أكبر من صفر')}</span> : null}
+                {tip > 0 ? (
+                  // 460: البقشيش بيزوّد الإجمالي — لازم يبان قبل التأكيد مش بعده
+                  <span className="w-full text-[11.5px] text-amber-300 font-bold">
+                    {tx('البقشيش بيزوّد الإجمالي')}: {money(Math.round((total - tip) * 100) / 100, cur)} ← {money(total, cur)} ·{' '}
+                    {tx('ده مش المبلغ المدفوع')}
+                  </span>
+                ) : null}
                 {tip > 0 && (
                   <button className="chip" onClick={() => setTip(0)}>
                     {tx('امسح')}

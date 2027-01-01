@@ -3060,10 +3060,21 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     // الهوية بتيجي من صاحب العملية نفسه، وممنوع «—» تتحفظ.
     const who = whoOverride || (me ? `${me.name} (${me.email})` : '')
     const at = new Date().toISOString()
+    // 480: سطر واحد لكل عملية — تسجيل الدخول كان بيتكتب مرتين (مسار عادي + مسار
+    // استرجاع السحابة) في نفس اللحظة، والعدّ في السجل بقى مضاعف.
+    {
+      const last = (live.auditLog || [])[0] as { action?: string; target?: string; at?: string } | undefined
+      if (last && last.action === action && last.target === target && last.at) {
+        const gap = new Date(at).getTime() - new Date(last.at).getTime()
+        if (gap >= 0 && gap < 3000) return
+      }
+    }
     try {
       // 349: السجل بيتزامن مع السحابة — مش localStorage بس، عشان أي مدير
       // يفتح من جهاز تاني يشوف مين عمل إيه
-      const bizId = bizOverride || business?.id || me?.businessIds?.[0]
+      // 480: السطر مايتسقطش لو النشاط مش متحدد — ده اللي خلّى تقفيل وردية يعدي
+      // من غير أثر في السجل. بنكتبه على أول نشاط في المستند بدل ما نسكت.
+      const bizId = bizOverride || business?.id || me?.businessIds?.[0] || (live.businesses || [])[0]?.id
       if (bizId) {
         const row = {
           id: 'aud-' + at.replace(/[^0-9]/g, '') + '-' + Math.random().toString(36).slice(2, 7),

@@ -806,6 +806,8 @@ export interface Sale {
   kitchenAt?: string
   readyAt?: string
   refundedAmount: number
+  /** 459: كل استرجاع جزئي بحركة مستقلة — مش آخر واحد بس */
+  refunds?: { at: string; amount: number; reason?: string; by?: string }[]
   source: 'pos' | 'qr' | 'booking' | 'online'
   synced: boolean
   shiftId?: ID

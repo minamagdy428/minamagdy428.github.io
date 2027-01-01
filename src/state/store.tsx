@@ -3393,12 +3393,21 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     if (!sale) return
     const me = data.users.find((u) => u.id === userId)
     const who = me ? `${me.name} (${me.email})` : '—'
-    audit('استرجاع فاتورة', `#${sale.number}`, reason || 'من غير سبب')
-    // استرجاع جزئي: المبلغ بيتسجل زي ما هو، والحالة «مسترجع جزئيًا» لو أقل من الفاتورة
-    const asked = amount === undefined ? sale.total : Number(amount)
+    // 459: الاسترجاع بيتراكم — الأساس هو **المتبقي** بعد المرتجعات السابقة، مش
+    // إجمالي الفاتورة. قبل كده استرجاع تاني كان بيستبدل `refundedAmount` بدل ما
+    // يزوّد عليه، فالفلوس كانت تتبلع بصمت والكاشير يشوف «تم».
+    const already = Math.round((Number(sale.refundedAmount) || 0) * 100) / 100
+    const remaining = Math.round((sale.total - already) * 100) / 100
+    if (remaining <= 0.005) throw new Error(`الفاتورة #${sale.number} مسترجعة بالكامل — مفيش مبلغ متبقي`)
+    const asked = amount === undefined ? remaining : Number(amount)
     // مبلغ غير صالح = مفيش استرجاع: مفيش clamp صامت لفلوس
-    if (!Number.isFinite(asked) || asked <= 0 || asked > sale.total + 0.005) return
+    if (!Number.isFinite(asked) || asked <= 0) throw new Error('مبلغ الاسترجاع لازم يكون أكبر من صفر')
+    if (asked > remaining + 0.005)
+      throw new Error(`أقصى مبلغ يمكن استرجاعه ${remaining.toFixed(2)} — المتبقي بعد المرتجعات السابقة`)
     const refundAmount = Math.round(asked * 100) / 100
+    const newRefunded = Math.round((already + refundAmount) * 100) / 100
+    const fullyRefunded = newRefunded >= sale.total - 0.005
+    audit('استرجاع فاتورة', `#${sale.number}`, `${refundAmount.toFixed(2)} — ${reason || 'من غير سبب'}`)
     const trail = {
       refundedBy: approvedBy ? approvedBy + ' (اعتماد مدير)' : who,
       refundedAt: new Date().toISOString(),
@@ -3472,10 +3481,14 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
               ...s,
               // 351: الاسترجاع الجزئي مايغيّرش حالة الدفع — الفاتورة تفضل
               // «مدفوعة»/«مدفوعة جزئيًا» والمرتجع ليه حالته الخاصة
-              status: refundAmount >= s.total ? 'refunded' : s.status === 'refunded' ? 'refunded' : s.status,
-              refundStatus: refundAmount >= s.total ? 'refunded' : 'partially_refunded',
-              refundedAmount: refundAmount,
+              status: fullyRefunded ? 'refunded' : s.status === 'refunded' ? 'refunded' : s.status,
+              refundStatus: fullyRefunded ? 'refunded' : 'partially_refunded',
+              refundedAmount: newRefunded,
               refundReason: reason || s.note,
+              refunds: [
+                ...(s.refunds || []),
+                { at: new Date().toISOString(), amount: refundAmount, reason: reason || '', by: trail.refundedBy }
+              ],
               ...trail
             }
           : s

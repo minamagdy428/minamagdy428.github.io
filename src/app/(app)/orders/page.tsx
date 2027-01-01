@@ -431,7 +431,10 @@ export default function OrdersPage() {
                             onClick={() => {
                               setAsk({ kind: 'refund', sale: s })
                               setAskErr('')
-                              setAskAmount(String(s.total))
+                              // 459: الدايلوج بيفتح بالمتبقي (الإجمالي − المرتجع قبل كده)
+                              setAskAmount(
+                                String(Math.round((s.total - (Number(s.refundedAmount) || 0)) * 100) / 100)
+                              )
                               setAskReason('')
                               setAskSecret('')
                             }}
@@ -515,11 +518,26 @@ export default function OrdersPage() {
                   onChange={(e) => setAskAmount(e.target.value.replace(/[^0-9.-]/g, ''))}
                 />
                 <div className="text-[11px] text-slate-500 mt-1">
-                  {Number(askAmount) < 0 ? <span className="text-coral font-bold">{tx('مبلغ الاسترجاع لازم يكون أكبر من صفر')}</span> : null}
+                  {Number(askAmount) <= 0 ? <span className="text-coral font-bold">{tx('مبلغ الاسترجاع لازم يكون أكبر من صفر')}</span> : null}
                   {tx('من إجمالي')} {money(ask.sale.total, cur)}
-                  {Number(askAmount) > 0 && Number(askAmount) < ask.sale.total
-                    ? ' · ' + tx('استرجاع جزئي')
-                    : ''}
+                  {' · '}
+                  {tx('مرتجع قبل كده')} {money(Number(ask.sale.refundedAmount) || 0, cur)}
+                  {' · '}
+                  {tx('المتبقي')}{' '}
+                  {money(
+                    Math.round((ask.sale.total - (Number(ask.sale.refundedAmount) || 0)) * 100) / 100,
+                    cur
+                  )}
+                  {Number(askAmount) >
+                  Math.round((ask.sale.total - (Number(ask.sale.refundedAmount) || 0)) * 100) / 100 + 0.005 ? (
+                    <div className="text-coral font-bold mt-1">
+                      {tx('أكبر من المتبقي — أقصى مبلغ')}{' '}
+                      {money(
+                        Math.round((ask.sale.total - (Number(ask.sale.refundedAmount) || 0)) * 100) / 100,
+                        cur
+                      )}
+                    </div>
+                  ) : null}
                 </div>
               </Field>
             ) : null}
@@ -599,7 +617,16 @@ export default function OrdersPage() {
                   askTries.current = 0
                   setAskLockUntil(0)
                   if (ask.kind === 'void') voidSale(ask.sale.id, fullReason, approver || undefined)
-                  else refundSale(ask.sale.id, fullReason, Math.round(Number(askAmount) * 100) / 100, approver || undefined)
+                  else {
+                    // 459: مبلغ أكبر من المتبقي يترفض برسالة واضحة — مش يتبلع
+                    try {
+                      refundSale(ask.sale.id, fullReason, Math.round(Number(askAmount) * 100) / 100, approver || undefined)
+                    } catch (err) {
+                      setAskErr((err as Error)?.message || tx('مش قادر أسجل الاسترجاع'))
+                      toast.push((err as Error)?.message || tx('مش قادر أسجل الاسترجاع'), 'err')
+                      return
+                    }
+                  }
                   toast.push((ask.kind === 'void' ? tx('تم إلغاء فاتورة') : tx('تم استرجاع فاتورة')) + ' #' + ask.sale.number)
                   setAsk(null)
                 }}

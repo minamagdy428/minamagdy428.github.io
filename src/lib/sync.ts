@@ -39,10 +39,10 @@ export type SyncStatus = 'off' | 'signed-out' | 'idle' | 'syncing' | 'ok' | 'pen
 
 /** Entities mirrored to the cloud (every table whose rows carry businessId, plus businesses). */
 /**
- * 534: `auditLog` اتشال من كيانات المزامنة. سجل التدقيق **مش بيتسحب** أصلًا
- * (كل مسارات السحب بتستثنيه)، فرفعه كان بلا مستهلك — وكان بيمثل 9,898 صف من
- * 10,037 في كل دورة، وده اللي كان بيعمل timeout ويحوّل المزامنة لحلقة فاشلة.
- * السجل يفضل على الجهاز (وبيتصدّر CSV/نسخة كاملة من تاب البيانات).
+ * 537: `auditLog` رجع للمزامنة، بس **بالفرق وسقف 50 صف في الدورة**. سجل التدقيق
+ * دليل «مين عمل إيه» ولازم يعيش في السحابة (جهاز يضيع = السجل يضيع)، لكن
+ * رفعه كامل كل دورة كان 9,898 صف من 10,037 = timeout دايم. القديم بيترفع على
+ * دفعات على مدى دورات، والجديد بيطلع في أول دورة.
  */
 export const ENTITIES = [
   'businesses',
@@ -58,6 +58,7 @@ export const ENTITIES = [
   'sales',
   'paymentAccounts',
   'paymentTxns',
+  'auditLog',
   'shifts',
   'reports',
   'stockMoves',
@@ -908,6 +909,22 @@ export async function pushChanges(
    * صفر. الصف الواحد ممكن يدخل مرتين (تعديل + tombstone لنفس المفتاح)، فبنعمل
    * dedupe على (cloud_key, entity, row_id) وبناخد آخر نسخة.
    */
+  // 537: سقف سجل التدقيق — 50 صف في الدورة، الأحدث الأول. الباقي في الدورات
+  // الجاية (الصفوف اللي ما اتبعتتش تفضل في البصمة المحلية فتترشح تاني).
+  const AUDIT_CAP = 50
+  const auditPending = out.filter((r) => r.entity === 'auditLog')
+  if (auditPending.length > AUDIT_CAP) {
+    auditPending.sort((a, b) => {
+      const at = (r: SyncRow) => String((r.payload as Record<string, unknown> | null)?.at || '')
+      return at(b).localeCompare(at(a))
+    })
+    const keep = new Set(auditPending.slice(0, AUDIT_CAP).map((r) => r.row_id))
+    const trimmed = out.filter((r) => r.entity !== 'auditLog' || keep.has(r.row_id))
+    out.length = 0
+    out.push(...trimmed)
+    console.info('sync: auditLog capped', auditPending.length, '->', AUDIT_CAP)
+  }
+
   const unique = new Map<string, SyncRow>()
   for (const r of out) unique.set(`${r.cloud_key}\u0000${r.entity}\u0000${r.row_id}`, r)
   const dropped = out.length - unique.size
@@ -1853,20 +1870,20 @@ export async function pullChanges(
   for (let page = 0; page < 60; page++) {
     if (page === 59) incomplete = true
     const meta = await rest<{ entity: string; row_id: string; rev: number; deleted: boolean }[]>(
-      `sync_rows?cloud_key=eq.${key}&entity=neq.auditLog&rev=gt.${cursor}&order=rev.asc&limit=${PAGE}&select=entity,row_id,rev,deleted`
+      `sync_rows?cloud_key=eq.${key}&rev=gt.${cursor}&order=rev.asc&limit=${PAGE}&select=entity,row_id,rev,deleted`
     )
     if (!meta.length) break
     // 410: السجل يفضل على السيرفر — مابنزّلوش للجهاز
     for (const x of meta) if (x.deleted) serverDeleted.add(`${x.entity}:${x.row_id}`)
     const pageMax = meta.reduce((acc, m) => Math.max(acc, Number(m.rev) || 0), 0)
     if (pageMax > maxRev) maxRev = pageMax
-    const changed = meta.filter((m) => m.entity !== 'auditLog' && revIndex.get(`${m.entity}:${m.row_id}`) !== Number(m.rev))
+    const changed = meta.filter((m) => revIndex.get(`${m.entity}:${m.row_id}`) !== Number(m.rev))
     const rows = changed.length
       ? await rest<SyncRow[]>(
           `sync_rows?cloud_key=eq.${key}&rev=in.(${changed.map((m) => Number(m.rev)).join(',')})&select=entity,row_id,rev,deleted,payload`
         )
       : []
-    const r = applyRows(rows.filter((x) => x.entity !== 'auditLog'), next, snap, me, businessId, foreignRows, scope)
+    const r = applyRows(rows, next, snap, me, businessId, foreignRows, scope)
     applied += r.applied
     outOfScope += r.outOfScope || 0
     removed += r.removed
@@ -2074,7 +2091,7 @@ export async function bootstrapPull(
   for (let page = 0; page < 60; page++) {
     // eslint-disable-next-line no-await-in-loop
     const chunk = await rest<SyncRow[]>(
-      `sync_rows?cloud_key=eq.${key}&entity=neq.auditLog&order=rev.asc&limit=1000&offset=${page * 1000}`
+      `sync_rows?cloud_key=eq.${key}&order=rev.asc&limit=1000&offset=${page * 1000}`
     )
     if (!chunk.length) break
     rows += chunk.length

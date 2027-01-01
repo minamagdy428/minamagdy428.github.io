@@ -116,6 +116,26 @@ export default function SettingsPage() {
   const [cloudBusy, setCloudBusy] = useState(false)
   /** 509: نتيجة محاولة الدخول للسحابة — مكتوبة تحت الفورم، مش توست بيطير */
   const [signMsg, setSignMsg] = useState('')
+  /**
+   * 509: «الجلسة» الحقيقية هي `mkp-cloud-session` على الجهاز — مش `cloud.email`
+   * (اللي بيجي من إعدادات المشروع المحفوظة). من غير جلسة، لازم يبان فورم
+   * تسجيل الدخول مهما كانت الإعدادات القديمة.
+   */
+  const [sessionEmail, setSessionEmail] = useState('')
+  useEffect(() => {
+    const read = () => {
+      try {
+        const raw = localStorage.getItem('mkp-cloud-session')
+        const ses = raw ? (JSON.parse(raw) as { email?: string }) : null
+        setSessionEmail(ses?.email || '')
+      } catch {
+        setSessionEmail('')
+      }
+    }
+    read()
+    const id = setInterval(read, 5000)
+    return () => clearInterval(id)
+  }, [])
   const [joinCode, setJoinCode] = useState('')
 
   useEffect(() => {
@@ -234,7 +254,7 @@ export default function SettingsPage() {
         {/* 400: جهاز مش مربوط بالسحابة لازم يقولها — بدل ما يبان محفوظ ومتزامن */}
         {(!cloud.configured || !cloud.email) && !(cloud.lastSync && cloud.status !== 'error') ? (
           <p className="text-[11.5px] mt-0.5 text-gold-300">
-            {tx('الجهاز ده مش مربوط بالسحابة — التعديلات محفوظة هنا بس ومش بتوصل لجهاز تاني')}
+            {tx('مش متزامن — مفيش جلسة سحابة على الجهاز ده. التعديلات محفوظة هنا بس ومش بتوصل لجهاز تاني')}
           </p>
         ) : null}
         {/* 508: مزامنة نجحت فعلًا = «متزامن» حتى لو الإيميل مش ظاهر في الحالة */}
@@ -1398,7 +1418,7 @@ export default function SettingsPage() {
                 <Icon name="check" size={16} /> {tx('ربط المشروع')}
               </button>
             </div>
-          ) : !cloud.email ? (
+          ) : !sessionEmail ? (
             <div className="rounded-xl border border-white/10 bg-ink-850/60 p-3 space-y-2">
               <div className="text-[12.5px] font-bold">{tx('تسجيل دخول المزامنة')}</div>
               <p className="text-[11.5px] text-slate-400">
@@ -1522,7 +1542,7 @@ export default function SettingsPage() {
                     {cloud.lastSync ? (
                       <span className="text-mint font-bold">{tx('مربوط')} · {tx('آخر مزامنة')} {new Date(cloud.lastSync).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</span>
                     ) : (
-                      <span className="text-gold-200 font-bold">{tx('مش مربوط — مفيش مزامنة ولا نسخة احتياطية لحد ما تربطه')}</span>
+                      <span className="text-gold-200 font-bold">{tx('مش متزامن — مفيش جلسة سحابة على الجهاز ده')}</span>
                     )}
                   </div>
                   {cloud.error && <div className="text-[11.5px] text-coral">{cloud.error}</div>}

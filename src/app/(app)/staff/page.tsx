@@ -147,7 +147,15 @@ export default function StaffPage() {
     if ((isNew || edit.password.trim()) && !checkPassword(edit.password).ok) out.push(tx('كلمة مرور صحيحة'))
     if (!edit.presetId) out.push(tx('المجموعة'))
     if (!(edit.branchIds || []).length) out.push(tx('فرع واحد على الأقل'))
-    if (overrides.some((r) => (edit.branchIds || []).includes(r.branchId) && !r.presetId && !(r.permissions || []).length)) {
+    // 510: «مجموعة» معناها قالب حقيقي موجود — مش أي presetId ولا اسم بديل.
+    // صف بنطاق مخصّص من غير قالب حقيقي = ناقص، والزرار يتعطّل.
+    if (
+      overrides.some((r) => {
+        if (!(edit.branchIds || []).includes(r.branchId)) return false
+        const realPreset = (data.rolePresets || []).some((rp) => rp.id === r.presetId)
+        return !realPreset && !(r.permissions || []).length
+      })
+    ) {
       out.push(tx('مجموعة النطاق المخصّص'))
     }
     return out

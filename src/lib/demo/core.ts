@@ -101,7 +101,7 @@ export const users: User[] = [
   {
     // مفيش باسورد معروف في الكود: الدخول لحساب العرض بيحصل من زرار «افتح الحساب التجريبي»
     // (جلسة جاهزة)، وأي حساب حقيقي بيبقى له باسورده اللي اتعمل بيه
-    id: 'u_owner', name: 'مينا شحاتة', email: 'minafoodics@gmail.com', role: 'owner',
+    id: 'u_owner', name: 'مينا شحاتة', email: 'mk-demo-owner@example.com', role: 'owner',
     businessIds: [BIZ], branchIds: [B1, B2, B3], permissions: allPerms, phone: '+20 121 178 9332',
     // الحساب التجريبي مالك **نشاطه** بس — مش مالك منصة: ممنوع يفتح /admin
     // أو يشوف بيانات أنشطة تانية (كان isPlatformOwner: true = ثغرة صلاحيات)

@@ -30,6 +30,7 @@ import { highestKnownNumber, reserveNumberBlock, bootstrapPull, commitPullCursor
 import { mergeDocs } from '@/lib/merge-docs'
 import { approverChain, totalsOfShift } from '@/lib/reports'
 import { branchScopeIds, can as canAccess, missingBranch } from '@/lib/access'
+import { wouldCycle } from '@/lib/chain'
 import { sellingBlocked } from '@/lib/trial'
 import { checkPassword } from '@/lib/password'
 import { buildReceipt, etaConfigured, etaDrain, etaEnqueue, etaNextNumber, etaPrevUuid } from '@/lib/eta'
@@ -3083,6 +3084,15 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       audit('رفض إضافة مستخدم — صلاحيات أعلى من صلاحيات المنشئ', String((row as { email?: string }).email || ''))
       return
     }
+    if (table === 'users') {
+      const cand = row as unknown as { id?: string; reportsTo?: string; email?: string }
+      if (cand.reportsTo && cand.id) {
+        if (cand.reportsTo === cand.id || wouldCycle(dataRef.current.users, cand.id, cand.reportsTo)) {
+          audit('رفض إسناد دائري في التسلسل', String(cand.email || cand.id), 'اتشال الإسناد بدل ما يعمل دائرة')
+          row = { ...(row as Record<string, unknown>), reportsTo: undefined } as never
+        }
+      }
+    }
     const live = dataRef.current
     // a browser that saved data before a table existed has no key for it: never spread undefined
     const all = (live[table] as unknown as { id: string }[] | undefined) || []
@@ -3137,6 +3147,16 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       if (!mayGrantUser(merged as { role?: string; permissions?: string[] })) {
         audit('رفض تعديل مستخدم — صلاحيات أعلى من صلاحيات المنشئ', String((merged as { email?: string }).email || ''))
         return
+      }
+      // حارس التسلسل: أي حفظ بيغيّر «بيرفع لمين» بيتفحص هنا — مهما كان المسار
+      // (شاشة الموظفين، النطاق المخصّص، لوحة المنصة، أي حاجة جديدة بعدين)
+      const nextManager = (merged as { reportsTo?: string }).reportsTo
+      if (nextManager) {
+        const others = dataRef.current.users.filter((x) => x.id !== id)
+        if (nextManager === id || wouldCycle(others, id, nextManager)) {
+          audit('رفض إسناد دائري في التسلسل', String((merged as { email?: string }).email || id), 'اتشال الإسناد بدل ما يعمل دائرة')
+          patch = { ...(patch as Record<string, unknown>), reportsTo: undefined } as never
+        }
       }
     }
     const live = dataRef.current
@@ -3332,8 +3352,10 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     let n = 0
     const nextUsers = [] as typeof live.users
     for (const u of live.users) {
-      const known = (u.email || '').toLowerCase() === 'minafoodics@gmail.com'
-      if (!known || u.mustChangePassword) {
+      // 513: الحارس بقى على **الباسورد الافتراضي نفسه** مش على إيميل شخصي —
+      // ممنوع إيميل حقيقي يبقى مفتاح منطق في الكود، وأي حساب لسه على
+      // الباسورد المعروف من المصدر لازم يتعلّم إنه يغيّره.
+      if (u.mustChangePassword) {
         nextUsers.push(u)
         continue
       }
@@ -4664,6 +4686,8 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     }
     // 8أ: تقفيل الوردية بيقدّم تقرير تلقائي في التسلسل الإداري (لقطة أرقام وقت التقديم)
     const chain = user ? approverChain(user.id, data.users) : []
+    // السلسلة لازم تنتهي عند المالك دايمًا: مفيش مدير = الخطوة المالك نفسه
+    const ownerId = data.users.find((u) => u.role === 'owner' && u.active && u.businessIds.includes(shift.businessId))?.id
     const report = {
       id: uid('rep'),
       businessId: shift.businessId,
@@ -4676,7 +4700,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       submittedAt: now,
       totals: totalsOfShift(closedShift, data.sales),
       status: 'pending' as const,
-      step: chain[0],
+      step: chain[0] || ownerId,
       trail: [{ userId: user?.id || shift.staffId, at: now, action: 'submit' as const, note: note || undefined }],
       updatedAt: now
     }

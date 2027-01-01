@@ -122,6 +122,8 @@ export default function SettingsPage() {
    * تسجيل الدخول مهما كانت الإعدادات القديمة.
    */
   const [sessionEmail, setSessionEmail] = useState('')
+  /** 512: «فيه جلسة» = التوكن موجود فعلًا على الجهاز (مصدر واحد لكل الشاشة) */
+  const linked = !!sessionEmail
   useEffect(() => {
     const read = () => {
       try {
@@ -189,7 +191,7 @@ export default function SettingsPage() {
     // 381: الفورم بيتزامن مع اللي اتحفظ في نفس اللحظة — الشريحة بتتصفّر قبل أي refresh
     setForm({ ...form, ...patch, taxLater: !!patch.taxDeferred } as typeof form)
     // 388: نقول الحقيقة — محلي ولا متزامن
-    toast.push(cloud.configured && cloud.email ? tx('اتحفظ على الجهاز — بيرفع للسيرفر دلوقتي') : tx('تم حفظ بيانات البيزنس ✓'))
+    toast.push(linked ? tx('اتحفظ على الجهاز — بيرفع للسيرفر دلوقتي') : tx('تم حفظ بيانات البيزنس ✓'))
   }
 
   const myBrands = (data.brands || []).filter((b) => b.businessId === business.id)
@@ -252,18 +254,18 @@ export default function SettingsPage() {
         </p>
         {/* 388: حالة الحفظ بصدق — «محفوظ» لوحده مش كفاية لو الرفع لسه ما حصلش */}
         {/* 400: جهاز مش مربوط بالسحابة لازم يقولها — بدل ما يبان محفوظ ومتزامن */}
-        {(!cloud.configured || !cloud.email) && !(cloud.lastSync && cloud.status !== 'error') ? (
+        {!linked && !(cloud.lastSync && cloud.status !== 'error') ? (
           <p className="text-[11.5px] mt-0.5 text-gold-300">
             {tx('مش متزامن — مفيش جلسة سحابة على الجهاز ده. التعديلات محفوظة هنا بس ومش بتوصل لجهاز تاني')}
           </p>
         ) : null}
         {/* 508: مزامنة نجحت فعلًا = «متزامن» حتى لو الإيميل مش ظاهر في الحالة */}
-        {(!cloud.configured || !cloud.email) && cloud.lastSync && cloud.status !== 'error' ? (
+        {!linked && cloud.lastSync && cloud.status !== 'error' ? (
           <p className="text-[11.5px] mt-0.5 text-mint">
             {tx('متزامن مع السحابة')} — {tx('آخر رفع/سحب ناجح')} {new Date(cloud.lastSync).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
           </p>
         ) : null}
-        {cloud.configured && cloud.email ? (
+        {linked ? (
           <p className={`text-[11.5px] mt-0.5 ${cloud.status === 'ok' ? 'text-mint' : cloud.status === 'error' ? 'text-coral' : 'text-gold-300'}`}>
             {cloud.status === 'pending'
               ? tx('فيه تعديلات لسه مرفوعة للسيرفر — استنى لحظة')
@@ -1448,6 +1450,9 @@ export default function SettingsPage() {
             </button>
             {sessionEmail ? <span className="text-[11.5px] text-mint font-bold self-center">{tx('متصل حاليًا')}: {sessionEmail}</span> : null}
           </div>
+          <p className="text-[10.5px] text-slate-500 mt-1" dir="auto">
+            {tx('تشخيص الجلسة')}: {sessionEmail ? tx('موجودة') : tx('مش موجودة')} · {tx('الإيميل')}: {sessionEmail || '—'} · {tx('التوكن')}: {sessionEmail ? tx('موجود') : '—'}
+          </p>
           {signMsg ? (
             <p className={`text-[11.5px] font-bold mt-1 ${signMsg.includes('✓') ? 'text-mint' : 'text-coral'}`} dir="auto">
               {signMsg}
@@ -1577,7 +1582,7 @@ export default function SettingsPage() {
                 <span className="font-bold">{sessionEmail || cloud.email}</span>
                 <span className="text-slate-400">
                   {/* 508: من غير جلسة سحابة على الجهاز، أي رقم قديم مش حقيقة */}
-                  {!cloud.email
+                  {!linked
                     ? tx('مش متزامن — مفيش جلسة سحابة على الجهاز ده')
                     : cloud.lastSync
                       ? tx('آخر مزامنة:') + ' ' + new Date(cloud.lastSync).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })

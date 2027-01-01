@@ -28,14 +28,16 @@ export function nextApprover(report: Report, users: User[]): string | undefined 
 
 /** هل الشخص ده يقدر يعتمد/يرجّع التقرير دلوقتي؟ والمالك يقدر يعتمد نفسه في آخر خطوة بس */
 export function decisionFor(report: Report, user: User, users: User[]): 'approve' | 'self-approve' | null {
-  if (report.status !== 'pending' || !report.step) return null
-  if (report.step !== user.id) return null
+  if (report.status !== 'pending') return null
+  const isOwner = user.role === 'owner' || user.isPlatformOwner
+  // قدّم التقرير بنفسه: المالك يقدر يعتمد نفسه — لما يبقى هو الخطوة الحالية أو
+  // لما ميبقاش في السلسلة حد تاني (مالوش مدير). أي دور تاني: لأ.
   if (report.submittedBy === user.id) {
-    // اعتماد ذاتي: المالك بس، وفي آخر خطوة
-    const chain = approverChain(report.submittedBy, users)
-    const isLast = chain.length === 0 || chain[chain.length - 1] === user.id
-    return user.role === 'owner' || user.isPlatformOwner ? (isLast ? 'self-approve' : null) : null
+    if (!isOwner) return null
+    if (report.step && report.step !== user.id) return null
+    return 'self-approve'
   }
+  if (!report.step || report.step !== user.id) return null
   return 'approve'
 }
 

@@ -456,7 +456,8 @@ const NEED_LABEL: Record<string, string> = {
               const signedIn = !!cloud?.email
               const lastOk = cloud?.lastSync ? new Date(cloud.lastSync).getTime() : 0
               const stale = lastOk ? Date.now() - lastOk > 5 * 60 * 1000 : true
-              const state = !online ? 'offline' : !signedIn ? 'nosession' : pendingCount > 0 || stale ? 'waiting' : 'ok'
+              // 502: الترتيب مهم — من غير جلسة مفيش «بيتزامن»، والمعلّق بيغلب «متأخر»
+              const state = !signedIn ? 'nosession' : !online ? 'offline' : pendingCount > 0 ? 'waiting' : stale ? 'stale' : 'ok'
               const label =
                 state === 'ok'
                   ? t('common.online')
@@ -464,7 +465,9 @@ const NEED_LABEL: Record<string, string> = {
                     ? t('common.offline')
                     : state === 'nosession'
                       ? tx('مفيش مزامنة — البيعة بتتسجل على الجهاز بس')
-                      : tx('بيتزامن — فيه صفوف لسه مرفوعتش')
+                      : state === 'stale'
+                        ? tx('آخر مزامنة من أكتر من 5 دقايق')
+                        : tx('فيه صفوف لسه مرفوعتش')
               const tone = state === 'ok' ? 'text-mint' : 'text-amber-300'
               const dot = state === 'ok' ? 'bg-mint' : 'bg-amber-400'
               return (
@@ -695,10 +698,10 @@ const NEED_LABEL: Record<string, string> = {
             </div>
           )}
 
-          {(!online || pendingCount > 0) && (
+          {pendingCount > 0 && (
             <div className={`px-3 sm:px-4 py-2 flex flex-wrap items-center gap-2 text-[12px] border-b ${online ? 'bg-sky-400/10 border-sky-400/30 text-sky-200' : 'bg-coral/12 border-coral/30 text-coral'}`}>
               <Icon name="refresh" size={14} className={online ? 'animate-spin' : ''} />
-              <span className="font-bold">{online ? tx('فيه عمليات مستنية المزامنة') : tx('أنت أوفلاين — الشغل بيكمل ويتزامن لوحده')}</span>
+              <span className="font-bold">{online ? tx('فيه صفوف مستنية الرفع') : tx('أنت أوفلاين — الشغل بيكمل ويتزامن لوحده')}</span>
               <span className="text-slate-300">{pendingCount} {tx('في الانتظار')}</span>
               <button className="ms-auto btn-dark py-1 px-2 text-[11.5px]" onClick={() => flushOutbox()} disabled={!online}>
                 {tx('زامن دلوقتي')}

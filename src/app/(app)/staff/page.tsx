@@ -92,6 +92,27 @@ export default function StaffPage() {
   // مين يقدر يدي إيه: صلاحيات المنشئ هي السقف، ورتبة الدور كمان
   const ROLE_RANK: Record<string, number> = { owner: 3, manager: 2, accountant: 2, cashier: 1, staff: 0 }
   const ROLE_LABEL_UI: Record<string, string> = { owner: 'مالك', manager: 'مدير', accountant: 'محاسب', cashier: 'كاشير', staff: 'موظف' }
+  /** نفس الصلاحيات بغض النظر عن الترتيب — الترتيب اختلف قبل كده فالمجموعة رجعت فاضية */
+  const samePerms = (a: string[] = [], b: string[] = []) =>
+    a.length === b.length && [...a].sort().join() === [...b].sort().join()
+  /** ملخّص نطاقات الموظف للصف: الفروع + عدد النطاقات المخصّصة (دور/مجموعة مختلفين) */
+  const grantsSummary = (u: User) => {
+    const gs = u.branchGrants && u.branchGrants.length ? u.branchGrants : null
+    const ids = u.branchIds || []
+    const all = !!gs?.some((g) => g.branchId === 'all') || (!gs && (!ids.length || ids.length >= branches.length))
+    const list = gs ? gs.filter((g) => g.branchId !== 'all').map((g) => g.branchId as string) : ids
+    const names = all
+      ? tx('كل الفروع')
+      : list.map((id) => branches.find((b) => b.id === id)?.name || id).join(' · ')
+    const custom = gs
+      ? gs.filter(
+          (g) =>
+            g.branchId !== 'all' &&
+            (g.role !== u.role || !samePerms(g.permissions || [], u.permissions || []))
+        ).length
+      : 0
+    return { names, custom }
+  }
   /** نطاق مخصّص: فرع واحد بدور ومجموعة مختلفين عن النطاق الأساسي */
   type OverrideRow = { branchId: string; role: Role; presetId?: string; permissions: Permission[] }
   const [overrides, setOverrides] = useState<OverrideRow[]>([])
@@ -104,7 +125,8 @@ export default function StaffPage() {
       .map((g) => ({
         branchId: g.branchId as string,
         role: g.role,
-        presetId: visiblePresets.find((rp) => rp.base === g.role && rp.permissions.join() === (g.permissions || []).join())?.id,
+        // لو الصلاحيات مش مطابقة لأي مجموعة محفوظة، بنحتفظ بيها زي ما هي (مجموعة مخصّصة)
+        presetId: visiblePresets.find((rp) => rp.base === g.role && samePerms(rp.permissions, g.permissions || []))?.id,
         permissions: g.permissions || []
       }))
   }
@@ -125,6 +147,9 @@ export default function StaffPage() {
     if ((isNew || edit.password.trim()) && !checkPassword(edit.password).ok) out.push(tx('كلمة مرور صحيحة'))
     if (!edit.presetId) out.push(tx('المجموعة'))
     if (!(edit.branchIds || []).length) out.push(tx('فرع واحد على الأقل'))
+    if (overrides.some((r) => (edit.branchIds || []).includes(r.branchId) && !r.presetId && !(r.permissions || []).length)) {
+      out.push(tx('مجموعة النطاق المخصّص'))
+    }
     return out
   })()
 
@@ -159,14 +184,14 @@ export default function StaffPage() {
     const chosen = branches.filter((b) => (edit.branchIds || []).includes(b.id))
     if (!chosen.length) next.branches = tx('اختار فرع واحد على الأقل — مفيش مستخدم من غير فرع')
     // النطاق المخصّص لازم يبقى ليه مجموعة — وإلا الفرع ياخد صلاحيات مش معروفة
-    if (overrides.some((r) => chosen.some((b) => b.id === r.branchId) && !r.presetId)) {
+    if (overrides.some((r) => chosen.some((b) => b.id === r.branchId) && !r.presetId && !(r.permissions || []).length)) {
       next.permissions = tx('كل نطاق مخصّص محتاج مجموعة صلاحيات')
     }
     setErr(next)
     if (Object.keys(next).length) return
     // نطاقات الوصول: النطاق الأساسي على الفروع المختارة + نطاق مخصّص لكل فرع ليه دور
     // ومجموعة مختلفين. الفرع المخصّص بيتشال من الأساس عشان مايتجمعش صلاحيتين عليه.
-    const ovs = overrides.filter((r) => chosen.some((b) => b.id === r.branchId) && !!r.presetId)
+    const ovs = overrides.filter((r) => chosen.some((b) => b.id === r.branchId) && (!!r.presetId || (r.permissions || []).length > 0))
     const baseBranches = chosen.filter((b) => !ovs.some((r) => r.branchId === b.id))
     const grants: BranchGrant[] = [
       ...(baseBranches.length > 0 && baseBranches.length === branches.length
@@ -812,13 +837,19 @@ export default function StaffPage() {
                   {tx(ROLE_LABEL_UI[u.role] || u.role)}
                 </Badge>
                 <div className="text-[11.5px] text-slate-500">{u.permissions.length} {tx('صلاحية')}</div>
-                <Badge tone="slate">
-                  {(() => {
-                    const ids = u.branchIds || []
-                    if (!ids.length || ids.length >= branches.length) return tx('كل الفروع')
-                    return ids.map((id) => branches.find((b) => b.id === id)?.name || id).join(' · ')
-                  })()}
-                </Badge>
+                {(() => {
+                  const g = grantsSummary(u)
+                  return (
+                    <>
+                      <Badge tone="slate">{g.names}</Badge>
+                      {g.custom > 0 && (
+                        <Badge tone="gold">
+                          {tx('نطاق مخصص')} · {g.custom}
+                        </Badge>
+                      )}
+                    </>
+                  )
+                })()}
                 <div className="text-[10.5px] text-slate-500 hidden sm:block">
                   {tx('آخر دخول:')} {lastLogin(u.id)}
                 </div>
@@ -1148,8 +1179,9 @@ export default function StaffPage() {
                   </select>
                   <select
                     className="input"
-                    value={row.presetId || ''}
+                    value={row.presetId || ((row.permissions || []).length ? '__custom' : '')}
                     onChange={(e) => {
+                      if (e.target.value === '__custom') return
                       const preset = visiblePresets.find((rp) => rp.id === e.target.value)
                       setOverrides(
                         overrides.map((x, j) =>
@@ -1159,6 +1191,9 @@ export default function StaffPage() {
                     }}
                   >
                     <option value="">{tx('اختار مجموعة')}</option>
+                    {(row.permissions || []).length > 0 && !row.presetId && (
+                      <option value="__custom">{tx('مجموعة مخصّصة (محفوظة)')}</option>
+                    )}
                     {visiblePresets.map((rp) => (
                       <option key={rp.id} value={rp.id}>{tx(rp.name)}</option>
                     ))}
@@ -1168,7 +1203,7 @@ export default function StaffPage() {
                   </button>
                 </div>
               ))}
-              {overrides.some((r) => !r.presetId) && (
+              {overrides.some((r) => !r.presetId && !(r.permissions || []).length) && (
                 <p className="text-[11.5px] text-coral mt-1 font-bold">{tx('كل نطاق مخصّص محتاج مجموعة صلاحيات')}</p>
               )}
             </div>

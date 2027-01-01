@@ -114,6 +114,8 @@ export default function SettingsPage() {
   const [cloudEmail, setCloudEmail] = useState('')
   const [cloudPass, setCloudPass] = useState('')
   const [cloudBusy, setCloudBusy] = useState(false)
+  /** 509: نتيجة محاولة الدخول للسحابة — مكتوبة تحت الفورم، مش توست بيطير */
+  const [signMsg, setSignMsg] = useState('')
   const [joinCode, setJoinCode] = useState('')
 
   useEffect(() => {
@@ -1415,14 +1417,38 @@ export default function SettingsPage() {
                   disabled={cloudBusy}
                   onClick={async () => {
                     setCloudBusy(true)
-                    const r = await cloudSignIn(cloudEmail.trim(), cloudPass)
-                    setCloudBusy(false)
-                    setCloudPass('')
-                    toast.push(r.ok ? tx('تم تسجيل الدخول وبدأت المزامنة ✓') : tx('الدخول فشل') + ': ' + (r.error || ''), r.ok ? 'ok' : 'err')
+                    setSignMsg('')
+                    try {
+                      // 509: الفورم كان صامت — أي تعليق في طلب الدخول كان بيخلي
+                      // الزرار يتعطّل من غير رسالة. مهلة + نتيجة مكتوبة دايمًا.
+                      const r = await Promise.race([
+                        cloudSignIn(cloudEmail.trim(), cloudPass),
+                        new Promise<{ ok: boolean; error?: string }>((resolve) =>
+                          setTimeout(() => resolve({ ok: false, error: 'السيرفر ماردش في 30 ثانية — جرّب تاني' }), 30_000)
+                        )
+                      ])
+                      const msg = r.ok ? tx('تم تسجيل الدخول وبدأت المزامنة ✓') : tx('الدخول فشل') + ': ' + (r.error || tx('من غير رسالة من السيرفر'))
+                      setSignMsg(msg)
+                      setCloudPass('')
+                        toast.push(msg, r.ok ? 'ok' : 'err')
+                    } catch (e) {
+                      const msg = tx('الدخول فشل') + ': ' + String((e as Error)?.message || e).slice(0, 120)
+                      setSignMsg(msg)
+                      toast.push(msg, 'err')
+                    } finally {
+                      setCloudBusy(false)
+                    }
                   }}
                 >
                   {tx('دخول ومزامنة')}
                 </button>
+                {signMsg ? (
+                  <p className={`text-[11.5px] font-bold ${signMsg.includes('✓') ? 'text-mint' : 'text-coral'}`} dir="auto">
+                    {signMsg}
+                  </p>
+                ) : null}
+              </div>
+              <div className="flex gap-2">
                 <button
                   className="btn-dark"
                   disabled={cloudBusy}
@@ -1444,7 +1470,14 @@ export default function SettingsPage() {
                 <Icon name="check" size={15} className="text-mint" />
                 <span className="font-bold">{cloud.email}</span>
                 <span className="text-slate-400">
-                  {cloud.lastSync ? tx('آخر مزامنة:') + ' ' + new Date(cloud.lastSync).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : tx('لسه مزامنة أولى')}
+                  {/* 508: من غير جلسة سحابة على الجهاز، أي رقم قديم مش حقيقة */}
+                  {!cloud.email
+                    ? tx('مش متزامن — مفيش جلسة سحابة على الجهاز ده')
+                    : cloud.lastSync
+                      ? tx('آخر مزامنة:') + ' ' + new Date(cloud.lastSync).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+                      : cloud.status === 'error'
+                        ? tx('آخر محاولة فشلت — جرّب «زامن الآن»')
+                        : tx('لسه مزامنة أولى')}
                 </span>
               </div>
               {/* 328: خانة الربط ظاهرة دايمًا — من غيرها الجهاز بيفضل «مش مربوط» */}
@@ -1520,9 +1553,21 @@ export default function SettingsPage() {
                   onClick={async () => {
                     if (!(await demoGuard())) return
                     setCloudBusy(true)
-                    const r = await cloudSync()
-                    setCloudBusy(false)
-                    toast.push(r.ok ? tx('تمت المزامنة ✓') : tx('المزامنة فشلت') + ': ' + (r.error || ''), r.ok ? 'ok' : 'err')
+                    try {
+                      // 509: الزرار كان بيفضل معطّل لو الدورة علّقت — حرس 60 ثانية
+                      // و`finally` بيرجّعه في كل الحالات.
+                      const r = await Promise.race([
+                        cloudSync(),
+                        new Promise<{ ok: boolean; error?: string }>((resolve) =>
+                          setTimeout(() => resolve({ ok: false, error: 'الدورة واخدة أكتر من 60 ثانية — جرّب تاني' }), 60_000)
+                        )
+                      ])
+                      toast.push(r.ok ? tx('تمت المزامنة ✓') : tx('المزامنة فشلت') + ': ' + (r.error || ''), r.ok ? 'ok' : 'err')
+                    } catch (e) {
+                      toast.push(tx('المزامنة فشلت') + ': ' + String((e as Error)?.message || e).slice(0, 120), 'err')
+                    } finally {
+                      setCloudBusy(false)
+                    }
                   }}
                 >
                   <Icon name="refresh" size={15} /> {tx('زامن الآن')}

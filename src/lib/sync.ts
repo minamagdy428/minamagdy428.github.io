@@ -332,6 +332,28 @@ async function rest<T>(path: string, init: RequestInit = {}): Promise<T> {
   clearTimeout(timer)
   const text = await res.text()
   if (!res.ok) {
+    // 531: الجسم الخام بيتسجل قبل أي تحويل — ده الدليل الحقيقي على سبب الرفض
+    try {
+      const j = JSON.parse(text) as { code?: string; message?: string; details?: string; hint?: string }
+      saveLastSyncError({
+        at: new Date().toISOString(),
+        endpoint: String(path).split('?')[0],
+        status: res.status,
+        code: j?.code ? String(j.code) : undefined,
+        message: String(j?.message || j?.hint || `HTTP ${res.status}`),
+        details: j?.details ? String(j.details) : undefined,
+        hint: j?.hint ? String(j.hint) : undefined,
+        body: text.slice(0, 600)
+      })
+    } catch {
+      saveLastSyncError({
+        at: new Date().toISOString(),
+        endpoint: String(path).split('?')[0],
+        status: res.status,
+        message: `HTTP ${res.status}`,
+        body: (text || '').slice(0, 600)
+      })
+    }
     let msg = `HTTP ${res.status}`
     try {
       const j = JSON.parse(text)
@@ -966,18 +988,31 @@ export async function pushChanges(
           }
         }
         if (lost.length) {
-          const err = new Error('push-field-lost:' + [...new Set(lost)].slice(0, 5).join(',')) as Error & { status?: number; refused?: string[] }
-          err.status = 409
-          err.refused = [entity]
-          throw err
+          // 532: حقول ضاعت في صف معين — بيتعزل الصف نفسه بدل ما الكيان كله يفشل
+          const badRows = chunk
+            .filter((c) => rows2.some((r) => r && String(r.row_id) === String(c.row_id)))
+            .slice(0, 5)
+            .map((c) => ({ entity, row_id: String(c.row_id), status: 409, message: 'push-field-lost' }))
+          if (badRows.length) {
+            quarantineRows(badRows)
+            quarantined.push(...badRows)
+          }
+          console.warn('sync: field lost', entity, [...new Set(lost)].slice(0, 5).join(','))
         }
-        const got = new Set(rows2.filter((r) => r && r.rev).map((r) => String(r.row_id)))
-        const missing = chunk.filter((r) => !got.has(String(r.row_id)))
-        if (missing.length) {
-          const err = new Error('push-unconfirmed:' + entity + ':' + missing.length) as Error & { status?: number; refused?: string[] }
-          err.status = 409
-          err.refused = [entity]
-          throw err
+        /**
+         * 532: **رد 200 معناه اترفع.** الفحص القديم كان بيشترط وجود `rev` في رد
+         * كل صف؛ لو العمود مش راجع (أو RLS بيخفي select) كان بيرمي 409 من عندنا
+         * («push-unconfirmed») على رفع **ناجح**، وبعدها يبعت الصفوف واحد واحد —
+         * مئات الطلبات في الدورة الواحدة (ده اللي كان بيولّد الـtimeout والـ409).
+         * دلوقتي: بنفحص بس لو الرد فيه `rev` فعلًا، واللي ناقص بيتسجل ملاحظة.
+         */
+        const anyRev = rows2.some((r) => r && r.rev)
+        if (anyRev) {
+          const got = new Set(rows2.filter((r) => r && r.rev).map((r) => String(r.row_id)))
+          const missing = chunk.filter((r) => !got.has(String(r.row_id)))
+          if (missing.length) {
+            console.warn('sync: rows not echoed back', entity, missing.length)
+          }
         }
       }
     }
@@ -1004,7 +1039,18 @@ export async function pushChanges(
         // السيرفر يرفضه بيتعزل (quarantine) ويتسجل باسمه، والباقي يكمل.
         const bad: { entity: string; row_id: string; status: number; message: string }[] = []
         const okRows: string[] = []
-        for (const one of rows) {
+        /**
+         * 532: **سقف على الإرسال صف-صف.** لما الدفعة تترفض، الكود كان بيبعت كل
+         * صف في طلب لوحده — 600 صف = 600 طلب في دورة واحدة (ده اللي كان بيولّد
+         * التايم أوت و409 المتكررة). بنجرّب أول 40 صف بس؛ الباقي يستنى الدورة
+         * الجاية، وبيتقال في النتيجة.
+         */
+        const ROW_FALLBACK_MAX = 40
+        const perRow = rows.slice(0, ROW_FALLBACK_MAX)
+        if (rows.length > ROW_FALLBACK_MAX) {
+          console.warn('sync: per-row fallback capped', rows.length, '->', ROW_FALLBACK_MAX)
+        }
+        for (const one of perRow) {
           try {
             // eslint-disable-next-line no-await-in-loop
             await rest('sync_rows?on_conflict=cloud_key,entity,row_id', {
@@ -2104,6 +2150,43 @@ export type LastSyncResult = {
   pendingKeys?: string[]
   pushed?: number
   error?: string
+}
+
+/**
+ * 531: سجل مستقل لآخر خطأ رفع — بيحتوي **كود السيرفر ونصه الخام** زي ما رجعوا.
+ * النتيجة العامة (`mkp-last-sync-result`) بتتبني في مكان تاني وممكن تتكتب فوقها
+ * برسالة مهلة، فالكود الحقيقي كان بيضيع. ده السجل اللي بيجاوب «إيه اللي السيرفر
+ * قاله بالحرف».
+ */
+const LAST_ERROR_KEY = 'mkp-last-sync-error'
+
+export type LastSyncError = {
+  at: string
+  endpoint: string
+  status: number
+  code?: string
+  message: string
+  details?: string
+  hint?: string
+  body?: string
+  entity?: string
+}
+
+export function saveLastSyncError(e: LastSyncError) {
+  try {
+    localStorage.setItem(LAST_ERROR_KEY, JSON.stringify(e))
+  } catch {
+    /* ignore */
+  }
+}
+
+export function lastSyncError(): LastSyncError | null {
+  try {
+    const raw = localStorage.getItem(LAST_ERROR_KEY)
+    return raw ? (JSON.parse(raw) as LastSyncError) : null
+  } catch {
+    return null
+  }
 }
 
 export function saveLastSync(r: LastSyncResult) {

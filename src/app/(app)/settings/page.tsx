@@ -15,7 +15,7 @@ import { getBackups, type Snapshot } from '@/lib/backup'
 import { DEFAULT_LOGO } from '@/components/Logo'
 import { fileToLogo } from '@/lib/logo'
 import { isDemo } from '@/lib/demo-mode'
-import { clearOverwritten, openConflicts, lastSyncResult, saveLastSync, type OpenConflict } from '@/lib/sync'
+import { clearOverwritten, openConflicts, lastSyncResult, lastSyncError, saveLastSync, type OpenConflict } from '@/lib/sync'
 import { taxModeOf } from '@/lib/cart'
 import { buildUblXml, certificatePublicKey, signInvoice, verifyPrivateKey, zatcaReady, type ZatcaConfig } from '@/lib/zatca'
 import { clearZatcaKeys, getZatcaKeys, keyFingerprint, setZatcaKeys } from '@/lib/zatca-keys'
@@ -49,13 +49,18 @@ export default function SettingsPage() {
   const [reloadMsg, setReloadMsg] = useState('')
   // 519: آخر نتيجة مزامنة محفوظة على القرص — تتقرا عند الفتح وبتتحدث بعد كل عملية
   const [lastRes, setLastRes] = useState<ReturnType<typeof lastSyncResult>>(null)
+  // 531: آخر خطأ رفع بالكود والنص الخام من السيرفر — بيتعرض زي ما هو
+  const [lastErr, setLastErr] = useState<ReturnType<typeof lastSyncError>>(null)
   useEffect(() => {
     setLastRes(lastSyncResult())
     // 527: النتيجة المحفوظة بتتقرا كل 5 ثواني — عشان السطر يقول **أحدث** دورة،
     // مش نتيجة قديمة من ساعة والمراجع فاكرها الحالة الحالية
+    setLastErr(lastSyncError())
     const t = setInterval(() => {
       const next = lastSyncResult()
       setLastRes((prev) => (prev?.at === next?.at ? prev : next))
+      const ne = lastSyncError()
+      setLastErr((prev) => (prev?.at === ne?.at ? prev : ne))
     }, 5000)
     return () => clearInterval(t)
   }, [])
@@ -1746,6 +1751,18 @@ export default function SettingsPage() {
                     })()}
                   </div>
                   {cloud.error && <div className="text-[11.5px] text-coral">{cloud.error}</div>}
+                  {lastErr ? (
+                    // 531: كود السيرفر ونصه الخام — الدليل اللي بيحدد السبب
+                    <div className="text-[11px] text-coral/90 mt-1" dir="ltr">
+                      HTTP {lastErr.status}
+                      {lastErr.code ? ` · ${lastErr.code}` : ''} · {lastErr.endpoint} · {lastErr.message}
+                      {lastErr.details ? ` · ${lastErr.details}` : ''}
+                      <span className="text-slate-500">
+                        {' '}
+                        ({new Date(lastErr.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })})
+                      </span>
+                    </div>
+                  ) : null}
                 </div>
               {cloud.joinCode && (
                 <div className="rounded-lg border border-white/10 bg-ink-900/60 p-2 flex flex-wrap items-center gap-2">

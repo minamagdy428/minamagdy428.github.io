@@ -57,6 +57,8 @@ import {
   signOutCloud,
   saveSession as restoreCloudSession,
   resetSnapshots,
+  lastSyncResult,
+  lastSyncError,
   syncNow,
   staffRestore,
   isDeletedAccount,
@@ -1500,15 +1502,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         abortActiveSync()
       }, SYNC_TIMEOUT_MS)
       try {
+        const before = lastSyncResult()
         const r = await runSyncUnlocked(silent)
+        const after = lastSyncResult()
         if (r.ok) {
           autoFailStreak.current = 0
         } else {
           autoFailStreak.current += 1
-          // 526: السبب الحقيقي بيتكتب زي ما هو (كود + نص السيرفر)، مش «فشل»
-          const reason = timedOut ? `timeout ${SYNC_TIMEOUT_MS / 1000}s — ${r.error || ''}`.trim() : r.error || 'فشل'
-          saveLastSync({ at: new Date().toISOString(), kind: 'push', ok: false, pushed: 0, error: reason })
-          diag('مزامنة', timedOut ? 'timeout' : 'failed', String(reason).slice(0, 300))
+          // 531: **ممنوع نكتب فوق نتيجة الدورة.** قبل كده المسار ده كان بيكتب
+          // كائن فقير (pushed:0 + «timeout») ويمسح byEntity/deduped وكود السيرفر،
+          // فالمراجع مايشوفش السبب أبدًا. بنكتب بس لو الدورة نفسها ماكتبتش حاجة.
+          if (after?.at === before?.at) {
+            const reason = timedOut ? `timeout ${SYNC_TIMEOUT_MS / 1000}s — ${r.error || ''}`.trim() : r.error || 'فشل'
+            saveLastSync({ at: new Date().toISOString(), kind: 'push', ok: false, pushed: 0, error: reason })
+            diag('مزامنة', timedOut ? 'timeout' : 'failed', String(reason).slice(0, 300))
+          }
         }
         return r
       } finally {

@@ -1169,6 +1169,14 @@ function applyRows(
     const diffText = diff
       ? ` · أول حقل مختلف: ${diff.field} · محلي ${JSON.stringify(diff.local)} · سحابة ${JSON.stringify(diff.remote)}`
       : ''
+    // 463: الصف المتطابق مايتطبّقش ولا يتختم ولا يتسجل تعارض — **بغض النظر عن
+    // الأوقات**. المقارنة على المحتوى مش على `updatedAt`: صفوف قديمة مالهاش `__rev`
+    // كانت كل دورة تتحسب «السيرفر أحدث» → تتطبق → تتختم → الدورة الجاية نفس الحكاية.
+    if (!r.deleted && !diff) {
+      snap[entity] = { ...(snap[entity] || {}), [r.row_id]: signature((r.payload || {}) as Record<string, unknown>) }
+      if (r.updated_at) snap[atBucket] = { ...(snap[atBucket] || {}), [r.row_id]: r.updated_at }
+      continue
+    }
     if (pendingLocal) {
       // تعديل محلي لسه ما اترفعش = «مستني رفع» مش «تعارض». بيتسجل تعارض بس
       // لو فيه حقل مختلف فعلًا (وسطربعة واحدة لكل صف في الجلسة).

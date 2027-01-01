@@ -15,7 +15,7 @@ import { getBackups, type Snapshot } from '@/lib/backup'
 import { DEFAULT_LOGO } from '@/components/Logo'
 import { fileToLogo } from '@/lib/logo'
 import { isDemo } from '@/lib/demo-mode'
-import { clearOverwritten, openConflicts, lastSyncResult, type OpenConflict } from '@/lib/sync'
+import { clearOverwritten, openConflicts, lastSyncResult, saveLastSync, type OpenConflict } from '@/lib/sync'
 import { taxModeOf } from '@/lib/cart'
 import { buildUblXml, certificatePublicKey, signInvoice, verifyPrivateKey, zatcaReady, type ZatcaConfig } from '@/lib/zatca'
 import { clearZatcaKeys, getZatcaKeys, keyFingerprint, setZatcaKeys } from '@/lib/zatca-keys'
@@ -114,6 +114,17 @@ export default function SettingsPage() {
   const [cloudEmail, setCloudEmail] = useState('')
   const [cloudPass, setCloudPass] = useState('')
   const [cloudBusy, setCloudBusy] = useState(false)
+  // 520: سطر حالة المزامنة — «الدورة جارية» أو سبب الفشل، مش زرار معطّل بس
+  const [syncNote, setSyncNote] = useState('')
+  // 520: حرس مستقل — لو أي دورة علّقت، الزرار بيرجع شغال بعد 30 ثانية مهما حصل
+  useEffect(() => {
+    if (!cloudBusy) return
+    const t = setTimeout(() => {
+      setCloudBusy(false)
+      setSyncNote(tx('الدورة طالت — الزرار رجع شغال، والنتيجة بتتحدث لما تخلص'))
+    }, 30_000)
+    return () => clearTimeout(t)
+  }, [cloudBusy])
   /** 509: نتيجة محاولة الدخول للسحابة — مكتوبة تحت الفورم، مش توست بيطير */
   const [signMsg, setSignMsg] = useState('')
   /**
@@ -1071,6 +1082,18 @@ export default function SettingsPage() {
           .filter((x) => x.businessId === business?.id && !!x.zatca)
           .slice(-10)
           .reverse()
+        // 518: سلسلة ZATCA — كل فاتورة مدفوعة ليها UUID وICV وهاش، وPIH بتاعها
+        // لازم يساوي هاش اللي قبلها بالترتيب. الفحص ده هو الدليل، مش الوعد.
+        const chainSales = data.sales
+          .filter((x) => x.businessId === business?.id && x.status === 'paid' && x.zatcaChain)
+          .sort((a, b) => (Number(a.icv) || 0) - (Number(b.icv) || 0))
+        const chainBroken: number[] = []
+        chainSales.forEach((x, i) => {
+          if (i === 0) return
+          const prev = chainSales[i - 1]
+          if ((x.zatcaChain?.pih || '') !== (prev.zatcaChain?.hash || '')) chainBroken.push(Number(x.number) || 0)
+        })
+        const lastChain = chainSales[chainSales.length - 1]
         const saveZc = (patch: Partial<ZatcaConfig>) => {
           // المفتاح والشهادة بيتمسحوا من النسخة اللي بتتزامن قبل الحفظ
           const next = { ...zc, ...patch, certificate: '', privateKey: '' }
@@ -1365,6 +1388,65 @@ export default function SettingsPage() {
                 {tx('الإرسال الفعلي لبوابة ZATCA محتاج خدمة على السيرفر بمفاتيح الشهادة — الفواتير الموقعة محفوظة وجاهزة للإرسال، ومفيش حالة «اتبعتت» غير لما الإرسال يحصل فعلًا.')}
               </p>
             </Card>
+
+              <Card className="mt-3">
+                <SectionTitle
+                  title={tx('ZATCA — سلسلة الفواتير (UUID · ICV · PIH)')}
+                  hint={tx('كل فاتورة ليها UUID ثابت ورقم مستند ICV وهاش، والهاش بيدخل فيه هاش الفاتورة اللي قبلها — فالسلسلة مترابطة ومفيش فاتورة تتشال من النص.')}
+                  action={
+                    <Badge tone={chainSales.length === 0 ? 'gold' : chainBroken.length ? 'coral' : 'mint'}>
+                      {chainSales.length === 0
+                        ? tx('مفيش فواتير بعد')
+                        : chainBroken.length
+                          ? tx('السلسلة مكسورة') + ' (' + chainBroken.length + ')'
+                          : tx('السلسلة سليمة') + ' (' + chainSales.length + ')'}
+                    </Badge>
+                  }
+                />
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-2 text-[12px]">
+                  <div className="rounded-lg bg-ink-800/50 px-2 py-1.5">
+                    <div className="text-[10.5px] text-slate-500">{tx('فواتير بسلسلة')}</div>
+                    <div className="font-bold">{chainSales.length}</div>
+                  </div>
+                  <div className="rounded-lg bg-ink-800/50 px-2 py-1.5">
+                    <div className="text-[10.5px] text-slate-500">{tx('آخر ICV')}</div>
+                    <div className="font-bold" dir="ltr">{lastChain?.icv ?? '-'}</div>
+                  </div>
+                  <div className="rounded-lg bg-ink-800/50 px-2 py-1.5">
+                    <div className="text-[10.5px] text-slate-500">{tx('معلّق — محتاج شهادة العميل')}</div>
+                    <div className="font-bold">{chainSales.filter((x) => x.zatcaChain?.status === 'pending-certificate').length}</div>
+                  </div>
+                  <div className="rounded-lg bg-ink-800/50 px-2 py-1.5">
+                    <div className="text-[10.5px] text-slate-500">{tx('متبعتتش')}</div>
+                    <div className="font-bold">{chainSales.filter((x) => x.zatcaChain?.status !== 'sent').length}</div>
+                  </div>
+                </div>
+                {chainSales.length ? (
+                  <div className="space-y-1 mt-2">
+                    {chainSales.slice(-5).reverse().map((x) => (
+                      <div key={x.id} className="px-2 py-1.5 rounded-lg bg-ink-800/40 text-[11px]">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold">#{x.number}</span>
+                          <span className="text-slate-500" dir="ltr">ICV {x.icv ?? '-'}</span>
+                          <Badge tone={x.zatcaChain?.status === 'sent' ? 'mint' : 'gold'}>
+                            {tx(x.zatcaChain?.status === 'sent' ? 'اتبعتت' : 'معلّقة')}
+                          </Badge>
+                        </div>
+                        <div className="text-slate-500 truncate" dir="ltr">UUID {x.zatcaChain?.uuid}</div>
+                        <div className="text-slate-500 truncate" dir="ltr">HASH {(x.zatcaChain?.hash || '').slice(0, 24)}…</div>
+                        <div className="text-slate-500 truncate" dir="ltr">PIH {(x.zatcaChain?.pih || '').slice(0, 24)}…</div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-[11.5px] text-slate-500 mt-2">
+                    {tx('أول فاتورة مدفوعة بتاخد هاش البداية، وكل اللي بعدها بيبني على اللي قبلها.')}
+                  </p>
+                )}
+                <p className="text-[11.5px] text-slate-500 mt-2">
+                  {tx('الحالة «معلّق — محتاج شهادة العميل» معناها إن الفاتورة سليمة ومتسلسلة على الجهاز، لكن الإرسال لبوابة الهيئة مش متاح غير بشهادة العميل (CSID).')}
+                </p>
+              </Card>
           </>
         )
       })()}
@@ -1664,27 +1746,51 @@ export default function SettingsPage() {
                   className="btn-gold"
                   disabled={cloudBusy}
                   onClick={async () => {
+                    // 520: الزرار ده كان بيسيب المراجع من غير دليل — مفيش دورة،
+                    // ومفيش تغيير في `mkp-last-sync-result`، والزرار يفضل معطّل.
+                    // دلوقتي: كل ضغطة بتكتب نتيجة على القرص بوقتها، والزرار بيرجع
+                    // شغال دايمًا، والدورة الجارية بتتقال بالكلام مش بتعطيل صامت.
                     if (!(await demoGuard())) return
+                    if (cloudBusy) return
                     setCloudBusy(true)
+                    setSyncNote(tx('الدورة جارية…'))
+                    const stamp = () => new Date().toISOString()
+                    const before = lastSyncResult()
                     try {
-                      // 509: الزرار كان بيفضل معطّل لو الدورة علّقت — حرس 60 ثانية
-                      // و`finally` بيرجّعه في كل الحالات.
                       const r = await Promise.race([
                         cloudSync(),
                         new Promise<{ ok: boolean; error?: string }>((resolve) =>
-                          setTimeout(() => resolve({ ok: false, error: 'الدورة واخدة أكتر من 60 ثانية — جرّب تاني' }), 60_000)
+                          setTimeout(() => resolve({ ok: false, error: 'الدورة عدّت 25 ثانية ولسه شغالة — النتيجة هتظهر لوحدها لما تخلص' }), 25_000)
                         )
                       ])
+                      const after = lastSyncResult()
+                      // لو الدورة ماكتبتش نتيجة بنفسها، بنكتب نحن سبب واضح بالوقت
+                      if (!after || after.at === before?.at) {
+                        saveLastSync({ at: stamp(), kind: 'push', ok: r.ok, pushed: r.ok ? after?.pushed ?? 0 : 0, error: r.ok ? undefined : r.error || 'الدورة مارجعتش نتيجة' })
+                      }
+                      setLastRes(lastSyncResult())
+                      setSyncNote(r.ok ? tx('خلصت — النتيجة تحت') : tx('الدورة مكملتش') + ': ' + (r.error || ''))
                       toast.push(r.ok ? tx('تمت المزامنة ✓') : tx('المزامنة فشلت') + ': ' + (r.error || ''), r.ok ? 'ok' : 'err')
                     } catch (e) {
-                      toast.push(tx('المزامنة فشلت') + ': ' + String((e as Error)?.message || e).slice(0, 120), 'err')
+                      const msg = String((e as Error)?.message || e).slice(0, 120)
+                      saveLastSync({ at: stamp(), kind: 'push', ok: false, error: msg || 'الدورة فشلت' })
+                      setLastRes(lastSyncResult())
+                      setSyncNote(tx('الدورة فشلت') + ': ' + msg)
+                      toast.push(tx('المزامنة فشلت') + ': ' + msg, 'err')
                     } finally {
                       setCloudBusy(false)
                     }
                   }}
                 >
-                  <Icon name="refresh" size={15} /> {tx('زامن الآن')}
+                  <Icon name="refresh" size={15} /> {cloudBusy ? tx('بيزامن…') : tx('زامن الآن')}
                 </button>
+                <span className="text-[11.5px] text-slate-400 self-center" dir="auto">
+                  {syncNote
+                    ? syncNote
+                    : lastRes
+                      ? `${tx('آخر دورة')}: ${new Date(lastRes.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} · ${lastRes.ok ? tx('نجحت') + ' · ' + (lastRes.pushed ?? 0) + ' ' + tx('صف') : tx('فشلت') + (lastRes.error ? ': ' + lastRes.error : '')}`
+                      : tx('لسه مفيش دورة مزامنة من الزرار')}
+                </span>
                 <button className="btn-dark" onClick={async () => { if (!(await demoGuard())) return; cloudSignOut(); toast.push(tx('تم تسجيل الخروج من المزامنة')) }}>
                   <Icon name="logout" size={15} /> {tx('خروج')}
                 </button>

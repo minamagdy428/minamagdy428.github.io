@@ -36,6 +36,7 @@ import { checkPassword } from '@/lib/password'
 import { buildReceipt, etaConfigured, etaDrain, etaEnqueue, etaNextNumber, etaPrevUuid } from '@/lib/eta'
 import { hashPassword, isHashed, needsHashing, verifyPassword } from '@/lib/passwords'
 import { DEMO_DATA_KEY, exitDemo, isDemo } from '@/lib/demo-mode'
+import { GENESIS_PIH, canonicalInvoice, chainHash, invoiceUuid } from '@/lib/zatca-chain'
 import { idbFallback, kvClaimNumber, kvClaimSaleNumber, kvGet, kvMergeSet, kvReleaseNumber, kvSet, kvSetNumberFloor, outboxAdd, outboxDelete, outboxList } from '@/lib/db'
 import { addDays, dateKey, hhmmToMinutes, minutesToHHMM, setDateLocale, sum, timeKey, uid } from '@/lib/utils'
 import { defaultWeekHours, isSlotFree, servicesDuration, servicesPrice } from '@/lib/booking'
@@ -1227,12 +1228,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }
 
   const runSyncUnlocked = async (silent = false): Promise<{ ok: boolean; error?: string }> => {
+    // 520: أي محاولة مزامنة بتسيب أثر على القرص بوقتها — حتى لو وقفت قبل ما
+    // تبدأ. قبل كده النداء اللي بيرجع بدري (ديمو/مفيش جلسة/مفيش نشاط) ماكانش
+    // بيكتب `mkp-last-sync-result`، فالواجهة تبان كأن الزرار ماعملش حاجة.
+    const stop = (error: string) => {
+      saveLastSync({ at: new Date().toISOString(), kind: 'push', ok: false, pushed: 0, error })
+      if (!silent) setCloudState((c) => ({ ...c, status: 'error', error }))
+      return { ok: false, error }
+    }
     // الديمو معزول تمامًا: مفيش أي رفع للسحابة ولا سحب
-    if (isDemo()) return { ok: false, error: 'demo-mode' }
+    if (isDemo()) return stop('demo-mode')
     const cfg = getCloudCfg()
-    if (!cfg) return { ok: false, error: 'cloud-not-configured' }
-    if (!getCloudSession()) return { ok: false, error: 'signed-out' }
-    if (!business) return { ok: false, error: 'no-business' }
+    if (!cfg) return stop('cloud-not-configured')
+    if (!getCloudSession()) return stop('signed-out')
+    if (!business) return stop('no-business')
     // never push another account's business: after a switch the store can still
     // point at the previous shop for a moment, and its rows would be refused
     if (user && !user.isPlatformOwner && !user.businessIds.includes(business.id)) {
@@ -4122,6 +4131,18 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       tableName: table?.name,
       note: input.note,
       status: input.status || 'paid',
+      // 518: UUID بيتولد مع الفاتورة نفسها — ثابت ومش بيتغير، والإيصال بيطبعه فورًا
+      zatcaChain:
+        input.status === 'held'
+          ? undefined
+          : {
+              uuid: invoiceUuid(),
+              hash: '',
+              pih: '',
+              icv: held?.icv ?? undefined,
+              at: new Date().toISOString(),
+              status: 'pending-certificate' as const
+            },
       refundedAmount: 0,
       source: input.source || 'pos',
       synced: online,
@@ -4313,6 +4334,34 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       coupons: nextCoupons,
       pointsTxns: [...pointsRows, ...(data.pointsTxns || [])]
     })
+
+    // 518: سلسلة ZATCA — الهاش بيتحسب بعد الحفظ (SHA-256 غير متزامن) ويدخل فيه PIH
+    // (هاش الفاتورة السابقة في نفس النشاط). لغاية ما شهادة العميل تتضاف، الحالة
+    // بتفضل «معلّق — محتاج شهادة العميل»، ومفيش أي إرسال للهيئة.
+    if (sale.zatcaChain && sale.status === 'paid') {
+      const chainSale = sale
+      void (async () => {
+        try {
+          const prev = [...dataRef.current.sales]
+            .filter(
+              (x) =>
+                x.businessId === business.id &&
+                x.id !== chainSale.id &&
+                x.zatcaChain?.hash &&
+                (Number(x.icv) || 0) < (Number(chainSale.icv) || Number.MAX_SAFE_INTEGER)
+            )
+            .sort((x, y) => (Number(y.icv) || 0) - (Number(x.icv) || 0))[0]
+          const pih = prev?.zatcaChain?.hash || GENESIS_PIH
+          const hash = await chainHash(canonicalInvoice(chainSale, business.taxNumber || ''), pih)
+          update('sales', chainSale.id, {
+            zatcaChain: { ...chainSale.zatcaChain!, hash, pih, icv: chainSale.icv, status: 'pending-certificate' }
+          })
+          diag('ZATCA', 'chain', `icv=${chainSale.icv ?? ''} uuid=${chainSale.zatcaChain!.uuid.slice(0, 8)} pih=${pih.slice(0, 8)}`)
+        } catch (e) {
+          diag('ZATCA', 'chain-failed', String((e as Error)?.message || e))
+        }
+      })()
+    }
 
     // 463: خصم فوق الحد بيتسجل بالسبب ومين وافق — ومين اللي خصم
     if (discount > 0) {

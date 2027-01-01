@@ -865,6 +865,8 @@ export interface Sale {
   kitchen?: 'new' | 'preparing' | 'ready' | 'served'
   /** توقيع ZATCA المرحلة التانية للفاتورة (hash + signature + QR تسعة حقول) */
   zatca?: ZatcaSigned
+  /** 518: سلسلة ZATCA — UUID + ICV + hash + PIH (الأساس قبل الشهادة) */
+  zatcaChain?: { uuid: string; hash: string; pih: string; icv?: number; at: string; status: 'pending-certificate' | 'signed' | 'sent' }
   /** وقت ما المطبخ بدأ التحضير ووقت ما خلّص — لمتوسط زمن التحضير */
   kitchenAt?: string
   readyAt?: string

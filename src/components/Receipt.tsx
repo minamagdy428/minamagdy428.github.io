@@ -259,6 +259,23 @@ export function Receipt({
       })()}
       <hr />
       {qr ? <img src={qr} alt="QR" style={{ width: 92, height: 92, margin: '4px auto' }} /> : null}
+      {business.taxNumber ? (
+        // 518: بيانات سلسلة ZATCA على الإيصال — UUID وICV وPIH، وحالة الإرسال
+        // بصراحة: «معلّق — محتاج شهادة العميل» بدل أي ادعاء إن الفاتورة اتبعتت.
+        <div className="r-center" style={{ fontSize: 9, lineHeight: 1.5, opacity: 0.85 }}>
+          <div>ZATCA · ICV {sale.icv ?? '-'}</div>
+          {sale.zatcaChain?.uuid ? <div style={{ wordBreak: 'break-all' }}>UUID {sale.zatcaChain.uuid}</div> : null}
+          {sale.zatcaChain?.hash ? <div style={{ wordBreak: 'break-all' }}>HASH {sale.zatcaChain.hash.slice(0, 32)}…</div> : null}
+          {sale.zatcaChain?.pih ? <div style={{ wordBreak: 'break-all' }}>PIH {sale.zatcaChain.pih.slice(0, 32)}…</div> : null}
+          <div>
+            {sale.zatca?.status === 'sent'
+              ? tx('الإرسال: تم')
+              : sale.zatca?.status === 'signed'
+                ? tx('الإرسال: موقّع — معلّق للإرسال')
+                : tx('الإرسال: معلّق — محتاج شهادة العميل')}
+          </div>
+        </div>
+      ) : null}
       <div className="r-center" style={{ fontSize: 10 }}>
         {(() => {
           // the footer is stored as "شكراً لزيارتكم <name>": translate the phrase

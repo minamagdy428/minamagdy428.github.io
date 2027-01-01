@@ -1159,6 +1159,7 @@ export async function pushChanges(
       }
     }
     traceMark(`push:${entity}`, `rows=${rows.length}`)
+    const confirmedIds = new Set<string>()
     const attemptSend = async () => {
       for (let i = 0; i < rows.length; i += CHUNK) {
         // 529: حزام أمان تاني — مفيش مفتاح مكرر يدخل نفس الطلب
@@ -1194,6 +1195,13 @@ export async function pushChanges(
           /* ignore */
         }
         const written = await postChunk(chunk)
+        // 554: بنعلّم «اترفع» للصفوف اللي السيرفر رجّعها بس. رد فاضي (return=minimal)
+        // معناه العملية نجحت كلها، فبنعتبر الدفعة كلها مؤكدة.
+        if (Array.isArray(written) && written.length) {
+          for (const w of written) confirmedIds.add(String(w.row_id))
+        } else {
+          for (const c of chunk) confirmedIds.add(String(c.row_id))
+        }
         const rows2 = (Array.isArray(written) ? written : []) as unknown as { row_id: string; rev?: number; payload?: Record<string, unknown> }[]
         // 394: «متزامن» مايظهرش غير لما الحقول اللي بعتناها تكون **موجودة فعلًا**
         // في الصف اللي على السيرفر — مش بس نجاح الطلب.
@@ -1330,19 +1338,22 @@ export async function pushChanges(
           quarantined.push(...bad)
         }
         if (okRows.length) {
-          sent[entity] = nextSnap[entity] || {}
-          clearLocalEdits(entity, okRows)
-          // 520: الصفوف اللي رجعت اترفعت بنجاح بتتشال من العزل
-          pruneQuarantine(entity, okRows)
+          for (const id of okRows) confirmedIds.add(id)
         }
       }
-      sent[entity] = nextSnap[entity] || {}
-      // 520: رفع ناجح = أي عزل قديم للكيان ده اتشال (كان تاريخ بيفضل للأبد)
-      pruneQuarantine(entity, rows.map((r) => r.row_id))
-      const pushedDeletes = rows.filter((r) => r.deleted).map((r) => r.row_id)
+      /**
+       * 554: **الصفوف المؤكدة بس.** قبل كده كان بيتعلّم «اترفع» للكيان كله حتى لو
+       * جزء منه ما اتكتبش — فالصف يخرج من «مستني رفع»، وأول سحب بعده يرجّع نسخة
+       * السيرفر الأقدم ويمسح التعديل المحلي (مخزون رجع، وردية اتفتحت تاني).
+       */
+      const confirmed = Array.from(confirmedIds)
+      const okSet = confirmed.length ? new Set(confirmed) : new Set(rows.map((r) => r.row_id))
+      const okRowsFinal = rows.filter((r) => okSet.has(String(r.row_id))).map((r) => String(r.row_id))
+      sent[entity] = Object.fromEntries(Object.entries(nextSnap[entity] || {}).filter(([id]) => okSet.has(String(id))))
+      pruneQuarantine(entity, okRowsFinal)
+      const pushedDeletes = rows.filter((r) => r.deleted && okSet.has(String(r.row_id))).map((r) => r.row_id)
       if (pushedDeletes.length) clearDeleted(entity, pushedDeletes)
-      // 388: الصفوف اللي طلعت فعلًا بقت مش «معلّقة»
-      clearLocalEdits(entity, rows.map((r) => r.row_id))
+      clearLocalEdits(entity, okRowsFinal)
     } catch (err) {
       refused.push(entity)
       // 494: اسم الكيان اللي فشل بيروح مع الخطأ — الواجهة تقول «فشل رفع sales»
@@ -1844,7 +1855,25 @@ function applyRows(
      * وتتسجل في `mkp-sync-overwritten` (18 حركة مخزون + 2 أصناف ضاعوا كده).
      * كمان `serverAt` الفاضي (صف على السيرفر من غير updated_at) مش دليل أحدثية.
      */
-    const serverNewer = serverRev && localRev ? serverRev > localRev : !localRev ? false : !!serverAt && serverAt > localSat
+    /**
+     * 553: **القاعدة المحافظة: الشك بيروح لصالح النسخة المحلية.**
+     * السيرفر مايكسبش غير لما يكون عنده نسخة فعلًا وطابعها أحدث من المحلي.
+     * - `serverAt` فاضي = السيرفر مفيهوش نسخة → المحلي يكسب.
+     * - `localRev` فاضي = الصف المحلي ما اترفعش → المحلي يكسب.
+     * - المحلي أحدث زمنيًا → المحلي يكسب.
+     * قبل كده `serverRev > localRev` لوحده كان بيرجّع نسخة السيرفر ويمسح تعديل
+     * محلي (مخزون برجر رجع من -1 لـ4، ووردية مقفولة رجعت مفتوحة).
+     */
+    const localTs = Date.parse(localAt || localSat || '') || 0
+    const serverTs = Date.parse(serverAt || '') || 0
+    const serverHasCopy = !!serverAt || !!serverRev
+    const serverNewer = !serverHasCopy
+      ? false
+      : !localRev
+        ? false
+        : localTs && serverTs
+          ? serverTs > localTs && serverRev > localRev
+          : serverRev > localRev
     const revTie = !!serverRev && !!localRev && serverRev === localRev
     const localNewer = !!localAt && !!serverAt && localAt > serverAt
     const pendingLocal = isDirty(entity, r.row_id)
@@ -1912,9 +1941,28 @@ function applyRows(
     }
     // 538: حركات المخزون والأصناف **ما تتسالش أبدًا** بسبب تعارض نسخ: النسخة
     // المحلية تفضل وبتترفع، وبيتسجل تعارض للمراجعة بدل ما الحركة تختفي.
-    const keepLocalAlways = entity === 'stockMoves' || entity === 'stockItems'
+    // 553: بيانات التشغيل (مخزون، ورديات، أصناف، فواتير) ما تتسالش أبدًا بسبب
+    // تعارض نسخ — النسخة المحلية تفضل وبتترفع.
+    const keepLocalAlways =
+      entity === 'stockMoves' || entity === 'stockItems' || entity === 'shifts' || entity === 'products' || entity === 'sales'
     if (keepLocalAlways && locallyChanged && idx >= 0) {
       logConflict(next, entity, r.row_id, 'local', { summary: 'نسخة الجهاز محفوظة وبتترفع — السحابة فيها نسخة مختلفة' })
+      // 553: وبتتعلم «مستنية رفع» عشان تتزامن فعلًا مش تفضل محلية للأبد
+      try {
+        markLocalEdit(entity, r.row_id)
+      } catch {
+        /* ignore */
+      }
+      continue
+    }
+    // 553: نفس القاعدة لباقي الكيانات — لو المحلي أحدث أو السيرفر مفيهوش نسخة،
+    // المحلي يفضل ويتعلم للرفع بدل ما يترمي
+    if (locallyChanged && idx >= 0 && !serverNewer && !pendingLocal) {
+      try {
+        markLocalEdit(entity, r.row_id)
+      } catch {
+        /* ignore */
+      }
       continue
     }
     if (locallyChanged && serverNewer && !pendingLocal) {

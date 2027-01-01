@@ -1300,6 +1300,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // اتعمل بعد بداية الدورة يتحسب غلط ويتمسح
       const res = await syncNow(dataRef.current, business.id, cloudKeyOf(business), (perm) => can(perm as never), branchScopeRef.current)
       syncRetry.current = 0
+      // 529: الدفعة لو كان فيها مفاتيح مكررة لازم تبان في التشخيص — دي كانت
+      // بترفض الدفعة كلها (21000) والرفع يفضل صفر
+      if (res.deduped) diag('مزامنة', 'deduped', `${res.deduped} مفتاح مكرر اتشال قبل الإرسال`)
       saveLastSync({
         at: new Date().toISOString(),
         byEntity: res.byEntity,

@@ -1724,13 +1724,26 @@ export default function SettingsPage() {
                   </div>
                   <div className="text-[11px] text-slate-400">
                     {tx('الحالة:')}{' '}
-                    {linked && cloud.lastSync ? (
-                      <span className="text-mint font-bold">{tx('مربوط')} · {tx('آخر مزامنة')} {new Date(cloud.lastSync).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</span>
-                    ) : (
-                      <span className={linked ? 'text-mint font-bold' : 'text-gold-200 font-bold'}>
-                        {linked ? tx('متصل بالسحابة — لسه مفيش دورة مزامنة كاملة') : tx('مش متزامن — مفيش جلسة سحابة على الجهاز ده')}
-                      </span>
-                    )}
+                    {(() => {
+                      // 530: سطر واحد صادق — الأخضر ممنوع يظهر فوق سطور حمرا.
+                      // الحالة من آخر دورة فعلية (`lastRes`)، مش من `cloud.lastSync`
+                      // اللي بيفضل قديم لما الرفع يفشل.
+                      const failed = !!lastRes && !lastRes.ok
+                      if (!linked) return <span className="text-gold-200 font-bold">{tx('مش متزامن — مفيش جلسة سحابة على الجهاز ده')}</span>
+                      if (failed)
+                        return (
+                          <span className="text-coral font-bold">
+                            {tx('متصل — بس آخر دورة فشلت')} · {lastRes?.error || tx('من غير سبب مسجل')}
+                          </span>
+                        )
+                      if (lastRes?.ok)
+                        return (
+                          <span className="text-mint font-bold">
+                            {tx('مربوط')} · {tx('آخر مزامنة')} {new Date(lastRes.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
+                          </span>
+                        )
+                      return <span className="text-gold-200 font-bold">{tx('متصل بالسحابة — لسه مفيش دورة مزامنة كاملة')}</span>
+                    })()}
                   </div>
                   {cloud.error && <div className="text-[11.5px] text-coral">{cloud.error}</div>}
                 </div>

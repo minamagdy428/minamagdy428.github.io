@@ -708,6 +708,8 @@ export type PushResult = {
   refused?: string[]
   /** 506: كام صف اتبعت لكل كيان في الدورة دي — بيبان في آخر مزامنة */
   byEntity?: Record<string, number>
+  /** 529: مفاتيح مكررة اتشالت من الدفعة قبل الإرسال (السبب اللي كان بيرفض الدفعة كلها) */
+  deduped?: number
 }
 
 /**
@@ -851,6 +853,9 @@ export async function pushChanges(
       }
       for (const id of ids) {
         if (!prev[id]) continue
+        // 529: صف موجود محليًا مش بيتبعت كحذف — كان بيدخل نفس الدفعة مرتين
+        // (تعديل + حذف) والسيرفر يرفضها كلها
+        if (next[id]) continue
         out.push({ cloud_key: cloudKey, entity, row_id: id, payload: null, deleted: true, updated_at: now, updated_by: deviceId() })
         deleted += 1
       }
@@ -869,6 +874,22 @@ export async function pushChanges(
   // طلب واحد، فكيان واحد مرفوع بالصلاحية (زي «الحسابات») كان بيسقّط معاه
   // الفواتير كلها. دلوقتي الفاتورة بتترفع حتى لو كيان تاني اترفض.
   const CHUNK = 200
+  /**
+   * 529: **مفتاح مكرر في نفس الدفعة = الدفعة كلها تترفض.**
+   * Postgres بيرجع 21000 «ON CONFLICT DO UPDATE command cannot affect row a
+   * second time» (PostgREST بيحوّلها 409)، فالرفع مايخلصش أبدًا و`pushed` يفضل
+   * صفر. الصف الواحد ممكن يدخل مرتين (تعديل + tombstone لنفس المفتاح)، فبنعمل
+   * dedupe على (cloud_key, entity, row_id) وبناخد آخر نسخة.
+   */
+  const unique = new Map<string, SyncRow>()
+  for (const r of out) unique.set(`${r.cloud_key}\u0000${r.entity}\u0000${r.row_id}`, r)
+  const dropped = out.length - unique.size
+  if (dropped > 0) {
+    console.warn('sync: deduped duplicate keys in one batch', dropped)
+  }
+  out.length = 0
+  out.push(...unique.values())
+
   const byEntity = new Map<string, SyncRow[]>()
   for (const row of out) {
     const list = byEntity.get(row.entity) || []
@@ -893,7 +914,14 @@ export async function pushChanges(
   for (const [entity, rows] of byEntity) {
     const attemptSend = async () => {
       for (let i = 0; i < rows.length; i += CHUNK) {
-        const chunk = rows.slice(i, i + CHUNK)
+        // 529: حزام أمان تاني — مفيش مفتاح مكرر يدخل نفس الطلب
+        const seenKeys = new Set<string>()
+        const chunk = rows.slice(i, i + CHUNK).filter((r) => {
+          const k = `${r.entity}\u0000${r.row_id}`
+          if (seenKeys.has(k)) return false
+          seenKeys.add(k)
+          return true
+        })
         // 399: الرفع لازم يتأكد إن الصف **اتكتب فعلًا**. قبل كده رفض صامت
         // (زي صلاحية ناقصة على sequence) كان بيرجع «نجاح» والصف مايتكتبش،
         // والجهاز يفضل فاكر إنه متزامن.
@@ -1017,7 +1045,9 @@ export async function pushChanges(
       refused.push(entity)
       // 494: اسم الكيان اللي فشل بيروح مع الخطأ — الواجهة تقول «فشل رفع sales»
       const e2 = err as Error & { status?: number; endpoint?: string }
-      const withEntity = `[${entity}] ${String(e2?.message || e2)}${e2?.endpoint ? ' · ' + e2.endpoint : ''}`
+      // 529: كود السيرفر (21000/42P10/409) بيتكتب حرفيًا — ده اللي بيحدد السبب
+      const code = (e2 as Error & { code?: string })?.code
+      const withEntity = `[${entity}]${code ? ' ' + code : ''} ${String(e2?.message || e2)}${e2?.endpoint ? ' · ' + e2.endpoint : ''}`
       const wrapped = new Error(withEntity) as Error & { status?: number; endpoint?: string; refused?: string[] }
       wrapped.status = e2?.status
       wrapped.endpoint = e2?.endpoint
@@ -1040,7 +1070,7 @@ export async function pushChanges(
   }
   const sentByEntity: Record<string, number> = {}
   for (const row of out) sentByEntity[row.entity] = (sentByEntity[row.entity] || 0) + 1
-  return { pushed: out.length - deleted, deleted, quarantined, foreign, blocked, refused, byEntity: sentByEntity }
+  return { pushed: out.length - deleted, deduped: dropped, deleted, quarantined, foreign, blocked, refused, byEntity: sentByEntity }
 }
 
 export type PullResult = {

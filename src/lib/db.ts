@@ -19,6 +19,8 @@ let dbPromise: Promise<IDBDatabase> | null = null
 // والتاب مفتوح). أي لمسة لـlocalStorage ممكن ترمي استثناء وتقفل الصفحة،
 // فكل حاجة هنا محمية — ومفيش شاشة بيضة على /login.
 export let storageBlocked = false
+// 483: التطبيق وقع على localStorage بدل IndexedDB — لازم يبان للمستخدم، مش يفضل ساكت
+export let idbFallback = false
 
 function lsGet(key: string): string | null {
   try {
@@ -126,6 +128,7 @@ export async function kvGet<T = unknown>(key: string): Promise<T | undefined> {
   try {
     return await tx<T>(KV, 'readonly', (s) => s.get(key))
   } catch {
+    idbFallback = true
     return parseJson<T | undefined>(lsGet(LS + key), undefined)
   }
 }
@@ -138,6 +141,7 @@ export async function kvSet(key: string, value: unknown): Promise<void> {
   try {
     await tx(KV, 'readwrite', (s) => s.put(value, key))
   } catch {
+    idbFallback = true
     lsSet(LS + key, JSON.stringify(value))
   }
 }

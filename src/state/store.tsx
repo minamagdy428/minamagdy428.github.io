@@ -31,7 +31,7 @@ import { checkPassword } from '@/lib/password'
 import { buildReceipt, etaConfigured, etaDrain, etaEnqueue, etaNextNumber, etaPrevUuid } from '@/lib/eta'
 import { hashPassword, isHashed, needsHashing, verifyPassword } from '@/lib/passwords'
 import { DEMO_DATA_KEY, exitDemo, isDemo } from '@/lib/demo-mode'
-import { kvClaimNumber, kvClaimSaleNumber, kvGet, kvMergeSet, kvSet, outboxAdd, outboxDelete, outboxList } from '@/lib/db'
+import { idbFallback, kvClaimNumber, kvClaimSaleNumber, kvGet, kvMergeSet, kvSet, outboxAdd, outboxDelete, outboxList } from '@/lib/db'
 import { addDays, dateKey, hhmmToMinutes, minutesToHHMM, setDateLocale, sum, timeKey, uid } from '@/lib/utils'
 import { defaultWeekHours, isSlotFree, servicesDuration, servicesPrice } from '@/lib/booking'
 import { cartTotals, taxModeOf } from '@/lib/cart'
@@ -290,6 +290,8 @@ interface Ctx {
   booting: boolean
   /** 473.4: السحابة **أكدت** إن الحساب فاضي — الوييزارد بيظهر بس ساعتها */
   cloudEmpty: boolean
+  /** 483: تحذير تخزين (localStorage أو المستند قرب حد المتصفح) — فاضي = مفيش تحذير */
+  storageWarn: string
   /** 451: تأكيد إن الفاتورة اتكتبت فعلًا قبل طباعة الإيصال */
   confirmSaved: (saleId: string) => Promise<boolean>
   openShift: (openingCash: number, note?: string) => void
@@ -801,6 +803,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     applyRemote(merged)
   }
 
+  const sizeTick = useRef(0)
   const persist = (next: Tables) => {
     // 349: أي persist بيتنادى بنسخة بيانات قديمة (منيو/فواتير) مايمسحش سجل
     // العمليات اللي اتكتب بعده — السجل بياخد أحدث نسخة دايمًا
@@ -833,6 +836,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         /* ignore */
       }
     })
+    // 483: حد المتصفح ~5 ميجا. بنحذّر المالك عند 3 ميجا **قبل** ما الحفظ يفشل،
+    // وبنقول السبب لو التطبيق وقع على localStorage بدل IndexedDB.
+    sizeTick.current += 1
+    if (sizeTick.current % 10 === 1) {
+      try {
+        const size = JSON.stringify(onDisk).length
+        if (size > 3_000_000)
+          setStorageWarn(
+            'البيانات على الجهاز قربت من حد المتصفح (' +
+              Math.round(size / 100_000) / 10 +
+              ' ميجا من ~5) — نزّل نسخة احتياطية من الإعدادات، ومتسيبش الجهاز من غير نسخة.'
+          )
+        else if (idbFallback)
+          setStorageWarn('التخزين على الجهاز ده محدود (المتصفح رفض IndexedDB) — البيانات بتتحفظ في مساحة أصغر، ونزّل نسخة احتياطية كل يوم.')
+        else if (storageWarn) setStorageWarn('')
+      } catch {
+        /* ignore */
+      }
+    }
     // أول تعديل في الديمو: تنبيه مرة واحدة إن اللي بيحصل للعرض بس
     if (isDemo() && typeof window !== 'undefined' && !sessionStorage.getItem('mkp-demo-notice')) {
       sessionStorage.setItem('mkp-demo-notice', '1')
@@ -1510,7 +1532,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }))
       {
         const who = dataRef.current.users.find((u) => (u.email || '').toLowerCase() === clean)
-        audit('تسجيل دخول', clean, undefined, who?.businessIds?.[0], who ? `${who.name} (${who.email})` : clean)
+        audit('تسجيل دخول', clean, undefined, who?.businessIds?.[0], who ? `${who.name} (${who.email})` : clean, true)
       }
       return { ok: true }
     } catch (e) {
@@ -1632,7 +1654,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
         if (r.ok) {
           const u = dataRef.current.users.find((x) => (x.email || '').toLowerCase() === String(email || '').toLowerCase())
-          audit('تسجيل دخول', String(email || ''), undefined, u?.businessIds?.[0], u ? `${u.name} (${u.email})` : String(email || ''))
+          audit('تسجيل دخول', String(email || ''), undefined, u?.businessIds?.[0], u ? `${u.name} (${u.email})` : String(email || ''), true)
           return { ok: true }
         }
         if (r.choices) return { ok: false, error: 'choose-business', choices: r.choices } as never
@@ -3052,7 +3074,16 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     void migratePasswords()
   }, [data.users.length])
 
-  const audit = (action: string, target: string, extra?: string, bizOverride?: string, whoOverride?: string) => {
+  const audit = (
+    action: string,
+    target: string,
+    extra?: string,
+    bizOverride?: string,
+    whoOverride?: string,
+    // 482: الدمج **للسطور المتطابق الناجح بس**. أي رفض/فشل/محاولة ممنوعة بتتسجل
+    // كل مرة — سجل بيقول محاولة واحدة والواقع خمسة بيضرب أي مراجعة أمنية.
+    dedupe = false
+  ) => {
     if (typeof window === 'undefined') return
     const live = dataRef.current
     const me = live.users.find((u) => u.id === userId)
@@ -3062,7 +3093,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     const at = new Date().toISOString()
     // 480: سطر واحد لكل عملية — تسجيل الدخول كان بيتكتب مرتين (مسار عادي + مسار
     // استرجاع السحابة) في نفس اللحظة، والعدّ في السجل بقى مضاعف.
-    {
+    if (dedupe) {
       const last = (live.auditLog || [])[0] as { action?: string; target?: string; at?: string } | undefined
       if (last && last.action === action && last.target === target && last.at) {
         const gap = new Date(at).getTime() - new Date(last.at).getTime()
@@ -3085,7 +3116,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
           target,
           extra
         }
-        const rows = [row, ...(live.auditLog || [])].slice(0, 500)
+        const rows = [row, ...(live.auditLog || [])].slice(0, 2000)
         persist({ ...live, auditLog: rows })
       }
     } catch {
@@ -3179,6 +3210,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
   // 473: على جهاز فاضي، السحب الكامل بيحصل **قبل** أي تحويل لمعالج التأسيس
   const [booting, setBooting] = useState(true)
   const [cloudEmpty, setCloudEmpty] = useState(true)
+  const [storageWarn, setStorageWarn] = useState('')
   const bootTried = useRef(false)
   useEffect(() => {
     if (!ready) return
@@ -4573,6 +4605,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     reloadFromCloud,
     booting,
     cloudEmpty,
+    storageWarn,
     confirmSaved,
     openShift,
     closeShift,

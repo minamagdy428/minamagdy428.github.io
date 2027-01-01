@@ -54,7 +54,7 @@ const NAV: { href: string; label: string; key: string; icon: string; perm?: stri
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const { t , tx } = useT()
-  const { booting, cloudEmpty, ready, user, business, branch, businesses, branches, switchBusiness, switchBranch, logout, can, online, pendingCount, cloud, alerts, flushOutbox, data, currentShift, setLocale, demoNotice, ackDemoNotice, changeOwnPassword, cloudSync } = useApp()
+  const { booting, cloudEmpty, storageWarn, ready, user, business, branch, businesses, branches, switchBusiness, switchBranch, logout, can, online, pendingCount, cloud, alerts, flushOutbox, data, currentShift, setLocale, demoNotice, ackDemoNotice, changeOwnPassword, cloudSync } = useApp()
   const locale = user?.locale || business?.defaultLocale || 'ar'
   // a cashier tied to one branch stays on it: no branch switcher for them
   const canSeeAllBranches =
@@ -239,6 +239,13 @@ const NEED_LABEL: Record<string, string> = {
     if (empty && !business.onboardingDone && !business.onboardingSkipped) window.location.href = '/start'
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, user?.id, business?.id, business?.onboardingDone, business?.onboardingSkipped])
+
+  // 483: تحذير التخزين ظاهر في كل الشاشات — مش رسالة في الكونسول
+  const storageBanner = storageWarn ? (
+    <div className="mx-3 mt-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[12px] font-bold text-amber-200" role="alert">
+      {storageWarn}
+    </div>
+  ) : null
 
   useEffect(() => {
     applyPrintPrefs()
@@ -683,6 +690,7 @@ const NEED_LABEL: Record<string, string> = {
           )}
 
           <main className="p-3 sm:p-4 lg:p-6 min-w-0 flex-1">
+            {storageBanner}
             {!allowedPage ? (
               <div className="max-w-md mx-auto mt-16 card card-pad text-center">
                 {permDenied ? (

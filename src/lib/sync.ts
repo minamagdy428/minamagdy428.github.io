@@ -755,15 +755,29 @@ const REMOTE_KEY = 'mkp-sync-remote'
 
 type Stamps = Record<string, string>
 
+/**
+ * 552: **قراءة واحدة، مش قراءة لكل صف.** `readRemote()` كانت بتعمل JSON.parse
+ * لمخزون السيرفر (6.5MB) جوه حلقة الصفوف — صف واحد كان يكلّف عشرات الميلي ثانية
+ * والكيان كله 13 ثانية شغل محلي بدون أي شبكة. الكاش بيتفضّى عند أي كتابة.
+ */
+let remoteCache: Record<string, Record<string, Record<string, unknown>>> | null = null
 function readRemote(): Record<string, Record<string, Record<string, unknown>>> {
+  if (remoteCache) return remoteCache
   try {
-    return JSON.parse(localStorage.getItem(REMOTE_KEY) || '{}') as Record<string, Record<string, Record<string, unknown>>>
+    remoteCache = JSON.parse(localStorage.getItem(REMOTE_KEY) || '{}') as Record<string, Record<string, Record<string, unknown>>>
+    return remoteCache
   } catch {
-    return {}
+    remoteCache = {}
+    return remoteCache
   }
 }
 
+export function invalidateRemoteCache() {
+  remoteCache = null
+}
+
 function writeRemote(r: Record<string, Record<string, Record<string, unknown>>>) {
+  remoteCache = r
   try {
     localStorage.setItem(REMOTE_KEY, JSON.stringify(r))
   } catch {
@@ -955,7 +969,14 @@ export async function pushChanges(
     }
     const prev = snap[entity] || {}
     const next: Record<string, string> = {}
-    const rows = rowsOf(data, entity, businessId)
+    let rows = rowsOf(data, entity, businessId)
+    // 551: سجل التدقيق الضخم مايتلفّش كله كل دورة — بنبص على الأحدث بس
+    if (entity === 'auditLog' && rows.length > 150) {
+      rows = rows
+        .slice()
+        .sort((a, b) => String((b as { at?: string }).at || '').localeCompare(String((a as { at?: string }).at || '')))
+        .slice(0, 150)
+    }
     for (const row of rows) {
       const id = String((row as { id?: string }).id || '')
       if (!id) continue

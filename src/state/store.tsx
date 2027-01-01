@@ -170,6 +170,10 @@ function mergeStored(stored: Partial<Tables>, base?: Tables): Tables {
   // 518: تواريخ ناقصة في صفوف قديمة (فواتير/ورديات/جلسات) كانت بتوقّع الشاشات
   // لأن التنسيق بيقرا `getTime` على undefined. بنملأ الغايب من أقرب حقل تاريخ
   // موجود (أو وقت التحميل) — من غير ما نغيّر أي رقم أو مبلغ حقيقي.
+  // 551: سجلات محلية متضخمة (diagnostics 11,260 · auditLog 9,905) كانت بتتلف في
+  // كل diff/merge وتاكل ~24 ثانية شغل محلي في الدورة. السقوف بقت صريحة.
+  merged.diagnostics = (merged.diagnostics || []).slice(0, 200)
+  merged.auditLog = (merged.auditLog || []).slice(0, 500)
   const nowIso = new Date().toISOString()
   const repaired: Record<string, number> = {}
   const bump = (k: string) => {
@@ -3754,7 +3758,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
   const diag = (kind: string, target: string, detail?: string) => {
     try {
       const live = dataRef.current
-      const rows = [{ id: 'dg' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), at: new Date().toISOString(), kind, target, detail }, ...(live.diagnostics || [])].slice(0, 2000)
+      const rows = [{ id: 'dg' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), at: new Date().toISOString(), kind, target, detail }, ...(live.diagnostics || [])].slice(0, 200) /* 551: ring buffer — سجل تشخيص بسقف 200 */
       persist({ ...live, diagnostics: rows })
     } catch {
       /* ignore */

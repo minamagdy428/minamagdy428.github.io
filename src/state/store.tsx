@@ -741,38 +741,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
-  // 473: على جهاز فاضي، السحب الكامل بيحصل **قبل** أي تحويل لمعالج التأسيس
-  const [booting, setBooting] = useState(true)
-  const [cloudEmpty, setCloudEmpty] = useState(true)
-  const bootTried = useRef(false)
-  useEffect(() => {
-    if (!ready) return
-    if (bootTried.current) return
-    const biz = business
-    if (!user || !biz) {
-      setBooting(false)
-      return
-    }
-    const empty = !data.products.some((p) => p.businessId === biz.id) && !data.sales.some((x) => x.businessId === biz.id)
-    if (!empty) {
-      bootTried.current = true
-      setBooting(false)
-      return
-    }
-    bootTried.current = true
-    void (async () => {
-      try {
-        const r = await reloadFromCloud()
-        // 473.4: قفل الوييزارد — بيظهر بس لو السحابة رجّعت صفر صف.
-        // حساب موجود على السحابة ومستند فاضي = ممنوع «نشاط جديد».
-        if (r.ok && r.rows > 0) setCloudEmpty(false)
-      } finally {
-        setBooting(false)
-      }
-    })()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, user?.id, business?.id])
-
   /** 466: تطبيق نتيجة دورة مزامنة — كل مسار جاي من السحابة يمر من هنا */
   const applySyncResult = (round: Tables) => {
     const keep = dataRef.current
@@ -3129,6 +3097,39 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     }
     return claimed
   }
+
+  // 473: على جهاز فاضي، السحب الكامل بيحصل **قبل** أي تحويل لمعالج التأسيس
+  const [booting, setBooting] = useState(true)
+  const [cloudEmpty, setCloudEmpty] = useState(true)
+  const bootTried = useRef(false)
+  useEffect(() => {
+    if (!ready) return
+    if (bootTried.current) return
+    const biz = business
+    if (!user || !biz) {
+      setBooting(false)
+      return
+    }
+    const empty = !data.products.some((p) => p.businessId === biz.id) && !data.sales.some((x) => x.businessId === biz.id)
+    if (!empty) {
+      bootTried.current = true
+      setBooting(false)
+      return
+    }
+    bootTried.current = true
+    void (async () => {
+      try {
+        const r = await reloadFromCloud()
+        // 473.4: قفل الوييزارد — بيظهر بس لو السحابة رجّعت صفر صف.
+        // حساب موجود على السحابة ومستند فاضي = ممنوع «نشاط جديد».
+        if (r.ok && r.rows > 0) setCloudEmpty(false)
+      } finally {
+        setBooting(false)
+      }
+    })()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, user?.id, business?.id])
+
 
   const nextSaleNumber = (branchId?: string) => {
     const live = dataRef.current

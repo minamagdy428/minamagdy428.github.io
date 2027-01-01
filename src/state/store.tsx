@@ -24,7 +24,7 @@ import { migrateDeviceBranches, migrateProductBranchStock, migrateStockByBranch,
 import { PERMISSIONS } from '@/lib/types'
 import { buildSeed, emptySeed } from '@/lib/seed'
 import { expectedCashOf } from '@/lib/metrics'
-import { highestKnownNumber, reserveNumberBlock, bootstrapPull, commitPullCursor, capAuditLog, getTombstones, isRowPending, markDeleted, markLocalEdit, mergeLocalOnlyRows, pendingEditCount, purgeSecretFields, saveLastSync } from '@/lib/sync'
+import { highestKnownNumber, reserveNumberBlock, bootstrapPull, commitPullCursor, capAuditLog, getTombstones, isRowPending, markDeleted, markLocalEdit, mergeLocalOnlyRows, pendingEditCount, purgeSecretFields, quarantineSummary, saveLastSync } from '@/lib/sync'
 import { mergeDocs } from '@/lib/merge-docs'
 import { branchScopeIds, can as canAccess, missingBranch } from '@/lib/access'
 import { sellingBlocked } from '@/lib/trial'
@@ -1162,7 +1162,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       if (res.quarantined?.length) {
         const f = res.quarantined[0]
-        diag('صف مرفوض من السيرفر', `${f.entity}.${f.row_id}`, `HTTP ${f.status} · ${res.quarantined.length} صف معزول · ${f.message}`)
+        const sum = quarantineSummary()
+        diag('صف مرفوض من السيرفر', `${f.entity}.${f.row_id}`, `HTTP ${f.status} · ${res.quarantined.length} صف معزول في الدورة دي · إجمالي العزل ${sum.total} (آخر 10 دقايق: ${sum.recent}) · ${f.message}`)
         setCloudState((c) => ({
           ...c,
           status: 'error',

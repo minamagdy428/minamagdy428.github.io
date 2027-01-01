@@ -897,9 +897,13 @@ export async function pushChanges(
         if (okRows.length) {
           sent[entity] = nextSnap[entity] || {}
           clearLocalEdits(entity, okRows)
+          // 520: الصفوف اللي رجعت اترفعت بنجاح بتتشال من العزل
+          pruneQuarantine(entity, okRows)
         }
       }
       sent[entity] = nextSnap[entity] || {}
+      // 520: رفع ناجح = أي عزل قديم للكيان ده اتشال (كان تاريخ بيفضل للأبد)
+      pruneQuarantine(entity, rows.map((r) => r.row_id))
       const pushedDeletes = rows.filter((r) => r.deleted).map((r) => r.row_id)
       if (pushedDeletes.length) clearDeleted(entity, pushedDeletes)
       // 388: الصفوف اللي طلعت فعلًا بقت مش «معلّقة»
@@ -957,6 +961,36 @@ export function quarantineRows(rows: { entity: string; row_id: string; status: n
   } catch {
     /* ignore */
   }
+}
+
+/**
+ * 520: العزل **تاريخ** مش قائمة إخفاقات حالية. كان بيتسجل فيه كل صف اتجرّب وقت
+ * عطل الرفع وبيفضل للأبد (سقف 200)، فيبان وكأن 182 فاتورة «مش هتترفع» بينما
+ * هي اترفعت فعلًا بعد الإصلاح. أي صف يترفع بنجاح بعد كده بيتشال من العزل.
+ */
+export function pruneQuarantine(entity: string, rowIds: string[]) {
+  if (!rowIds.length) return
+  try {
+    const set = new Set(rowIds)
+    const raw = JSON.parse(localStorage.getItem(QUAR_KEY) || '[]') as { entity: string; row_id: string }[]
+    const next = raw.filter((r) => !(r.entity === entity && set.has(r.row_id)))
+    localStorage.setItem(QUAR_KEY, JSON.stringify(next))
+  } catch {
+    /* ignore */
+  }
+}
+
+/** 520: ملخص صادق — الصفوف اللي **لسه** فاشلة في آخر 10 دقايق بس */
+export function quarantineSummary(): { total: number; recent: number; entities: Record<string, number> } {
+  const rows = quarantinedRows()
+  const cutoff = Date.now() - 10 * 60 * 1000
+  const entities: Record<string, number> = {}
+  let recent = 0
+  for (const r of rows) {
+    entities[r.entity] = (entities[r.entity] || 0) + 1
+    if (new Date(r.at || 0).getTime() >= cutoff) recent += 1
+  }
+  return { total: rows.length, recent, entities }
 }
 
 export function quarantinedRows(): { entity: string; row_id: string; status: number; message: string; at: string }[] {

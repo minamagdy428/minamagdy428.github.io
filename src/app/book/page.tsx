@@ -120,8 +120,31 @@ function BookInner() {
   if (pageErr) {
     return <main className="min-h-screen grid place-items-center bg-ink-950 text-slate-300 p-6">{pageErr}</main>
   }
+  // 488: /book من غير رقم حساب كان بيفضل «جاري التحميل…» للأبد
+  if (!key) {
+    return (
+      <main dir="rtl" className="min-h-screen grid place-items-center bg-ink-950 text-slate-300 p-6">
+        <div className="text-center max-w-[380px]">
+          <h1 className="text-[19px] font-black">حجز أونلاين</h1>
+          <p className="mt-2 text-[13px] text-slate-400">
+            اللينك ناقص رقم المطعم. افتح اللينك اللي المطعم باعته لك، أو امسح كود الحجز اللي على الفاتورة.
+          </p>
+          <p className="mt-1 text-[12px] text-slate-500" dir="ltr">
+            /book?b=MK-1001
+          </p>
+        </div>
+      </main>
+    )
+  }
   if (!business) {
-    return <main className="min-h-screen grid place-items-center bg-ink-950 text-slate-400 p-6">{tx('جاري التحميل…')}</main>
+    return (
+      <main dir="rtl" className="min-h-screen grid place-items-center bg-ink-950 text-slate-300 p-6">
+        <div className="text-center">
+          <div className="text-[13px]">جاري التحميل…</div>
+          <p className="mt-2 text-[11.5px] text-slate-500">لو فضلت واقفة أكتر من 10 ثواني، اللينك غالبًا مش صح.</p>
+        </div>
+      </main>
+    )
   }
 
   return (

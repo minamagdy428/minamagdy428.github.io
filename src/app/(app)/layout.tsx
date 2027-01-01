@@ -397,7 +397,7 @@ const NEED_LABEL: Record<string, string> = {
               .map((n) => {
                 const active = pathname === n.href
                 return (
-                  <Link
+                  <Link prefetch={false}
                     key={n.href}
                     href={n.href}
                     onClick={() => setOpen(false)}
@@ -416,7 +416,7 @@ const NEED_LABEL: Record<string, string> = {
             {items.filter((n) => n.href !== '/admin').map((n) => {
               const active = pathname === n.href
               return (
-                <Link
+                <Link prefetch={false}
                   key={n.href}
                   href={n.href}
                   onClick={() => setOpen(false)}
@@ -504,7 +504,7 @@ const NEED_LABEL: Record<string, string> = {
                           <span className="text-[10.5px] text-slate-500">{b.accountNumber}</span>
                         </button>
                       ))}
-                      <Link href="/settings" onClick={() => setMenu(false)} className="w-full text-start px-2.5 py-2 rounded-lg text-[12px] text-slate-400 hover:bg-white/5 flex items-center gap-2">
+                      <Link prefetch={false} href="/settings" onClick={() => setMenu(false)} className="w-full text-start px-2.5 py-2 rounded-lg text-[12px] text-slate-400 hover:bg-white/5 flex items-center gap-2">
                         <Icon name="plus" size={14} /> {tx('إدارة الأنشطة')}
                       </Link>
                     </div>
@@ -540,19 +540,19 @@ const NEED_LABEL: Record<string, string> = {
               </div>
 
               {openShiftHours >= 8 && (
-                <Link href="/pos" className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-gold-400/12 border border-gold-400/30 text-gold-200 text-[10.5px] font-bold" title={tx('وردية مفتوحة من فترة طويلة')} aria-label={tx('وردية مفتوحة من فترة طويلة')}>
+                <Link prefetch={false} href="/pos" className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-gold-400/12 border border-gold-400/30 text-gold-200 text-[10.5px] font-bold" title={tx('وردية مفتوحة من فترة طويلة')} aria-label={tx('وردية مفتوحة من فترة طويلة')}>
                   <Icon name="clock" size={12} /> {openShiftHours}{tx('س')}
                 </Link>
               )}
 
               {heldCount > 0 && (
-                <Link href="/orders" className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-gold-400/12 border border-gold-400/30 text-gold-200 text-[10.5px] font-bold" title={tx('طلبات معلّقة')} aria-label={tx('طلبات معلّقة') + ': ' + heldCount}>
+                <Link prefetch={false} href="/orders" className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-gold-400/12 border border-gold-400/30 text-gold-200 text-[10.5px] font-bold" title={tx('طلبات معلّقة')} aria-label={tx('طلبات معلّقة') + ': ' + heldCount}>
                   <Icon name="file" size={12} /> {heldCount}
                 </Link>
               )}
 
               {lowStock > 0 && (
-                <Link href="/inventory" className="hidden lg:inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-coral/12 border border-coral/30 text-coral text-[10.5px] font-bold" title={tx('مواد تحت الحد الأدنى')} aria-label={tx('مواد تحت الحد الأدنى') + ': ' + lowStock}>
+                <Link prefetch={false} href="/inventory" className="hidden lg:inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-coral/12 border border-coral/30 text-coral text-[10.5px] font-bold" title={tx('مواد تحت الحد الأدنى')} aria-label={tx('مواد تحت الحد الأدنى') + ': ' + lowStock}>
                   <Icon name="box" size={12} /> {lowStock}
                 </Link>
               )}
@@ -626,7 +626,7 @@ const NEED_LABEL: Record<string, string> = {
                         ))}
                       </div>
                     )}
-                    <Link
+                    <Link prefetch={false}
                       href="/dashboard#alerts"
                       className="btn-dark w-full justify-center py-1 text-[11.5px]"
                       onClick={() => setBellOpen(false)}
@@ -636,7 +636,7 @@ const NEED_LABEL: Record<string, string> = {
                   </div>
                 )}
               </div>
-              <Link href="/profile" className="flex items-center gap-2 ps-2 border-s border-white/10 hover:opacity-90" aria-label={tx('حسابي')}>
+              <Link prefetch={false} href="/profile" className="flex items-center gap-2 ps-2 border-s border-white/10 hover:opacity-90" aria-label={tx('حسابي')}>
                 <div className="w-8 h-8 rounded-full bg-gold-400/20 text-gold-200 grid place-items-center text-[12px] font-extrabold overflow-hidden">
                   {user.avatar ? <img src={user.avatar} alt="" className="w-full h-full object-cover" /> : user.name.slice(0, 2)}
                 </div>
@@ -714,7 +714,7 @@ const NEED_LABEL: Record<string, string> = {
               </span>
               <span className="text-[11px] text-slate-500">{t('common.noLimits')}</span>
               <div className="flex-1" />
-              <Link href="/admin" className="chip chip-on text-[11.5px]">
+              <Link prefetch={false} href="/admin" className="chip chip-on text-[11.5px]">
                 <Icon name="store" size={14} /> {t('nav.admin')}
               </Link>
             </div>
@@ -732,7 +732,7 @@ const NEED_LABEL: Record<string, string> = {
                         ? tx('الصفحة دي محتاجة صلاحية «') + (NEED_LABEL[need] || need) + tx('» ومش متاحة لدورك. كلّم صاحب النشاط لو محتاجها.')
                         : tx('الصفحة دي مش متاحة لدورك. كلّم صاحب النشاط لو محتاجها.')}
                     </p>
-                    <Link href="/dashboard" className="btn-gold inline-flex mt-4">{tx('رجوع للوحة التحكم')}</Link>
+                    <Link prefetch={false} href="/dashboard" className="btn-gold inline-flex mt-4">{tx('رجوع للوحة التحكم')}</Link>
                   </>
                 ) : pageLockedModule ? (
                   <>
@@ -745,8 +745,8 @@ const NEED_LABEL: Record<string, string> = {
                       {tx('». رقّي الباقة عشان تفتحه — بياناتك كلها زي ما هي.')}
                     </p>
                     <div className="flex flex-wrap items-center justify-center gap-2 mt-4">
-                      <Link href="/profile" className="btn-gold">{tx('رقّي الباقة')}</Link>
-                      <Link href="/dashboard" className="btn-dark">{tx('رجوع للوحة التحكم')}</Link>
+                      <Link prefetch={false} href="/profile" className="btn-gold">{tx('رقّي الباقة')}</Link>
+                      <Link prefetch={false} href="/dashboard" className="btn-dark">{tx('رجوع للوحة التحكم')}</Link>
                     </div>
                   </>
                 ) : trialOver ? (
@@ -757,11 +757,11 @@ const NEED_LABEL: Record<string, string> = {
                     </p>
                     <div className="flex flex-wrap items-center justify-center gap-2 mt-4">
                       {canManagePlan ? (
-                        <Link href="/profile" className="btn-gold">{tx('كمّل الاشتراك')}</Link>
+                        <Link prefetch={false} href="/profile" className="btn-gold">{tx('كمّل الاشتراك')}</Link>
                       ) : (
                         <span className="text-[12px] text-slate-400">{tx('الاشتراك بيتدار من صاحب النشاط')}</span>
                       )}
-                      <Link href="/dashboard" className="btn-dark">{tx('رجوع للوحة التحكم')}</Link>
+                      <Link prefetch={false} href="/dashboard" className="btn-dark">{tx('رجوع للوحة التحكم')}</Link>
                     </div>
                     <p className="text-[11.5px] text-slate-500 mt-3">{tx('التفعيل بيتم مع مالك المنصة.')}</p>
                   </>
@@ -771,7 +771,7 @@ const NEED_LABEL: Record<string, string> = {
                     <p className="text-[12.5px] text-slate-400 mt-2">
                       {tx('التجربة 15 يوم مجانًا وخلصت. بياناتك وفواتيرك محفوظة زي ما هي — التفعيل بيتم مع مالك المنصة، وبيعود كل حاجة تشتغل من أول دقيقة بعد التفعيل.')}
                     </p>
-                    <Link href="/dashboard" className="btn-gold mt-4 inline-flex">
+                    <Link prefetch={false} href="/dashboard" className="btn-gold mt-4 inline-flex">
                       {tx('رجوع للوحة التحكم')}
                     </Link>
                   </>
@@ -823,11 +823,11 @@ const NEED_LABEL: Record<string, string> = {
                         {business.subscriptionEnd ? ' · ' + tx('لحد') + ' ' + business.subscriptionEnd : ''}
                       </span>
                     </span>
-                    <Link href="/profile" className="text-[12px] underline">{tx('تفاصيل الاشتراك')}</Link>
+                    <Link prefetch={false} href="/profile" className="text-[12px] underline">{tx('تفاصيل الاشتراك')}</Link>
                   </div>
                 )}
                 {business && trialActive && !subscribed && !user?.isPlatformOwner && !isDemo() && (
-                  <Link
+                  <Link prefetch={false}
                     href="/profile"
                     className={`mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-[12.5px] font-bold ${
                       trialDaysLeft <= 3

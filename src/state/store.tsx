@@ -3529,6 +3529,24 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     return floor
   }
 
+  // 524: أنشطة قديمة اتعملت قبل ما الـslug يتولد مالهاش slug — فصفحات
+  // /menu/<slug> و /book/<slug> مش شغالة أصلًا. بنولّده مرة واحدة من الاسم ورقم الحساب.
+  useEffect(() => {
+    if (!ready || !business) return
+    if (business.slug) return
+    const digits = String(business.accountNumber || '').replace(/[^0-9]/g, '')
+    if (!digits) return
+    const base = String(business.name || 'shop').trim().replace(/\s+/g, '-').slice(0, 20) || 'shop'
+    const slug = `${base}-${digits}`
+    try {
+      update('businesses', business.id, { slug } as never)
+      diag('رابط المنيو اتولد', slug, business.accountNumber || '')
+    } catch {
+      /* ignore */
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, business?.id, business?.slug])
+
   // 523: اللغة بتتكتب في التخزين عشان `useT` يقراها من غير ما يحمّل الستور
   useEffect(() => {
     const loc = user?.locale || business?.defaultLocale || 'ar'

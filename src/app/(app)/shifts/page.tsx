@@ -55,6 +55,9 @@ export default function ShiftsPage() {
   const close = () => {
     if (!live) return
     if (!mine) return toast.push(tx('الوردية دي مفتوحة على اسم موظف تاني — مالهاش تقفيل من حسابك'), 'err')
+    // 502: `Number('')` = 0، فالشرط القديم كان بيعدّي حقل فاضي كأنه «صفر كاش»
+    // والتقرير يطلع بفرق درج بالسالب. الحقل الفاضي = مفيش تقفيل.
+    if (String(closeCash).trim() === '') return toast.push(tx('اكتب النقدية المعدودة — مفيش تقفيل من غير عدد كاش'), 'err')
     const cash = Number(closeCash)
     if (!Number.isFinite(cash) || cash < 0) return toast.push(tx('اكتب النقدية المعدودة'), 'err')
     setBusy(true)

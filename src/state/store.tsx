@@ -1395,25 +1395,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
    * الصفوف — 48 طلب في ضغطة واحدة. دلوقتي: لو فيه دورة شغالة، الطلب الجديد
    * بيتسجل ويتنفّذ مرة واحدة بعدها.
    */
-  const syncBusy = useRef(false)
+  const syncInFlight = useRef<Promise<{ ok: boolean; error?: string }> | null>(null)
   const syncQueued = useRef(false)
   const runSync = async (silent = false): Promise<{ ok: boolean; error?: string }> => {
-    if (syncBusy.current) {
+    // 502: لو فيه دورة شغالة، النداء الجديد **بيستنى نتيجتها الحقيقية** بدل ما
+    // يرجّع «تم» على طول. قبل كده كان بيرجّع ok:true من غير ما يحصل حاجة،
+    // فالواجهة تقول نجاح و`mkp-last-sync` مايتكتبش والبانر يفضل.
+    if (syncInFlight.current) {
       syncQueued.current = true
-      return { ok: true }
+      return syncInFlight.current
     }
-    syncBusy.current = true
-    try {
-      return await runSyncUnlocked(silent)
-    } finally {
-      syncBusy.current = false
-      if (syncQueued.current) {
-        syncQueued.current = false
-        setTimeout(() => {
-          void runSync(true)
-        }, 1500)
+    const p = (async () => {
+      try {
+        return await runSyncUnlocked(silent)
+      } finally {
+        syncInFlight.current = null
+        if (syncQueued.current) {
+          syncQueued.current = false
+          setTimeout(() => {
+            void runSync(true)
+          }, 1500)
+        }
       }
-    }
+    })()
+    syncInFlight.current = p
+    return p
   }
 
   const setCloud = async (cfg: CloudCfg | null) => {
@@ -4589,6 +4595,9 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
   }
 
   const closeShift: Ctx['closeShift'] = (closingCash, note) => {
+    // 502: التقفيل من غير عدد كاش حقيقي ممنوع — الفرق بالسالب كان بيطلع رقم
+    // مضلّل في تقرير الوردية
+    if (!Number.isFinite(Number(closingCash))) throw new Error('اكتب عدد الكاش المعدود قبل تقفيل الوردية')
     const shift = currentShift()
     if (!shift) return
     // 476: حارس أخير — ممنوع تقفيل وردية فرع مش اللي في الهيدر

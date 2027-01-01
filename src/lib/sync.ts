@@ -1579,25 +1579,47 @@ export async function pullChanges(
   // past rows it did not deliver
   // 494: صفحات أصغر = كل طلب أخف، والسحب بيكمّل بالـcursor
   const PAGE = 300
+  /**
+   * 494: خريطة `entity:id -> __rev` من البيانات المحلية. السحب بقى على مرحلتين:
+   * الأول ميتاداتا صغيرة (بدون payload)، وبعدها payload للصفوف اللي `rev` بتاعها
+   * **مختلف** عن اللي عندنا بس. قبل كده كل دورة كانت بتنزّل payload لكل صف
+   * بيجي من السيرفر حتى لو محتواه عندنا بالحرف.
+   */
+  const revIndex = new Map<string, number>()
+  for (const [entity, list] of Object.entries(next as unknown as Record<string, unknown[]>)) {
+    if (!Array.isArray(list)) continue
+    for (const row of list as { id?: string; __rev?: number }[]) {
+      const id = String(row?.id || '')
+      if (id) revIndex.set(`${entity}:${id}`, Number(row?.__rev || 0))
+    }
+  }
   let cursor = sinceRev
   let incomplete = false
   let maxRev = 0
   for (let page = 0; page < 60; page++) {
     if (page === 59) incomplete = true
-    const rows = await rest<SyncRow[]>(
-      `sync_rows?cloud_key=eq.${key}&entity=neq.auditLog&rev=gt.${cursor}&order=rev.asc&limit=${PAGE}`
+    const meta = await rest<{ entity: string; row_id: string; rev: number; deleted: boolean }[]>(
+      `sync_rows?cloud_key=eq.${key}&entity=neq.auditLog&rev=gt.${cursor}&order=rev.asc&limit=${PAGE}&select=entity,row_id,rev,deleted`
     )
-    if (!rows.length) break
+    if (!meta.length) break
     // 410: السجل يفضل على السيرفر — مابنزّلوش للجهاز
-    for (const x of rows) if (x.deleted) serverDeleted.add(`${x.entity}:${x.row_id}`)
+    for (const x of meta) if (x.deleted) serverDeleted.add(`${x.entity}:${x.row_id}`)
+    const pageMax = meta.reduce((acc, m) => Math.max(acc, Number(m.rev) || 0), 0)
+    if (pageMax > maxRev) maxRev = pageMax
+    const changed = meta.filter((m) => m.entity !== 'auditLog' && revIndex.get(`${m.entity}:${m.row_id}`) !== Number(m.rev))
+    const rows = changed.length
+      ? await rest<SyncRow[]>(
+          `sync_rows?cloud_key=eq.${key}&rev=in.(${changed.map((m) => Number(m.rev)).join(',')})&select=entity,row_id,rev,deleted,payload`
+        )
+      : []
     const r = applyRows(rows.filter((x) => x.entity !== 'auditLog'), next, snap, me, businessId, foreignRows, scope)
     applied += r.applied
     outOfScope += r.outOfScope || 0
     removed += r.removed
     if (r.maxSeen > maxSeen) maxSeen = r.maxSeen
     if (r.maxRev > maxRev) maxRev = r.maxRev
-    if (rows.length < PAGE) break
-    const last = Number(rows[rows.length - 1].rev) || 0
+    if (meta.length < PAGE) break
+    const last = Number(meta[meta.length - 1].rev) || 0
     if (!last || last === cursor) break
     cursor = last
     incomplete = false
@@ -1610,16 +1632,23 @@ export async function pullChanges(
     // 410: صفحات بدل سقف 5000 — المبيعات كلها، مش أول 5000 صف
     for (let page = 0; page < 100; page++) {
       // eslint-disable-next-line no-await-in-loop
-      const money = await rest<SyncRow[]>(
-        `sync_rows?cloud_key=eq.${key}&entity=in.(${MONEY_ENTITIES.join(',')})&order=updated_at.asc&limit=1000&offset=${page * 1000}`
+      const moneyMeta = await rest<{ entity: string; row_id: string; rev: number; deleted: boolean }[]>(
+        `sync_rows?cloud_key=eq.${key}&entity=in.(${MONEY_ENTITIES.join(',')})&order=updated_at.asc&limit=1000&offset=${page * 1000}&select=entity,row_id,rev,deleted`
       )
-      if (!money.length) break
+      if (!moneyMeta.length) break
+      // 494: الفلوس بتتطابق بالميتاداتا الأول — الـpayload بيتنزّل للمتغيّر بس
+      const moneyChanged = moneyMeta.filter((m) => revIndex.get(`${m.entity}:${m.row_id}`) !== Number(m.rev))
+      const money = moneyChanged.length
+        ? await rest<SyncRow[]>(
+            `sync_rows?cloud_key=eq.${key}&rev=in.(${moneyChanged.map((m) => Number(m.rev)).join(',')})&select=entity,row_id,rev,deleted,payload`
+          )
+        : []
       const r = applyRows(money, next, snap, me, businessId, foreignRows, scope)
       applied += r.applied
       outOfScope += r.outOfScope || 0
       removed += r.removed
       if (r.maxRev > maxRev) maxRev = r.maxRev
-      if (money.length < 1000) break
+      if (moneyMeta.length < 1000) break
     }
   }
 

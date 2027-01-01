@@ -1512,11 +1512,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       let timedOut = false
       const timer = setTimeout(() => {
         timedOut = true
-        // 541: بنسجل المراحل اللي وصلتلها الدورة قبل الإلغاء — ده اللي بيقول فين العلّة
+        // 548: **مش بنلغي الطلبات.** الإلغاء بيسيب أقفال على السيرفر، وكل كتابة
+        // بعده تعلّق. بنسجل التتبّع ونسيب الدورة تخلص بمهلتها (30 ثانية للكتابة)،
+        // والواجهة بتقول «الدورة جارية» لحد ما ترجع بنتيجة.
         traceMark('timeout')
         traceFlush({ timedOut: true })
-        // 526: بنلغي الطلب الحقيقي — مش بنسيب الدورة شغالة ونفتح واحدة تانية فوقها
-        abortActiveSync()
       }, SYNC_TIMEOUT_MS)
       try {
         const before = lastSyncResult()

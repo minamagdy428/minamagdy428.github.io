@@ -340,6 +340,22 @@ export function abortActiveSync() {
   }
 }
 
+let netActive = 0
+const netQueue: (() => void)[] = []
+async function netGate(): Promise<void> {
+  if (netActive < 2) {
+    netActive += 1
+    return
+  }
+  await new Promise<void>((resolve) => netQueue.push(resolve))
+  netActive += 1
+}
+function netRelease() {
+  netActive = Math.max(0, netActive - 1)
+  const next = netQueue.shift()
+  if (next) next()
+}
+
 async function rest<T>(path: string, init: RequestInit = {}, timeoutMs = 45_000): Promise<T> {
   const cfg = getCloudCfg()
   if (!cfg) throw new Error('cloud-not-configured')
@@ -358,7 +374,10 @@ async function rest<T>(path: string, init: RequestInit = {}, timeoutMs = 45_000)
   } catch {
     /* ignore */
   }
+  // 549: انتظار التوكن بيتقاس لوحده
+  const tokenT0 = Date.now()
   const token = await accessToken()
+  ;(netEntry0 as { tokenMs?: number }).tokenMs = Date.now() - tokenT0
   // 494: من غير مهلة، أي طلب بيتعلّق (شبكة بطيئة/سيرفر ساكت) بيسيب دورة
   // المزامنة شغالة للأبد والزرار على «بيرفع…» من غير رسالة. 15 ثانية وبعدها
   // الخطأ بيقول إنه timeout بدل ما يعلّق.
@@ -368,6 +387,9 @@ async function rest<T>(path: string, init: RequestInit = {}, timeoutMs = 45_000)
   const netStart = Date.now()
   const netPath = String(path).split('?')[0]
   const netMethod = String(init.method || 'GET').toUpperCase()
+  const writeMethod = netMethod === 'POST' || netMethod === 'PATCH' || netMethod === 'DELETE'
+  // 548: الكتابة بتاخد مهلة سخية — الإلغاء هو اللي بيسيب أقفال على السيرفر
+  if (writeMethod && timeoutMs < 30_000) timeoutMs = 30_000
   /**
    * 545: المدخل بيتسجل **قبل** الطلب مش بعده. النداء اللي بيعلّق كان بيختفي من
    * التتبّع تمامًا (لأن التسجيل بعد الرد)، فكنا بنشوف المراحل البطيئة بدون أي
@@ -384,10 +406,19 @@ async function rest<T>(path: string, init: RequestInit = {}, timeoutMs = 45_000)
     }
   }
   let res: Response
+  // 549: سقف طلبين متزامنين على الشبكة + منع الكاش
+  await netGate()
   try {
     res = await fetch(`${cfg.url}/rest/v1/${path}`, {
     ...init,
-    signal: init.signal || activeSyncAbort?.signal || ctrl.signal,
+    cache: 'no-store',
+    /**
+     * 548: **ممنوع إلغاء طلب كتابة في النص.** إلغاء POST من العميل بيسيب
+     * المعاملة على السيرفر ماسكة قفل الصف، وكل كتابة بعدها تستنى للأبد —
+     * وده اللي كان بيخلي businesses/branches تعلّق 15 ثانية والقراءة عادية.
+     * القراءة تتلغي عادي، الكتابة تخلص بمهلتها (30 ثانية) وتسجّل timeout لوحدها.
+     */
+    signal: init.signal || (writeMethod ? ctrl.signal : activeSyncAbort?.signal || ctrl.signal),
     headers: {
       apikey: cfg.key,
       Authorization: `Bearer ${token}`,
@@ -397,6 +428,7 @@ async function rest<T>(path: string, init: RequestInit = {}, timeoutMs = 45_000)
   })
   } catch (e) {
     clearTimeout(timer)
+    netRelease()
     recordNet(0)
     const aborted = (e as Error)?.name === 'AbortError'
     // 494: الخطأ لازم يقول **أنهي طلب** علّق — مش «الرفع فشل» بس
@@ -408,6 +440,7 @@ async function rest<T>(path: string, init: RequestInit = {}, timeoutMs = 45_000)
     throw err
   }
   clearTimeout(timer)
+  netRelease()
   recordNet(res.status)
   const text = await res.text()
   if (!res.ok) {

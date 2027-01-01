@@ -340,6 +340,12 @@ export function abortActiveSync() {
   }
 }
 
+/**
+ * 559: صفوف لازم تتعلم «مستني رفع» بعد السحب — بتتجمّع وبتتكتب مرة واحدة.
+ * قبل كده كل صف كان بيعمل كتابة localStorage لوحده، والسحب وصل 11.7 ثانية.
+ */
+let pullKeepDirty: { entity: string; id: string }[] = []
+
 let netActive = 0
 const netQueue: (() => void)[] = []
 async function netGate(): Promise<void> {
@@ -1353,6 +1359,20 @@ export async function pushChanges(
         if (bad.length) {
           quarantineRows(bad)
           quarantined.push(...bad)
+          // 560: كل صف مرفوض بيتسجل بالسبب والحقل في `mkp-sync-overwritten`
+          // كمان — قبل كده كان بيروح للعزل بس، والمراجع مايشوفش السبب
+          for (const b of bad) {
+            noteOverwritten({
+              at: new Date().toISOString(),
+              entity: b.entity,
+              rowId: b.row_id,
+              localAt: '',
+              serverAt: '',
+              localValue: '',
+              serverValue: '',
+              summary: `مرفوض ${b.status}: ${b.message}`
+            })
+          }
         }
         if (okRows.length) {
           for (const id of okRows) confirmedIds.add(id)
@@ -1964,22 +1984,14 @@ function applyRows(
       entity === 'stockMoves' || entity === 'stockItems' || entity === 'shifts' || entity === 'products' || entity === 'sales'
     if (keepLocalAlways && locallyChanged && idx >= 0) {
       logConflict(next, entity, r.row_id, 'local', { summary: 'نسخة الجهاز محفوظة وبتترفع — السحابة فيها نسخة مختلفة' })
-      // 553: وبتتعلم «مستنية رفع» عشان تتزامن فعلًا مش تفضل محلية للأبد
-      try {
-        markLocalEdit(entity, r.row_id)
-      } catch {
-        /* ignore */
-      }
+      // 553/559: بتتعلم «مستنية رفع» في قايمة — الكتابة على التخزين مرة واحدة
+      pullKeepDirty.push({ entity, id: r.row_id })
       continue
     }
     // 553: نفس القاعدة لباقي الكيانات — لو المحلي أحدث أو السيرفر مفيهوش نسخة،
     // المحلي يفضل ويتعلم للرفع بدل ما يترمي
     if (locallyChanged && idx >= 0 && !serverNewer && !pendingLocal) {
-      try {
-        markLocalEdit(entity, r.row_id)
-      } catch {
-        /* ignore */
-      }
+      pullKeepDirty.push({ entity, id: r.row_id })
       continue
     }
     if (locallyChanged && serverNewer && !pendingLocal) {
@@ -2179,6 +2191,18 @@ export async function pullChanges(
     if (keptLocal.length && typeof console !== 'undefined')
       console.info('[sync] kept local rows missing on the server', keptLocal.slice(0, 10))
   }
+  // 559: كتابة واحدة لكل الصفوف بدل كتابة لكل صف
+  if (pullKeepDirty.length) {
+    try {
+      const dirty = readDirty()
+      const now = new Date().toISOString()
+      for (const d of pullKeepDirty) dirty[d.entity] = { ...(dirty[d.entity] || {}), [d.id]: now }
+      writeDirty(dirty)
+    } catch {
+      /* ignore */
+    }
+    pullKeepDirty = []
+  }
   setSnap(snap)
   // 485: تشخيص مرئي لكل سحب — «pull: cursor=… → N صفوف» عشان أي جهاز متأخر يبان
   // من السجل بدل ما يفضل يرفع ومايستقبلش
@@ -2335,6 +2359,7 @@ export async function bootstrapPull(
   const snap = getSnap()
   const next: Tables = { ...data }
   let applied = 0
+  pullKeepDirty = []
   let removed = 0
   let rows = 0
   let maxSeen = ''

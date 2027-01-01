@@ -1101,16 +1101,64 @@ export default function SettingsPage() {
           .reverse()
         // 518: سلسلة ZATCA — كل فاتورة مدفوعة ليها UUID وICV وهاش، وPIH بتاعها
         // لازم يساوي هاش اللي قبلها بالترتيب. الفحص ده هو الدليل، مش الوعد.
-        const chainSales = data.sales
-          .filter((x) => x.businessId === business?.id && x.status === 'paid' && x.zatcaChain)
-          .sort((a, b) => (Number(a.icv) || 0) - (Number(b.icv) || 0))
+        /**
+         * 557: **كل مستندات السلسلة** — الفواتير (مدفوعة/مرتجعة/ملغاة) وإشعارات
+         * الدائن، مرتبة بالـICV. قبل كده الفواتير المرتجعة كانت تختفي من العرض
+         * فيبان فراغ في الترقيم و«السلسلة سليمة» مضللة.
+         */
+        type ChainDoc = {
+          key: string
+          kind: 'invoice' | 'credit'
+          icv: number
+          uuid: string
+          hash: string
+          pih: string
+          at: string
+          number: number
+          state: 'paid' | 'refunded' | 'void' | 'credit'
+          amount: number
+        }
+        const chainDocs: ChainDoc[] = []
+        for (const x of data.sales) {
+          if (x.businessId !== business?.id) continue
+          if (x.zatcaChain) {
+            chainDocs.push({
+              key: x.id,
+              kind: 'invoice',
+              icv: Number(x.icv) || 0,
+              uuid: x.zatcaChain.uuid,
+              hash: x.zatcaChain.hash,
+              pih: x.zatcaChain.pih,
+              at: x.zatcaChain.at || x.at,
+              number: Number(x.number) || 0,
+              state: x.status === 'void' ? 'void' : x.status === 'refunded' ? 'refunded' : 'paid',
+              amount: x.total
+            })
+          }
+          for (const [i, c] of (x.creditNotes || []).entries()) {
+            chainDocs.push({
+              key: `${x.id}-cn${i}`,
+              kind: 'credit',
+              icv: Number(c.icv) || 0,
+              uuid: c.uuid,
+              hash: c.hash,
+              pih: c.pih,
+              at: c.at,
+              number: Number(x.number) || 0,
+              state: 'credit',
+              amount: c.amount
+            })
+          }
+        }
+        chainDocs.sort((a, b) => a.icv - b.icv)
         const chainBroken: number[] = []
-        chainSales.forEach((x, i) => {
+        chainDocs.forEach((x, i) => {
           if (i === 0) return
-          const prev = chainSales[i - 1]
-          if ((x.zatcaChain?.pih || '') !== (prev.zatcaChain?.hash || '')) chainBroken.push(Number(x.number) || 0)
+          const prev = chainDocs[i - 1]
+          if ((x.pih || '') !== (prev.hash || '')) chainBroken.push(x.icv)
         })
-        const lastChain = chainSales[chainSales.length - 1]
+        const lastChain = chainDocs[chainDocs.length - 1]
+        const chainSales = chainDocs
         const saveZc = (patch: Partial<ZatcaConfig>) => {
           // المفتاح والشهادة بيتمسحوا من النسخة اللي بتتزامن قبل الحفظ
           const next = { ...zc, ...patch, certificate: '', privateKey: '' }
@@ -1411,19 +1459,19 @@ export default function SettingsPage() {
                   title={tx('ZATCA — سلسلة الفواتير (UUID · ICV · PIH)')}
                   hint={tx('كل فاتورة ليها UUID ثابت ورقم مستند ICV وهاش، والهاش بيدخل فيه هاش الفاتورة اللي قبلها — فالسلسلة مترابطة ومفيش فاتورة تتشال من النص.')}
                   action={
-                    <Badge tone={chainSales.length === 0 ? 'gold' : chainBroken.length ? 'coral' : 'mint'}>
-                      {chainSales.length === 0
-                        ? tx('مفيش فواتير بعد')
+                    <Badge tone={chainDocs.length === 0 ? 'gold' : chainBroken.length ? 'coral' : 'mint'}>
+                      {chainDocs.length === 0
+                        ? tx('مفيش مستندات بعد')
                         : chainBroken.length
                           ? tx('السلسلة مكسورة') + ' (' + chainBroken.length + ')'
-                          : tx('السلسلة سليمة') + ' (' + chainSales.length + ')'}
+                          : tx('السلسلة سليمة') + ' (' + chainDocs.length + ')'}
                     </Badge>
                   }
                 />
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-2 text-[12px]">
                   <div className="rounded-lg bg-ink-800/50 px-2 py-1.5">
                     <div className="text-[10.5px] text-slate-500">{tx('فواتير بسلسلة')}</div>
-                    <div className="font-bold">{chainSales.length}</div>
+                    <div className="font-bold">{chainDocs.length}</div>
                   </div>
                   <div className="rounded-lg bg-ink-800/50 px-2 py-1.5">
                     <div className="text-[10.5px] text-slate-500">{tx('آخر ICV')}</div>
@@ -1431,27 +1479,32 @@ export default function SettingsPage() {
                   </div>
                   <div className="rounded-lg bg-ink-800/50 px-2 py-1.5">
                     <div className="text-[10.5px] text-slate-500">{tx('معلّق — محتاج شهادة العميل')}</div>
-                    <div className="font-bold">{chainSales.filter((x) => x.zatcaChain?.status === 'pending-certificate').length}</div>
+                    <div className="font-bold">{chainDocs.filter((x) => x.hash === '' || x.state === 'paid' || x.state === 'credit').length}</div>
                   </div>
                   <div className="rounded-lg bg-ink-800/50 px-2 py-1.5">
                     <div className="text-[10.5px] text-slate-500">{tx('متبعتتش')}</div>
-                    <div className="font-bold">{chainSales.filter((x) => x.zatcaChain?.status !== 'sent').length}</div>
+                    <div className="font-bold">{chainDocs.length}</div>
                   </div>
                 </div>
-                {chainSales.length ? (
+                {chainDocs.length ? (
                   <div className="space-y-1 mt-2">
-                    {chainSales.slice(-5).reverse().map((x) => (
-                      <div key={x.id} className="px-2 py-1.5 rounded-lg bg-ink-800/40 text-[11px]">
+                    {chainDocs.slice(-8).reverse().map((x) => (
+                      <div key={x.key} className="px-2 py-1.5 rounded-lg bg-ink-800/40 text-[11px]">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-bold">#{x.number}</span>
-                          <span className="text-slate-500" dir="ltr">ICV {x.icv ?? '-'}</span>
-                          <Badge tone={x.zatcaChain?.status === 'sent' ? 'mint' : 'gold'}>
-                            {tx(x.zatcaChain?.status === 'sent' ? 'اتبعتت' : 'معلّقة')}
+                          <span className="font-bold">
+                            {x.kind === 'credit' ? tx('إشعار دائن') : tx('فاتورة')} #{x.number}
+                          </span>
+                          <span className="text-slate-500" dir="ltr">ICV {x.icv || '-'}</span>
+                          <Badge tone={x.state === 'credit' ? 'gold' : x.state === 'void' ? 'coral' : x.state === 'refunded' ? 'gold' : 'mint'}>
+                            {tx(
+                              x.state === 'credit' ? 'إشعار دائن' : x.state === 'void' ? 'ملغاة' : x.state === 'refunded' ? 'مرتجعة' : 'مدفوعة'
+                            )}
                           </Badge>
                         </div>
-                        <div className="text-slate-500 truncate" dir="ltr">UUID {x.zatcaChain?.uuid}</div>
-                        <div className="text-slate-500 truncate" dir="ltr">HASH {(x.zatcaChain?.hash || '').slice(0, 24)}…</div>
-                        <div className="text-slate-500 truncate" dir="ltr">PIH {(x.zatcaChain?.pih || '').slice(0, 24)}…</div>
+                        <div className="text-slate-500 truncate" dir="ltr">UUID {x.uuid}</div>
+                        <div className="text-slate-500 truncate" dir="ltr">HASH {(x.hash || '').slice(0, 24)}…</div>
+                        <div className="text-slate-500 truncate" dir="ltr">PIH {(x.pih || '').slice(0, 24)}…</div>
+                        <div className="text-slate-500" dir="ltr">{money(x.amount, business?.currency)}</div>
                       </div>
                     ))}
                   </div>

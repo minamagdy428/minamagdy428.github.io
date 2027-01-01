@@ -865,6 +865,19 @@ export interface Sale {
   kitchen?: 'new' | 'preparing' | 'ready' | 'served'
   /** توقيع ZATCA المرحلة التانية للفاتورة (hash + signature + QR تسعة حقول) */
   zatca?: ZatcaSigned
+  /** 556: إشعارات دائن (مرتجعات) — مستند مستقل بسلسلته، مربوط بالفاتورة دي */
+  creditNotes?: {
+    uuid: string
+    icv?: number
+    hash: string
+    pih: string
+    at: string
+    /** مبلغ سالب — إشعار دائن */
+    amount: number
+    reason?: string
+    by?: string
+    status: 'pending-certificate' | 'signed' | 'sent'
+  }[]
   /** 518: سلسلة ZATCA — UUID + ICV + hash + PIH (الأساس قبل الشهادة) */
   zatcaChain?: { uuid: string; hash: string; pih: string; icv?: number; at: string; status: 'pending-certificate' | 'signed' | 'sent' }
   /** وقت ما المطبخ بدأ التحضير ووقت ما خلّص — لمتوسط زمن التحضير */

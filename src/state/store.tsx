@@ -1159,7 +1159,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       } catch {
         /* offline: the cached role stays */
       }
-    })()
+    })
   }, [user, business?.accountNumber])
 
   useEffect(() => {
@@ -2346,7 +2346,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       } catch {
         /* offline: the local row stays */
       }
-    })()
+    })
     // the account is decided from identity every single time: the stored
     // "mkp.business" value is a device hint and is never read here
     if (found.isPlatformOwner && getCloudCfg()) {
@@ -4566,6 +4566,65 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     return { ok: true }
   }
 
+  /**
+   * 556: **إشعار دائن** — مستند مستقل بسلسلته (UUID + ICV جديد + hash + PIH =
+   * هاش الفاتورة الأصلية)، بمبلغ سالب، ومربوط بالفاتورة. بيتسجل من غير شهادة؛
+   * الشهادة بتوقف **الإرسال** بس. الفاتورة الأصلية تفضل في السلسلة.
+   */
+  const makeCreditNote = (
+    sale: { id: string; number: number; icv?: number; zatcaChain?: { hash?: string } },
+    amount: number,
+    reason: string,
+    by: string
+  ) => {
+    const allIcv = (dataRef.current.sales || []).reduce((m, x) => {
+      const credits = (x.creditNotes || []).reduce((mm, c) => Math.max(mm, Number(c.icv) || 0), 0)
+      return Math.max(m, Number(x.icv) || 0, credits)
+    }, 0)
+    const lastHash =
+      [...(dataRef.current.sales || [])]
+        .filter((x) => x.zatcaChain?.hash)
+        .sort((a, b) => (Number(b.icv) || 0) - (Number(a.icv) || 0))[0]?.zatcaChain?.hash || ''
+    return {
+      uuid: invoiceUuid(),
+      icv: allIcv + 1,
+      hash: '',
+      pih: lastHash || GENESIS_PIH,
+      at: new Date().toISOString(),
+      amount: -Math.abs(Math.round(amount * 100) / 100),
+      reason,
+      by,
+      status: 'pending-certificate' as const
+    }
+  }
+
+  /** 556: هاش إشعار الدائن بيتحسب بعد الحفظ (SHA-256 غير متزامن) ويتكتب على المستند */
+  const fillCreditHashes = (saleId: string) => {
+    void (async () => {
+      try {
+        const sale = (dataRef.current.sales || []).find((x) => x.id === saleId)
+        if (!sale) return
+        const notes = sale.creditNotes || []
+        const out: NonNullable<typeof sale.creditNotes> = []
+        for (const c of notes) {
+          if (c.hash) {
+            out.push(c)
+            continue
+          }
+          // eslint-disable-next-line no-await-in-loop
+          const hash = await chainHash(`${c.uuid}|${c.pih}|${c.amount.toFixed(2)}|${sale.number}`, c.pih)
+          out.push({ ...c, hash })
+        }
+        if (out.some((c, i) => c.hash !== notes[i]?.hash)) {
+          update('sales', saleId, { creditNotes: out })
+          diag('ZATCA', 'credit-note', `#${sale.number} ${out.length} إشعار`)
+        }
+      } catch (e) {
+        diag('ZATCA', 'credit-note-failed', String((e as Error)?.message || e))
+      }
+    })()
+  }
+
   const refundSale: Ctx['refundSale'] = (saleId, reason, amount, approvedBy) => {
     // صلاحية الاسترجاع: الحارس في الـstore كمان، مش الزر بس.
     // 335: كاشير معاه اعتماد مدير (PIN) مسموح — والاعتماد بيتسجل على الفاتورة.
@@ -4682,7 +4741,9 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
               refunds: [
                 ...(s.refunds || []),
                 { at: new Date().toISOString(), amount: refundAmount, reason: reason || '', by: trail.refundedBy }
-              ]
+              ],
+              // 556: إشعار دائن مستقل — الفاتورة الأصلية تفضل في السلسلة
+              creditNotes: [...(s.creditNotes || []), makeCreditNote(s, refundAmount, reason || '', trail.refundedBy)]
             }
           : s
       ),
@@ -4697,6 +4758,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       ),
       pointsTxns: reverseRow ? [reverseRow, ...(data.pointsTxns || [])] : data.pointsTxns
     })
+    fillCreditHashes(saleId)
   }
 
   const collectRemaining: Ctx['collectRemaining'] = (saleId, method, amount) => {
@@ -4788,10 +4850,20 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       stockMoves: [...voidMoves, ...data.stockMoves],
       sales: data.sales.map((s) =>
         s.id === saleId
-          ? { ...s, status: 'void', refundedAmount: 0, voidReason: reason || '', voidedBy: who, voidedAt: new Date().toISOString() }
+          ? {
+              ...s,
+              status: 'void',
+              refundedAmount: 0,
+              voidReason: reason || '',
+              voidedBy: who,
+              voidedAt: new Date().toISOString(),
+              // 556: إلغاء الفاتورة = إشعار دائن بكامل المبلغ — مش شيلها من السلسلة
+              creditNotes: [...(s.creditNotes || []), makeCreditNote(s, s.total, reason || 'إلغاء فاتورة', who)]
+            }
           : s
       )
     })
+    fillCreditHashes(saleId)
   }
 
   const resumeHeld: Ctx['resumeHeld'] = (saleId) => {

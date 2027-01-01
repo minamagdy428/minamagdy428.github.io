@@ -1079,22 +1079,24 @@ function logConflict(
   const key = `${entity}|${rowId}|${winner}`
   if (conflictSeen.has(key)) return
   conflictSeen.add(key)
-  const log = (tables as unknown as { auditLog?: AuditRow[] }).auditLog
-  if (!Array.isArray(log)) return
-  const bizId = (tables.businesses && tables.businesses[0]?.id) || ''
-  log.push({
+  // 490: ضوضاء المزامنة بتروح **سجل التشخيص**، مش سجل العمليات. المدير مش
+  // محتاج يشوف 19 «تعارض» في 58 عملية عشان يعرف مين عمل إيه.
+  const holder = tables as unknown as { diagnostics?: { id: string; at: string; kind: string; target: string; detail?: string }[] }
+  if (!Array.isArray(holder.diagnostics)) holder.diagnostics = []
+  const diag = holder.diagnostics
+  diag.unshift({
     id: 'cf' + rowId + Math.random().toString(36).slice(2, 6),
-    businessId: bizId,
     at: new Date().toISOString(),
-    who: 'المزامنة',
-    action: 'تعارض مزامنة',
+    kind: 'تعارض مزامنة',
     target: entity + ' · ' + rowId,
-    extra:
+    detail:
       winner === 'local'
         ? 'الجهاز ده أحدث — تعديله هيرتفع في الجولة الجاية'
         : (detail?.summary || 'نسخة السيرفر أحدث — اتطبقت على الجهاز') +
           (detail?.localAt && detail?.serverAt ? ` · ${detail.localAt.slice(11, 16)} ← ${detail.serverAt.slice(11, 16)}` : '')
   })
+  // سقف محلي — الأقدم بيتشال
+  if (diag.length > 2000) diag.length = 2000
 }
 
 function applyRows(
@@ -1341,6 +1343,30 @@ export async function pullChanges(data: Tables, businessId: string, cloudKey: st
   })
   // 473.2: المؤشر بيتكتب **بعد** ما الصفوف تتحفظ محليًا — `commitPullCursor`.
   return { applied, removed, tables: applied || removed ? next : null, cursor: maxSeen || '' }
+}
+
+/**
+ * 492: أعلى رقم معروف للنشاط = أعلى رقم فاتورة في السحابة أو أعلى `to` في
+ * البلوكات المحجوزة — عشان البلوك الجديد يبدأ بعده بالظبط (فجوة صفر).
+ */
+export async function highestKnownNumber(cloudKey: string, businessId: string): Promise<number> {
+  const key = encodeURIComponent(cloudKey)
+  let max = 0
+  try {
+    const sales = await rest<{ payload?: { number?: number } }[]>(
+      `sync_rows?cloud_key=eq.${key}&entity=eq.sales&select=payload&order=updated_at.desc&limit=500`
+    )
+    for (const r of sales) max = Math.max(max, Number(r.payload?.number) || 0)
+  } catch {
+    /* offline: بنكمل بالبلوكات */
+  }
+  try {
+    const blocks = await rest<{ payload?: { to?: number } }[]>(`sync_rows?cloud_key=eq.${key}&entity=eq.numblock&select=payload&limit=1000`)
+    for (const b of blocks) max = Math.max(max, Number(b.payload?.to) || 0)
+  } catch {
+    /* ignore */
+  }
+  return max
 }
 
 /**

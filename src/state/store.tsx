@@ -24,7 +24,7 @@ import { migrateDeviceBranches, migrateProductBranchStock, migrateStockByBranch,
 import { PERMISSIONS } from '@/lib/types'
 import { buildSeed, emptySeed } from '@/lib/seed'
 import { expectedCashOf } from '@/lib/metrics'
-import { reserveNumberBlock, bootstrapPull, commitPullCursor, capAuditLog, getTombstones, isRowPending, markDeleted, markLocalEdit, pendingEditCount, purgeSecretFields } from '@/lib/sync'
+import { highestKnownNumber, reserveNumberBlock, bootstrapPull, commitPullCursor, capAuditLog, getTombstones, isRowPending, markDeleted, markLocalEdit, pendingEditCount, purgeSecretFields } from '@/lib/sync'
 import { mergeDocs } from '@/lib/merge-docs'
 import { sellingBlocked } from '@/lib/trial'
 import { checkPassword } from '@/lib/password'
@@ -793,7 +793,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }))
     return {
       ...t,
-      sales: sales.map((s) => (fixed.has(s.id) ? { ...s, number: fixed.get(s.id) as number } : s)),
+      // 491: الرقم الجديد لازم **يتحفظ ويتدفع** — قبل كده كان بيتغير في الذاكرة بس،
+      // فالسحابة تفضل بالأرقام القديمة وكل جهاز يعمل سحب يرجع يشوفها.
+      sales: sales.map((s) =>
+        fixed.has(s.id) ? { ...s, number: fixed.get(s.id) as number, synced: false, updatedAt: new Date().toISOString() } : s
+      ),
       auditLog: [...rows, ...(t.auditLog || [])] as Tables['auditLog']
     }
   }
@@ -3253,9 +3257,9 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       base = 0
     }
     if (!base) {
-      const maxExisting = (dataRef.current.sales || []).reduce((m, x) => Math.max(m, Number(x.number) || 0), 0)
-      // ceil مش floor: البلوك الأول لازم يبدأ **بعد** أعلى رقم موجود، مش يغطيه
-      base = Math.ceil((Math.max(maxExisting, 1000) + 1) / 100) * 100
+      // 492: الأساس = أعلى رقم فاتورة **وأعلى `to` في البلوكات المحجوزة** + 1
+      // بالظبط (مش لأقرب مية) — الفجوة تبقى صفر عند أول بلوك.
+      base = Math.max((await highestKnownNumber(key, biz).catch(() => 0)) + 1, 1001)
       try {
         localStorage.setItem(baseKey, String(base))
       } catch {
@@ -3271,8 +3275,8 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     }
     for (let attempt = 0; attempt < 3; attempt++) {
       const n = idx + attempt
-      const from = base + (n - 1) * 100 + 1
-      const to = base + n * 100
+      const from = base + (n - 1) * 100
+      const to = from + 99
       // eslint-disable-next-line no-await-in-loop
       const res = await reserveNumberBlock(key, biz, from, to, n).catch(() => ({ ok: false, conflict: false }))
       if (res.ok) {

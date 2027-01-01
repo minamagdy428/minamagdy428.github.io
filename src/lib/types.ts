@@ -1113,6 +1113,14 @@ export interface RolePreset {
   system?: boolean
 }
 
+export interface DiagRow {
+  id: string
+  at: string
+  kind: string
+  target: string
+  detail?: string
+}
+
 export interface Tables {
   users: User[]
   businesses: Business[]
@@ -1146,6 +1154,11 @@ export interface Tables {
   manualEntries: ManualEntry[]
   /** 349: سجل العمليات بيتزامن مع السحابة عشان أي مدير يشوفه من أي جهاز */
   auditLog: AuditRow[]
+  /**
+   * 490: سجل تشخيص منفصل — ضوضاء المزامنة (تعارضات، إعادة ترقيم، حجوزات بلوكات)
+   * مكانها هنا، مش في سجل العمليات اللي المدير بيراجعه. مبيتزامنش ومحدود.
+   */
+  diagnostics?: DiagRow[]
   purchaseInvoices: PurchaseInvoice[]
   alerts: OwnerAlert[]
   rolePresets: RolePreset[]

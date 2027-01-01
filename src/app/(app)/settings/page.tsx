@@ -1391,13 +1391,27 @@ export default function SettingsPage() {
                   const r = await Promise.race([
                     cloudSignIn(cloudEmail.trim(), cloudPass),
                     new Promise<{ ok: boolean; error?: string }>((resolve) =>
-                      setTimeout(() => resolve({ ok: false, error: 'السيرفر ماردش في 30 ثانية — جرّب تاني' }), 30_000)
+                      setTimeout(() => resolve({ ok: false, error: 'timeout-30s' }), 30_000)
                     )
                   ])
-                  const msg = r.ok ? tx('تم تسجيل الدخول وبدأت المزامنة ✓') : tx('الدخول فشل') + ': ' + (r.error || tx('من غير رسالة من السيرفر'))
+                  // 512: مهلة السيرفر مش «فشل» لو الجلسة اتكونت فعلًا
+                  let hasSession = false
+                  try {
+                    const raw = localStorage.getItem('mkp-cloud-session')
+                    hasSession = !!raw && !!JSON.parse(raw)?.access_token
+                  } catch {
+                    hasSession = false
+                  }
+                  const msg = r.ok
+                    ? tx('تم تسجيل الدخول وبدأت المزامنة ✓')
+                    : hasSession
+                      ? tx('اتصلنا — الجلسة اتكونت، بس السيرفر بطيء. جرّب «زامن الآن» بعد شوية.')
+                      : tx('الدخول فشل') + ': ' + (r.error || tx('من غير رسالة من السيرفر'))
                   setSignMsg(msg)
+                  setSessionEmail(hasSession ? (cloudEmail.trim() || sessionEmail) : sessionEmail)
                   setCloudPass('')
-                  toast.push(msg, r.ok ? 'ok' : 'err')
+                  if (hasSession && !r.ok) setTimeout(() => void cloudSync().catch(() => null), 1500)
+                  toast.push(msg, r.ok || hasSession ? 'ok' : 'err')
                 } catch (e) {
                   const msg = tx('الدخول فشل') + ': ' + String((e as Error)?.message || e).slice(0, 120)
                   setSignMsg(msg)
@@ -1560,7 +1574,7 @@ export default function SettingsPage() {
             <div className="rounded-xl border border-white/10 bg-ink-850/60 p-3 space-y-2">
               <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
                 <Icon name="check" size={15} className="text-mint" />
-                <span className="font-bold">{cloud.email}</span>
+                <span className="font-bold">{sessionEmail || cloud.email}</span>
                 <span className="text-slate-400">
                   {/* 508: من غير جلسة سحابة على الجهاز، أي رقم قديم مش حقيقة */}
                   {!cloud.email

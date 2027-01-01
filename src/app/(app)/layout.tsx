@@ -453,7 +453,15 @@ const NEED_LABEL: Record<string, string> = {
               // 484 (P0): «متصل» كانت معناها `navigator.onLine` بس — جهاز من غير
               // جلسة سحابة كان بيقول متصل وهو مش بيرفع ولا صف. الحالة بقت من
               // **جلسة السحابة + آخر مزامنة ناجحة + الصفوف المعلّقة**.
-              const signedIn = !!cloud?.email
+              // 512: «داخل» معناها جلسة حقيقية على الجهاز — مش إيميل محفوظ في الإعدادات
+              let hasSession = false
+              try {
+                const raw = typeof window !== 'undefined' ? localStorage.getItem('mkp-cloud-session') : null
+                hasSession = !!raw && !!JSON.parse(raw)?.access_token
+              } catch {
+                hasSession = false
+              }
+              const signedIn = hasSession || !!cloud?.email
               const lastOk = cloud?.lastSync ? new Date(cloud.lastSync).getTime() : 0
               const stale = lastOk ? Date.now() - lastOk > 5 * 60 * 1000 : true
               // 502: الترتيب مهم — من غير جلسة مفيش «بيتزامن»، والمعلّق بيغلب «متأخر»

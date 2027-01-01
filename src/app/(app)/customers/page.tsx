@@ -18,6 +18,7 @@ export default function CustomersPage() {
   const [limit, setLimit] = useState(20)
   const [edit, setEdit] = useState<Customer | null>(null)
   const [view, setView] = useState<Customer | null>(null)
+  const [creditDraft, setCreditDraft] = useState<string | null>(null)
   const [seg, setSeg] = useState('all')
   const [sort, setSort] = useState('spend')
   const [stmt, setStmt] = useState<Customer | null>(null)
@@ -443,6 +444,34 @@ export default function CustomersPage() {
                 </button>
               </div>
               <div className="text-[11.5px] text-slate-500">{tx('الرصيد الحالي:')} {money(view.balance || 0, cur)}</div>
+              {/* 433: حد الائتمان لازم يتعدل من درج العميل الموجود كمان، مش من فورم الإضافة بس */}
+              <div className="flex flex-wrap items-end gap-2 pt-1">
+                <div className="flex-1 min-w-[120px]">
+                  <div className="label">{tx('حد الائتمان')}</div>
+                  <input
+                    className="input"
+                    inputMode="decimal"
+                    dir="ltr"
+                    value={creditDraft ?? (view.creditLimit ?? '')}
+                    onChange={(e) => setCreditDraft(e.target.value)}
+                    placeholder="0"
+                  />
+                </div>
+                <button
+                  className="btn-soft"
+                  onClick={() => {
+                    const v = Number(creditDraft ?? view.creditLimit ?? 0)
+                    if (!Number.isFinite(v) || v < 0) return toast.push(tx('اكتب رقم صحيح'), 'err')
+                    update('customers', view.id, { creditLimit: v } as never)
+                    setView({ ...view, creditLimit: v })
+                    setCreditDraft(null)
+                    toast.push(tx('تم تحديث حد الائتمان') + ': ' + money(v, cur))
+                  }}
+                >
+                  {tx('حفظ الحد')}
+                </button>
+              </div>
+              <div className="text-[11.5px] text-slate-500">{tx('صفر = بدون حد — البيع على الحساب بيتوقف عند الحد.')}</div>
               {(view.balance || 0) > 0 && !!view.phone && (
                 <button
                   className="btn-soft w-full justify-center"

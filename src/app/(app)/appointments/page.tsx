@@ -46,26 +46,30 @@ export default function AppointmentsPage() {
       .sort((a, b) => hhmmToMinutes(a.start) - hhmmToMinutes(b.start)),
     [data.appointments, business, date, q]
   )
-  const hours = branch ? dayHours(branch, date) : null
+  const hours = formBranch ? dayHours(formBranch, date) : null
   const duration = servicesDuration(data.products, serviceIds)
   const price = servicesPrice(data.products, serviceIds)
   const slots = useMemo(() => {
-    if (!branch || !duration || !staffId) return []
+    if (!formBranch || !duration || !staffId) return []
     return availableSlots({
-      branch,
+      branch: formBranch,
       date,
       durationMin: duration,
       appointments: data.appointments,
       staffIds: [staffId],
       stepMin: 15
     })
-  }, [branch, date, duration, staffId, data.appointments])
+  }, [formBranch, date, duration, staffId, data.appointments])
 
   // 428: لو عدد الكراسي مش متظبط للفرع، الحجز كان بيتقفل على «كرسي 1» — بقى
   // فيه خانة تظبطه من هنا على طول
-  const chairsSet = Number(branch?.chairs || 0) > 0
-  const chairs = chairsSet ? Number(branch?.chairs) : 1
+  const chairsSet = Number(formBranch?.chairs || 0) > 0
+  const chairs = chairsSet ? Number(formBranch?.chairs) : 1
   const [chairsDraft, setChairsDraft] = useState('')
+  // 428: تغيير الفرع **جوّه** نافذة الحجز كان بينادي switchBranch فيعمل reload
+  // ويقفل النافذة ويضيّع اللي المستخدم كتبه. بقى للفرع اختيار محلي في النافذة.
+  const [formBranchId, setFormBranchId] = useState('')
+  const formBranch = branches.find((b) => b.id === (formBranchId || branch?.id || '')) || branch
 
   const resetForm = () => {
     setServiceIds([])
@@ -80,7 +84,7 @@ export default function AppointmentsPage() {
   const submit = () => {
     // never return silently: mark the empty fields red and say what is missing on top
     const bad: { service?: boolean; staff?: boolean; start?: boolean; name?: boolean; branch?: boolean } = {}
-    if (!branch) bad.branch = true
+    if (!formBranch) bad.branch = true
     if (!serviceIds.length) bad.service = true
     if (!staffId) bad.staff = true
     if (!start) bad.start = true
@@ -98,7 +102,7 @@ export default function AppointmentsPage() {
       return toast.push(msg, 'err')
     }
     const res = bookAppointment({
-      branchId: branch.id,
+      branchId: formBranch!.id,
       serviceIds,
       staffId,
       chairNo,
@@ -343,6 +347,24 @@ export default function AppointmentsPage() {
         }
       >
         <div className="space-y-3">
+          {/* 428: الفرع بيتغيّر جوه النافذة من غير reload — النافذة تفضل مفتوحة
+              وكل اللي المستخدم كتبه يفضل مكانه */}
+          <Field label={tx('الفرع')}>
+            <select
+              className="input"
+              value={formBranch?.id || ''}
+              onChange={(e) => {
+                setFormBranchId(e.target.value)
+                setStart('')
+              }}
+            >
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name} — {Number(b.chairs || 0) > 0 ? `${b.chairs} ${tx('كرسي')}` : tx('عدد الكراسي مش متظبط')}
+                </option>
+              ))}
+            </select>
+          </Field>
           {Object.keys(errs).length > 0 && (
             <div className="rounded-xl bg-coral/15 border border-coral/40 px-3 py-2 text-[12px] font-bold text-coral">
               {tx('مش قادر أحجز — كمّل الحقول المعلّمة بالأحمر:')}{' '}

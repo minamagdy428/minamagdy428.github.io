@@ -31,6 +31,16 @@ export default function TablesPage() {
   const [resTime, setResTime] = useState('20:00')
   const [resSize, setResSize] = useState(2)
   const [resTable, setResTable] = useState('')
+  // 435: صفوف الطاولات القديمة ممكن تكون من غير `seats` — الرقم كان بيطلع
+  // undefined في القايمة وفي نص التحذير. الهيلبر ده بيمنع الرقم المكسور.
+  const tableSeats = (t?: { seats?: number; capacity?: number } | null) => {
+    const n = Number(t?.seats ?? t?.capacity ?? 0)
+    return Number.isFinite(n) && n > 0 ? n : 0
+  }
+  const seatsLabel = (t?: { seats?: number; capacity?: number } | null) => {
+    const n = tableSeats(t)
+    return n > 0 ? `${n} ${tx('أفراد')}` : tx('السعة مش محددة')
+  }
   const [now, setNow] = useState(Date.now())
 
   useMemo(() => {
@@ -66,7 +76,7 @@ export default function TablesPage() {
     if (!business || !resName.trim()) return toast.push(tx('اكتب اسم العميل'), 'err')
     // 427: طاولة أصغر من عدد الأفراد = تحذير صريح، مش حجز صامت
     const capTable = resTable ? tables.find((t) => t.id === resTable) : undefined
-    if (capTable && Number(resSize) > Number(capTable.seats || 0) && !resAck) {
+    if (capTable && tableSeats(capTable) > 0 && Number(resSize) > tableSeats(capTable) && !resAck) {
       setResConflict(
         tx('الطاولة') +
           ' ' +
@@ -74,7 +84,7 @@ export default function TablesPage() {
           ' ' +
           tx('سعتها') +
           ' ' +
-          capTable.seats +
+          tableSeats(capTable) +
           ' ' +
           tx('أفراد وانت طالب') +
           ' ' +
@@ -181,7 +191,7 @@ export default function TablesPage() {
                         <span className="font-extrabold text-[14px]">{t.name}</span>
                         <Icon name="table" size={16} className="opacity-60" />
                       </div>
-                      <div className="text-[11.5px] opacity-80">{t.seats} {tx('أفراد')}</div>
+                      <div className="text-[11.5px] opacity-80">{seatsLabel(t)}</div>
                       <div className="text-[11px] opacity-70">
                         {t.status === 'occupied' ? (t.seatedAt ? elapsedLabel(now - +new Date(t.seatedAt)) : 'مشغولة') : t.status === 'reserved' ? 'محجوزة' : 'فاضية'}
                       </div>
@@ -401,7 +411,7 @@ export default function TablesPage() {
                       <div className="min-w-0">
                         <div className="font-extrabold text-[14px] truncate">{t.name}</div>
                         <div className="text-[11.5px] text-slate-400">
-                          {sectionName(t)} · {t.seats} {tx('مقاعد')} · <span dir="ltr">{t.code || '—'}</span>
+                          {sectionName(t)} · {seatsLabel(t)} · <span dir="ltr">{t.code || '—'}</span>
                         </div>
                       </div>
                       {t.active === false ? <Badge tone="coral">{tx('موقوفة')}</Badge> : <Badge tone="mint">{tx('نشطة')}</Badge>}
@@ -449,7 +459,7 @@ export default function TablesPage() {
                     <tr key={t.id} className="border-b border-white/5 row-hover">
                       <td className="td font-bold">{t.name}</td>
                       <td className="td text-slate-400">{sectionName(t)}</td>
-                      <td className="td tabular-nums">{t.seats}</td>
+                      <td className="td tabular-nums">{tableSeats(t) || '—'}</td>
                       <td className="td text-slate-400" dir="ltr">{t.code || '—'}</td>
                       <td className="td">
                         {t.active === false ? <Badge tone="coral">{tx('موقوفة')}</Badge> : <Badge tone="mint">{tx('نشطة')}</Badge>}
@@ -578,7 +588,7 @@ export default function TablesPage() {
             </div>
             <div className="flex justify-between">
               <span className="text-slate-400">{tx('عدد الأفراد')}</span>
-              <span>{sel.seats}</span>
+              <span>{seatsLabel(sel)}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-slate-400">{tx('المنطقة')}</span>
@@ -660,7 +670,7 @@ export default function TablesPage() {
               <option value="">{tx('بدون')}</option>
               {tables.map((t) => (
                 <option key={t.id} value={t.id}>
-                  {t.name} — {t.seats} {tx('أفراد')}
+                  {t.name} — {seatsLabel(t)}
                 </option>
               ))}
             </select>

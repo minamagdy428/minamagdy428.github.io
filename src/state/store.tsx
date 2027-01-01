@@ -4190,27 +4190,58 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     const nextStockItems = [...data.stockItems]
     const moves: Tables['stockMoves'] = []
     if (sale.status === 'paid') {
-      // deduct recipe ingredients (raw stock) for every sold line
-      for (const line of input.lines) {
-        const recipe = data.recipes.filter((r) => r.ownerType === 'product' && r.ownerId === line.productId)
-        for (const rl of recipe) {
-          const i = nextStockItems.findIndex((x) => x.id === rl.stockItemId)
-          if (i < 0) continue
-          const used = rl.qty * line.qty
-          nextStockItems[i] = { ...nextStockItems[i], qty: Math.round((nextStockItems[i].qty - used) * 1000) / 1000 }
-          moves.push({
-            id: uid('mv'),
-            businessId: business.id,
-            productId: rl.stockItemId,
-            itemId: rl.stockItemId,
-            productName: nextStockItems[i].name,
-            type: 'sale',
-            qty: -used,
-            at: sale.at,
-            staffName: user.name,
-            refId: sale.id
-          })
+      // 517: خصم المخزون بالوصفة + تكلفة البيع (COGS).
+      // - الخصم بيتحسب على **رصيد الفرع** (`stockByBranch`) اللي البيعة اتعملت فيه.
+      // - مرة واحدة بس لكل فاتورة: لو فيه حركة `sale` بنفس `refId`، الخصم اتعمل خلاص.
+      // - الصنف من غير وصفة **مش بيتخصمش** وبيتعلم `noRecipe` (مفيش تخمين مكونات).
+      // - التكلفة بتتحسب من `cost` المكوّن × الكمية، وبتتحط على السطر وعلى الفاتورة.
+      const soldBranch = input.branchId || branchId || branch?.id
+      const already = data.stockMoves.some((m) => m.refId === sale.id && m.type === 'sale')
+      let cogs = 0
+      if (!already) {
+        for (const line of input.lines) {
+          const recipe = data.recipes.filter((r) => r.ownerType === 'product' && r.ownerId === line.productId)
+          if (!recipe.length) {
+            line.noRecipe = true
+            continue
+          }
+          let lineCost = 0
+          for (const rl of recipe) {
+            const i = nextStockItems.findIndex((x) => x.id === rl.stockItemId)
+            if (i < 0) continue
+            const used = Math.round(rl.qty * line.qty * 1000) / 1000
+            const item = nextStockItems[i]
+            // رصيد الفرع أولًا، ولو مفيش خريطة فروع بنستخدم الرصيد الكلي
+            const perBranch = item.stockByBranch && soldBranch ? { ...item.stockByBranch } : undefined
+            if (perBranch && soldBranch) {
+              const before = Number(perBranch[soldBranch] ?? 0)
+              perBranch[soldBranch] = Math.round((before - used) * 1000) / 1000
+            }
+            nextStockItems[i] = {
+              ...item,
+              qty: Math.round((item.qty - used) * 1000) / 1000,
+              ...(perBranch ? { stockByBranch: perBranch } : {})
+            }
+            lineCost += used * (Number(item.cost) || 0)
+            moves.push({
+              id: uid('mv'),
+              businessId: business.id,
+              branchId: soldBranch,
+              productId: rl.stockItemId,
+              itemId: rl.stockItemId,
+              productName: item.name,
+              type: 'sale',
+              qty: -used,
+              cost: Math.round(used * (Number(item.cost) || 0) * 100) / 100,
+              at: sale.at,
+              staffName: user.name,
+              refId: sale.id
+            })
+          }
+          line.cost = Math.round((lineCost / Math.max(1, line.qty)) * 100) / 100
+          cogs += lineCost
         }
+        if (cogs > 0) sale.cogs = Math.round(cogs * 100) / 100
       }
       for (const line of input.lines) {
         const idx = nextProducts.findIndex((p) => p.id === line.productId)
@@ -4446,7 +4477,17 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
         staffName: user?.name,
         refId: sale.id
       })
-      return { ...it, qty: Math.round((it.qty + qtyBack) * 1000) / 1000 }
+      // 517: الرصيد بيرجع على **فرع الفاتورة** كمان، مش الإجمالي بس
+      const backBranch = sale.branchId
+      const perBranch = it.stockByBranch && backBranch ? { ...it.stockByBranch } : undefined
+      if (perBranch && backBranch) {
+        perBranch[backBranch] = Math.round((Number(perBranch[backBranch] ?? 0) + qtyBack) * 1000) / 1000
+      }
+      return {
+        ...it,
+        qty: Math.round((it.qty + qtyBack) * 1000) / 1000,
+        ...(perBranch ? { stockByBranch: perBranch } : {})
+      }
     })
     // عكس النقاط: اللي العميل كسبه على الفاتورة دي بيرجع بنسبة المبلغ المسترجع
     const cust = data.customers.find((c) => c.id === sale.customerId)
@@ -4569,7 +4610,17 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
         staffName: user?.name,
         refId: sale.id
       })
-      return { ...it, qty: Math.round((it.qty + qtyBack) * 1000) / 1000 }
+      // 517: الرصيد بيرجع على **فرع الفاتورة** كمان، مش الإجمالي بس
+      const backBranch = sale.branchId
+      const perBranch = it.stockByBranch && backBranch ? { ...it.stockByBranch } : undefined
+      if (perBranch && backBranch) {
+        perBranch[backBranch] = Math.round((Number(perBranch[backBranch] ?? 0) + qtyBack) * 1000) / 1000
+      }
+      return {
+        ...it,
+        qty: Math.round((it.qty + qtyBack) * 1000) / 1000,
+        ...(perBranch ? { stockByBranch: perBranch } : {})
+      }
     })
     persist({
       ...data,

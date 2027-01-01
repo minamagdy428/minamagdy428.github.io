@@ -801,6 +801,8 @@ export interface CartLine {
   soldByWeight?: boolean
   /** الكاشير عدّل السعر بنفسه: إعادة تسعير القناة مايلمسوش */
   manual?: boolean
+  /** 517: الصنف ده مالوش وصفة — مفيش خصم مخزون ولا تكلفة محسوبة */
+  noRecipe?: boolean
 }
 
 export type SaleStatus = 'paid' | 'held' | 'refunded' | 'partial' | 'void'
@@ -822,6 +824,8 @@ export interface Sale {
   voidReason?: string
   voidedBy?: string
   voidedAt?: string
+  /** 517: تكلفة البيع (COGS) وقت الفاتورة — من وصفة كل صنف × تكلفة المكوّن */
+  cogs?: number
   refundStatus?: RefundStatus
   refundedBy?: string
   refundedAt?: string

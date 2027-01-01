@@ -123,6 +123,19 @@ export default function ProductsPage() {
         <div>
           <h1 className="text-[20px] font-black">{tx('المنتجات والخدمات')}</h1>
           <p className="text-[12.5px] text-slate-400">{tx('الأصناف، التصنيفات، مجموعات المعدلات، والعروض')}</p>
+          {/* 517: تغطية الوصفات — الأصناف من غير وصفة مالهاش خصم مخزون ولا تكلفة */}
+          {(() => {
+            const withRecipe = products.filter((p) => data.recipes.some((r) => r.ownerType === 'product' && r.ownerId === p.id)).length
+            const missing = products.length - withRecipe
+            return (
+              <p className="text-[11.5px] mt-0.5 text-slate-500" dir="auto">
+                {tx('الوصفات')}: <b className="text-slate-300">{withRecipe}</b> {tx('من')} {products.length} {tx('صنف مربوط بوصفة')}
+                {missing > 0 ? (
+                  <span className="text-gold-200"> · {missing} {tx('مفيش وصفة — مفيش خصم مخزون ولا تكلفة')}</span>
+                ) : null}
+              </p>
+            )
+          })()}
         </div>
         {can('products') && (
           <div className="flex flex-wrap gap-1.5">

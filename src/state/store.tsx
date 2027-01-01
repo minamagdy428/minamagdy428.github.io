@@ -1178,6 +1178,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     // الدخول بثانية مايضيعش، والصفوف القديمة **مايتغيّرش `updatedAt` بتاعها**
     // لمجرد الدخول (applyRemote مابتمشيش على stampChanges).
     applyRemote(mergeDocs(tables, dataRef.current, getTombstones()) as Tables)
+    // 468: نجاح الدخول من غير صف مستخدم على الجهاز = رجوع صامت لـ/login.
+    // بنتحقق من الصف نفسه وبنسيب سبب واضح بدل ما الشاشة تلف في السكوت.
+    const landed = (dataRef.current.users || []).some((u) => (u.email || '').toLowerCase() === clean)
+    if (!landed)
+      return { ok: false, error: 'الدخول نجح على السيرفر بس صف المستخدم مش موجود على الجهاز — جرّب تاني، ولو اتكرر كلّم مالك المنصة (كود: user-row-missing)' }
     // 401: السيرفر تحقق من الباسورد في المحاولة دي — الدخول التالي على نفس
     // المحاولة مايعيدش التحقق محليًا (ومفيش هاش على الجهاز أصلًا)
     serverVerifiedEmail = clean

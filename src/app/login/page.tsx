@@ -34,6 +34,21 @@ function LoginScreen() {
   // كان بيروح على الأرض والناس تضغط تاني. بنعرض «جاري التحميل» لحد ما يبقى جاهز.
   const [mounted, setMounted] = useState(false)
   useEffect(() => setMounted(true), [])
+  // 468: الشاشة كانت بترجع من /dashboard بـ`?reason=no-account` وبتتجاهله،
+  // فالمستخدم يشوف /login من غير أي سبب. بقت تقول السبب صريح.
+  useEffect(() => {
+    try {
+      const reason = new URLSearchParams(window.location.search).get('reason')
+      if (!reason) return
+      const msg: Record<string, string> = {
+        'no-account': 'الجلسة موجودة بس بيانات الحساب مش موجودة على الجهاز — سجّل الدخول تاني.',
+        'signed-out': 'الجلسة انتهت — سجّل الدخول تاني.'
+      }
+      setError(msg[reason] || 'محتاج تسجل الدخول تاني.')
+    } catch {
+      /* ignore */
+    }
+  }, [])
   const [resetSent, setResetSent] = useState(false)
   const [help, setHelp] = useState(false)
   const [choices, setChoices] = useState<{ key: string; name: string }[] | null>(null)
@@ -104,7 +119,7 @@ function LoginScreen() {
       // (وده «الزرار disabled» اللي المستخدم بيشوفه). مهلة صريحة + reset دايماً.
       res = await Promise.race([
         login(email, password),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 25000))
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 10000))
       ])
     } catch (e) {
       setBusy(false)

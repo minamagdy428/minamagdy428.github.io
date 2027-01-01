@@ -33,11 +33,12 @@ export default function TablesPage() {
   const [resTable, setResTable] = useState('')
   // 435: صفوف الطاولات القديمة ممكن تكون من غير `seats` — الرقم كان بيطلع
   // undefined في القايمة وفي نص التحذير. الهيلبر ده بيمنع الرقم المكسور.
-  const tableSeats = (t?: { seats?: number; capacity?: number } | null) => {
-    const n = Number(t?.seats ?? t?.capacity ?? 0)
+  // 436: بيانات الطاولات بتحفظ السعة في `chairs` (مش `seats`) — بنقرا الاتنين
+  const tableSeats = (t?: { seats?: number; chairs?: number; capacity?: number } | null) => {
+    const n = Number(t?.chairs ?? t?.seats ?? t?.capacity ?? 0)
     return Number.isFinite(n) && n > 0 ? n : 0
   }
-  const seatsLabel = (t?: { seats?: number; capacity?: number } | null) => {
+  const seatsLabel = (t?: { seats?: number; chairs?: number; capacity?: number } | null) => {
     const n = tableSeats(t)
     return n > 0 ? `${n} ${tx('أفراد')}` : tx('السعة مش محددة')
   }
@@ -732,7 +733,9 @@ export default function TablesPage() {
                 if (!tableEdit) return
                 if (!tableEdit.name.trim()) return toast.push(tx('اسم/رقم الطاولة مطلوب'), 'err')
                 const sec = sections.find((x) => x.id === tableEdit.sectionId)
-                const payload = { ...tableEdit, zone: sec?.name || tableEdit.zone }
+                // 436: السعة بتتحفظ في `chairs` و`seats` مع بعض — الداتا القديمة
+                // والجديدة بيقراها نفس الهيلبر
+                const payload = { ...tableEdit, chairs: tableEdit.seats, zone: sec?.name || tableEdit.zone }
                 const exists = tables.some((t) => t.id === tableEdit.id)
                 if (exists) update('tables', tableEdit.id, payload)
                 else insert('tables', payload)

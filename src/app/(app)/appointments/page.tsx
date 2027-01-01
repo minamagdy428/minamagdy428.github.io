@@ -39,6 +39,10 @@ export default function AppointmentsPage() {
   )
   const staff = data.users.filter((u) => u.businessIds.includes(business?.id || '') && u.active)
   const [q, setQ] = useState('')
+  // 428/437: الفرع المحلي جوه النافذة — لازم يتعرّف **قبل** أي استخدام
+  // (كان معرّف تحت فالكود بيقع بـ«Cannot access before initialization»)
+  const [formBranchId, setFormBranchId] = useState('')
+  const formBranch = branches.find((b) => b.id === (formBranchId || branch?.id || '')) || branch
   const appts = useMemo(
     () => data.appointments
       .filter((a) => a.businessId === business?.id && a.date === date && a.status !== 'cancelled')
@@ -66,10 +70,7 @@ export default function AppointmentsPage() {
   const chairsSet = Number(formBranch?.chairs || 0) > 0
   const chairs = chairsSet ? Number(formBranch?.chairs) : 1
   const [chairsDraft, setChairsDraft] = useState('')
-  // 428: تغيير الفرع **جوّه** نافذة الحجز كان بينادي switchBranch فيعمل reload
-  // ويقفل النافذة ويضيّع اللي المستخدم كتبه. بقى للفرع اختيار محلي في النافذة.
-  const [formBranchId, setFormBranchId] = useState('')
-  const formBranch = branches.find((b) => b.id === (formBranchId || branch?.id || '')) || branch
+  // 428: تغيير الفرع جوّه النافذة بقى محلي (فوق) فمفيش reload ولا فقد بيانات
 
   const resetForm = () => {
     setServiceIds([])

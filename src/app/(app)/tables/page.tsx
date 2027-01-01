@@ -8,6 +8,7 @@ import { dateKey, elapsedLabel, fmtTime, money, uid } from '@/lib/utils'
 import type { DiningTable, Reservation, TableSection } from '@/lib/types'
 import { fetchOnlineBookings, markBookingTaken, type CloudBooking } from '@/lib/public-site'
 import { reservationConflict } from '@/lib/booking'
+import { kvDel, kvGet, kvSet } from '@/lib/db'
 
 export default function TablesPage() {
   const { tx } = useT()
@@ -34,6 +35,57 @@ export default function TablesPage() {
   // 435: صفوف الطاولات القديمة ممكن تكون من غير `seats` — الرقم كان بيطلع
   // undefined في القايمة وفي نص التحذير. الهيلبر ده بيمنع الرقم المكسور.
   // 436: بيانات الطاولات بتحفظ السعة في `chairs` (مش `seats`) — بنقرا الاتنين
+  // 447: the table-booking form kept nothing on a refresh — same three-store draft
+  // the appointment form uses, so a reload never loses what the guest already said.
+  const TABLE_DRAFT = 'mkp-table-draft'
+  useEffect(() => {
+    type TDraft = { name?: string; phone?: string; time?: string; size?: number; tableId?: string }
+    const apply = (d: TDraft | null) => {
+      if (!d) return
+      if (d.name) setResName(d.name)
+      if (d.phone) setResPhone(d.phone)
+      if (d.time) setResTime(d.time)
+      if (d.size) setResSize(d.size)
+      if (d.tableId) setResTable(d.tableId)
+    }
+    let local: TDraft | null = null
+    try {
+      const raw = localStorage.getItem(TABLE_DRAFT) || sessionStorage.getItem(TABLE_DRAFT)
+      if (raw) local = JSON.parse(raw) as TDraft
+    } catch {
+      local = null
+    }
+    if (local) {
+      apply(local)
+      return
+    }
+    void kvGet<TDraft>(TABLE_DRAFT).then((d) => apply(d || null))
+  }, [])
+  useEffect(() => {
+    const draft = { name: resName, phone: resPhone, time: resTime, size: resSize, tableId: resTable }
+    if (!resName && !resPhone && !resTable) {
+      try {
+        localStorage.removeItem(TABLE_DRAFT)
+        sessionStorage.removeItem(TABLE_DRAFT)
+      } catch {
+        /* ignore */
+      }
+      void kvDel(TABLE_DRAFT)
+      return
+    }
+    try {
+      localStorage.setItem(TABLE_DRAFT, JSON.stringify(draft))
+    } catch {
+      /* ignore */
+    }
+    try {
+      sessionStorage.setItem(TABLE_DRAFT, JSON.stringify(draft))
+    } catch {
+      /* ignore */
+    }
+    void kvSet(TABLE_DRAFT, draft)
+  }, [resName, resPhone, resTime, resSize, resTable])
+
   const tableSeats = (t?: { seats?: number; chairs?: number; capacity?: number } | null) => {
     const n = Number(t?.chairs ?? t?.seats ?? t?.capacity ?? 0)
     return Number.isFinite(n) && n > 0 ? n : 0
@@ -151,6 +203,14 @@ export default function TablesPage() {
     setResOpen(false)
     setResName('')
     setResPhone('')
+    // a saved booking is not a draft any more — clear it in all three stores
+    try {
+      localStorage.removeItem(TABLE_DRAFT)
+      sessionStorage.removeItem(TABLE_DRAFT)
+    } catch {
+      /* ignore */
+    }
+    void kvDel(TABLE_DRAFT)
   }
 
   return (

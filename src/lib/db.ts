@@ -231,6 +231,46 @@ export async function kvClaimNumber(key: string, floor: number): Promise<number>
   }
 }
 
+/** 509: تثبيت العدّاد على قيمة **بالظبط** (مش +1) — بعد ما الرقم يتخصّص،
+ *  العدّاد لازم يساوي الرقم المستخدم نفسه. `kvClaimNumber` بيزوّد واحد فوق
+ *  القيمة المطلوبة، فاستخدامه هنا كان بيحرق رقم مع كل بيعة (3524 · 3526 · 3528). */
+export async function kvSetNumberFloor(key: string, value: number): Promise<number> {
+  const target = Math.max(0, Math.floor(Number(value) || 0))
+  if (!idbAvailable()) {
+    let cur = 0
+    try {
+      cur = Number(localStorage.getItem(LS + key)) || 0
+    } catch {
+      cur = 0
+    }
+    const n = Math.max(cur, target)
+    try {
+      lsSet(LS + key, String(n))
+    } catch {
+      /* ignore */
+    }
+    return n
+  }
+  try {
+    const db = await openDB()
+    return await new Promise<number>((resolve) => {
+      const t = db.transaction(KV, 'readwrite')
+      const store = t.objectStore(KV)
+      const g = store.get(key)
+      let n = target
+      g.onsuccess = () => {
+        n = Math.max(Number(g.result) || 0, target)
+        store.put(n, key)
+      }
+      t.oncomplete = () => resolve(n)
+      t.onerror = () => resolve(n)
+      t.onabort = () => resolve(n)
+    })
+  } catch {
+    return target
+  }
+}
+
 /** 455: رقم الفاتورة بيتخصّص **جوه معاملة واحدة** بتقرا المستند نفسه (مش حالة
  *  React) وتحسب أعلى رقم في النشاط — فالرقم اللي بيتحفظ هو اللي بيتطبع، ومفيش
  *  تبويب/جهاز ياخد رقم مستخدم، ومفيش إعادة ترقيم بعد كده. */

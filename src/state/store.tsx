@@ -32,7 +32,7 @@ import { checkPassword } from '@/lib/password'
 import { buildReceipt, etaConfigured, etaDrain, etaEnqueue, etaNextNumber, etaPrevUuid } from '@/lib/eta'
 import { hashPassword, isHashed, needsHashing, verifyPassword } from '@/lib/passwords'
 import { DEMO_DATA_KEY, exitDemo, isDemo } from '@/lib/demo-mode'
-import { idbFallback, kvClaimNumber, kvClaimSaleNumber, kvGet, kvMergeSet, kvSet, outboxAdd, outboxDelete, outboxList } from '@/lib/db'
+import { idbFallback, kvClaimNumber, kvClaimSaleNumber, kvGet, kvMergeSet, kvSet, kvSetNumberFloor, outboxAdd, outboxDelete, outboxList } from '@/lib/db'
 import { addDays, dateKey, hhmmToMinutes, minutesToHHMM, setDateLocale, sum, timeKey, uid } from '@/lib/utils'
 import { defaultWeekHours, isSlotFree, servicesDuration, servicesPrice } from '@/lib/booking'
 import { cartTotals, taxModeOf } from '@/lib/cart'
@@ -3371,6 +3371,8 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
    */
   const releaseSaleNumber = (n: number) => {
     const blk = readBlock()
+    // 509: كل ترجيع بيتسجل — الرقم اللي رجع والسبب، عشان الحرق يبان في ثانية
+    diag('رقم الفاتورة', 'release', `released=${n} ${blk ? '' : '(بدون بلوك)'}`.trim())
     if (!blk) return
     if (blk.next === n + 1) writeBlock({ ...blk, next: n })
   }
@@ -3430,7 +3432,9 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     const localMax = rows.reduce((m, x) => Math.max(m, Number(x.number) || 0), 0)
     const claimed = await kvClaimSaleNumber(isDemo() ? DEMO_DATA_KEY : DATA_KEY, counterKey, business?.id || 'biz').catch(() => 0)
     const floor = Math.max(Number(claimed) || 0, localMax + 1)
-    if (floor > 1) await kvClaimNumber(counterKey, floor - 1).catch(() => 0)
+    // 509: العدّاد يتثبت على الرقم المستخدم بالظبط — `kvClaimNumber` بيزوّد
+    // واحد فوق المطلوب، فكان بيحرق رقم مع كل بيعة (3524 · 3526 · 3528).
+    if (floor > 1) await kvSetNumberFloor(counterKey, floor).catch(() => 0)
     if (start > 0 && floor <= start) {
       await kvClaimNumber(counterKey, start).catch(() => 0)
       return start + 1
@@ -3680,7 +3684,12 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       id: held?.id || uid('sale'),
       businessId: business.id,
       branchId: input.branchId || branch?.id,
-      number: held?.number ?? safeNumber(input.numberOverride ?? mintSaleNumber()),
+      number: (() => {
+        const n = held?.number ?? safeNumber(input.numberOverride ?? mintSaleNumber())
+        // 509: سطر تشخيص لكل بيعة — الرقم اللي اتاخد واللي اتحفظ (إثبات صفر حرق)
+        diag('رقم الفاتورة', 'sale', `took=${n} saved=${n}`)
+        return n
+      })(),
       icv: held?.icv ?? nextIcv(),
       at: new Date().toISOString(),
       lines: input.lines,

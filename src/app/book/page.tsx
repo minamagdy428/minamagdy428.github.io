@@ -6,7 +6,7 @@ import { useT } from '@/i18n/useT'
 import { money } from '@/lib/utils'
 
 /**
- * Public booking link: /book?b=MK-1001 — same shape as /site and /menu, so the
+ * Public booking link: /book?b=MK-XXXX — same shape as /site and /menu, so the
  * QR a shop prints always opens a real page. A visitor's phone has none of the
  * owner's data, so the shop comes from the cloud.
  */
@@ -130,7 +130,7 @@ function BookInner() {
             اللينك ناقص رقم المطعم. افتح اللينك اللي المطعم باعته لك، أو امسح كود الحجز اللي على الفاتورة.
           </p>
           <p className="mt-1 text-[12px] text-slate-500" dir="ltr">
-            /book?b=MK-1001
+            /book?b=MK-XXXX
           </p>
         </div>
       </main>

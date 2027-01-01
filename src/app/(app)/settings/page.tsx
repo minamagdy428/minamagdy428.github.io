@@ -253,7 +253,9 @@ export default function SettingsPage() {
             {/* 391: بالحقل — القيمة عندك والقيمة على السيرفر */}
             {overwritten.slice(0, 2).map((c, i) => (
               <div key={c.rowId + c.field + i} className="text-slate-400" dir="auto">
+                {/* 525: الأرقام كانت بتبان كأنها آلاف — 151.181 دي كمية عشرية */}
                 {c.field}: {(c.local || '(فاضي)').replace(/^"|"$/g, '').slice(0, 30)} ← {(c.remote || '(فاضي)').replace(/^"|"$/g, '').slice(0, 30)}
+                {/كمية|مخزون/.test(c.field) ? ' ' + tx('(كمية عشرية — مش آلاف)') : ''}
               </div>
             ))}
           </div>
@@ -1432,7 +1434,7 @@ export default function SettingsPage() {
                     <input
                       className="input flex-1"
                       dir="ltr"
-                      placeholder="MK-1002 / XXXX-XXXX"
+                      placeholder="MK-XXXX / XXXX-XXXX"
                       value={joinCode}
                       onChange={(e) => setJoinCode(e.target.value)}
                     />

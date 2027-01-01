@@ -2189,7 +2189,14 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     if (!/^MK-[0-9]{3,6}$/.test(accountNumber)) return { ok: false, error: 'رقم الحساب لازم يكون بصيغة MK-1234' }
     if (data.businesses.some((b) => b.accountNumber.toUpperCase() === accountNumber)) return { ok: false, error: 'رقم الحساب مستخدم بالفعل' }
     const id = uid('biz')
-    const slugBase = name.replace(/\s+/g, '-').slice(0, 20)
+    // 525: slug لاتيني — العربي بيتلخبط في اللينكات والـQR
+    const slugBase =
+      name
+        .replace(/[^A-Za-z0-9\s-]/g, '')
+        .trim()
+        .replace(/\s+/g, '-')
+        .slice(0, 20)
+        .toLowerCase() || 'shop'
     const biz: Business = {
       id,
       accountNumber,
@@ -2437,7 +2444,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       accountNumber,
       name,
       type: 'restaurant',
-      slug: `${name.replace(/\s+/g, '-').slice(0, 20)}-${next}`,
+      slug: `${(name.replace(/[^A-Za-z0-9\s-]/g, '').trim().replace(/\s+/g, '-').slice(0, 20).toLowerCase() || 'shop')}-${next}`,
       phone: input.phone,
       // the owner's email is the key that lets them back in from any device
       email,
@@ -3536,8 +3543,14 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     if (business.slug) return
     const digits = String(business.accountNumber || '').replace(/[^0-9]/g, '')
     if (!digits) return
-    const base = String(business.name || 'shop').trim().replace(/\s+/g, '-').slice(0, 20) || 'shop'
-    const slug = `${base}-${digits}`
+    // 525: الـslug لاتيني بأرقام لاتينية — العربي بيتلخبط في الواتساب والـQR
+    const ascii = String(business.name || '')
+      .replace(/[^A-Za-z0-9\s-]/g, '')
+      .trim()
+      .replace(/\s+/g, '-')
+      .slice(0, 20)
+      .toLowerCase()
+    const slug = `${ascii || 'shop'}-${digits}`
     try {
       update('businesses', business.id, { slug } as never)
       diag('رابط المنيو اتولد', slug, business.accountNumber || '')

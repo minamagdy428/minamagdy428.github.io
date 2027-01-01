@@ -221,7 +221,7 @@ export default function PublicSite() {
           <div className="text-[18px] font-black">{!slug ? 'الرابط ناقص' : 'مش لاقيين المنيو'}</div>
           <p className="text-[12.5px] text-[#93a1b6] mt-2">
             {!slug
-              ? 'اللينك لازم يكون فيه رقم الحساب، مثال: /site?b=MK-1001'
+              ? 'اللينك لازم يكون فيه رقم الحساب، مثال: /site?b=MK-XXXX'
               : `مفيش نشاط منشور بالرقم ${slug} — اتأكد من الرابط أو افتح منيو النشاط من كود QR.`}
           </p>
         </div>

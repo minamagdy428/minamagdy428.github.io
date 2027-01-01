@@ -1,8 +1,8 @@
 'use client'
 import { useEffect, useState } from 'react'
-import PublicMenuPage from './[slug]/MenuClient'
+import PublicMenuPage from './MenuClient'
 
-/** /menu?b=MK-1004 — the QR link that works for every account, not only seeded slugs. */
+/** /menu?b=<account number> — the QR link that works for every account. */
 export default function MenuByAccount() {
   const [key, setKey] = useState('')
   useEffect(() => {

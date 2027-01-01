@@ -1,7 +1,7 @@
 'use client'
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { useApp } from '@/state/store'
+import { AppProvider, useApp } from '@/state/store'
 import { phrase } from '@/i18n/phrases'
 import { setDateLocale } from '@/lib/utils'
 import { Card, Field } from '@/components/ui'
@@ -11,7 +11,16 @@ import { CURRENCIES, currencyName } from '@/lib/currencies'
 import { LOCALES } from '@/i18n'
 
 /** Self-serve signup: creates the business, its first branch and the owner account. */
+// 521: الصفحة دي بتحمّل الستور بنفسها (مش في الـlayout الجذري)
 export default function RegisterPage() {
+  return (
+    <AppProvider>
+      <RegisterInner />
+    </AppProvider>
+  )
+}
+
+function RegisterInner() {
     const router = useRouter()
   const { registerBusiness } = useApp()
   const [form, setForm] = useState({ name: '', business: '', phone: '', email: '', password: '', currency: 'EGP', locale: 'ar' })

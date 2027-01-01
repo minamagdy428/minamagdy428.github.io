@@ -373,7 +373,22 @@ async function ensureMembership(cloudKey: string): Promise<'created' | 'joined'>
     body: JSON.stringify({ p_key: cloudKey, p_code: code })
   })
   const status = String(res)
-  if (status === 'denied') throw new Error('need-join-code')
+  if (status === 'denied') {
+    // 522: الكود المحفوظ بقى مرفوض (جهاز تاني دخل بنفس الحساب وأعاد التوليد).
+    // صاحب النشاط بيتعرّف عليه السيرفر من إيميله، فبنحاول مرة بكود جديد قبل
+    // ما نستسلم — وإلا الجهاز يفضل «مش مربوط» للأبد من غير سبب مفهوم.
+    const fresh = newCode()
+    const res2 = await rest<string>('rpc/join_cloud', {
+      method: 'POST',
+      body: JSON.stringify({ p_key: cloudKey, p_code: fresh })
+    })
+    const st2 = String(res2)
+    if (st2 === 'created' || st2 === 'joined' || st2 === 'owner-joined') {
+      setClaimCode(cloudKey, fresh)
+      return st2
+    }
+    throw new Error('السيرفر رفض ربط الجهاز بالحساب (need-join-code) — سجّل خروج ودخول، أو خد كود ربط جديد من الجهاز اللي شغال')
+  }
   if (status === 'created' || status === 'joined' || status === 'owner-joined') {
     setClaimCode(cloudKey, code)
     return status

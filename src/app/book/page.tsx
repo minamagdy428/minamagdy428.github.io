@@ -1,6 +1,6 @@
 'use client'
 import { useEffect, useState } from 'react'
-import { useApp } from '@/state/store'
+import { AppProvider, useApp } from '@/state/store'
 import { fetchPublicSite, type PublicSiteData } from '@/lib/public-site'
 import { useT } from '@/i18n/useT'
 import { money } from '@/lib/utils'
@@ -10,7 +10,16 @@ import { money } from '@/lib/utils'
  * QR a shop prints always opens a real page. A visitor's phone has none of the
  * owner's data, so the shop comes from the cloud.
  */
+// 521: الصفحة دي بتحمّل الستور بنفسها (مش في الـlayout الجذري)
 export default function BookPage() {
+  return (
+    <AppProvider>
+      <BookInner />
+    </AppProvider>
+  )
+}
+
+function BookInner() {
   const { tx } = useT()
   const { data, ready } = useApp()
   const [key, setKey] = useState('')

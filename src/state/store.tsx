@@ -20,6 +20,7 @@ import type {
 } from '@/lib/types'
 import { accentRamp, isHexAccent } from '@/lib/color'
 import { isRtl } from '@/i18n'
+import { writeLocale } from '@/i18n/useT'
 import { migrateDeviceBranches, migrateProductBranchStock, migrateStockByBranch, seedMap, withBranchDelta } from '@/lib/stock-scope'
 import { PERMISSIONS } from '@/lib/types'
 import { buildSeed, emptySeed } from '@/lib/seed'
@@ -1273,9 +1274,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const ses = await cloudSignInApi(email, password)
       setCloudState((c) => ({ ...c, configured: true, email: ses.email, status: 'idle', error: '' }))
       const r = await runSync(true)
-      return { ok: true, error: r.ok ? undefined : r.error }
+      // 522: دخول «نجح» والمزامنة فشلت = رسالة كاذبة. الحالة الحقيقية بتترجع.
+      if (!r.ok) diag('دخول المزامنة', email, `الرفع/السحب فشل: ${String(r.error || '').slice(0, 120)}`)
+      return { ok: r.ok, error: r.error }
     } catch (e) {
       const msg = String((e as Error)?.message || e).slice(0, 160)
+      diag('دخول المزامنة', email, msg)
       setCloudState((c) => ({ ...c, status: 'signed-out', error: msg }))
       return { ok: false, error: msg }
     }
@@ -3524,6 +3528,25 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     }
     return floor
   }
+
+  // 523: اللغة بتتكتب في التخزين عشان `useT` يقراها من غير ما يحمّل الستور
+  useEffect(() => {
+    const loc = user?.locale || business?.defaultLocale || 'ar'
+    writeLocale(loc)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.locale, business?.defaultLocale])
+
+  // 521: آخر لوجو محفوظ — عشان مكوّن اللوجو مايحتاجش الستور
+  useEffect(() => {
+    try {
+      const src = business?.logo || data?.platform?.brandLogo || ''
+      if (src) localStorage.setItem('mkp-brand-logo', src)
+      else localStorage.removeItem('mkp-brand-logo')
+    } catch {
+      /* ignore */
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [business?.logo, data?.platform?.brandLogo])
 
   // 503: حجز بلوك الأرقام مرة واحدة عند فتح النظام (مش جوّه مسار البيعة)
   useEffect(() => {

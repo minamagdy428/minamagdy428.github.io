@@ -1,11 +1,20 @@
 'use client'
 import { useEffect, useState } from 'react'
 import QRCode from 'qrcode'
-import { useApp } from '@/state/store'
+import { AppProvider, useApp } from '@/state/store'
 import { useT } from '@/i18n/useT'
 import { Icon } from '@/components/icons'
 
+// 523: الصفحة دي بتحمّل الستور بنفسها (مش في الـlayout الجذري)
 export default function PrintQrPage() {
+  return (
+    <AppProvider>
+      <PrintQrPageInner />
+    </AppProvider>
+  )
+}
+
+function PrintQrPageInner() {
   const { tx } = useT()
   const { business, data, branch: currentBranch, ready } = useApp()
   const [rows, setRows] = useState<{ name: string; img: string }[]>([])

@@ -4,7 +4,7 @@
 // من أول رسمة على /login — والأرقام الحقيقية عند المراجع.
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { useApp } from '@/state/store'
+import { AppProvider, useApp } from '@/state/store'
 import { Icon } from '@/components/icons'
 import { LOCALES, localeMeta, translate } from '@/i18n'
 import { phrase } from '@/i18n/phrases'
@@ -15,6 +15,15 @@ import { setDateLocale } from '@/lib/utils'
 const SUPPORT_PHONE = '201211789332'
 
 export default function LoginWithStore() {
+  // 521: الستور بقى هنا مش في الـlayout الجذري — الشاشة دي بتحمّله بعد الرسم
+  return (
+    <AppProvider>
+      <LoginInner />
+    </AppProvider>
+  )
+}
+
+function LoginInner() {
 
   const { login, restoreFromCloud, loginWithPin, user, ready, data } = useApp()
   const router = useRouter()

@@ -15,6 +15,7 @@ import { applyPrintPrefs } from '@/lib/print'
 import { dailyBackup } from '@/lib/backup'
 import { clearUnsynced, getUnsynced, type UnsyncedItem } from '@/lib/unsynced'
 import { hasActiveSubscription, sellingBlocked, trialDaysLeftOf } from '@/lib/trial'
+import { AppProvider } from '@/state/store'
 
 type Section = 'pos' | 'acc' | 'online' | 'all'
 const SECTIONS: { key: Exclude<Section, 'all'>; label: string; icon: string; home: string; perm?: string }[] = [
@@ -52,7 +53,16 @@ const NAV: { href: string; label: string; key: string; icon: string; perm?: stri
   { href: '/about', label: 'حول النظام', key: 'nav.about', icon: 'box', sec: 'all' }
 ]
 
-export default function AppLayout({ children }: { children: React.ReactNode }) {
+// 521: الستور بيتحمّل هنا بس (مسارات التطبيق) — مش في الـlayout الجذري
+export default function AppLayout(props: { children: React.ReactNode }) {
+  return (
+    <AppProvider>
+      <AppShell {...props} />
+    </AppProvider>
+  )
+}
+
+function AppShell({ children }: { children: React.ReactNode }) {
   const { t , tx } = useT()
   const { booting, cloudEmpty, storageWarn, ready, user, business, branch, businesses, branches, switchBusiness, switchBranch, logout, can, online, pendingCount, cloud, alerts, flushOutbox, data, currentShift, setLocale, demoNotice, ackDemoNotice, changeOwnPassword, cloudSync } = useApp()
   const locale = user?.locale || business?.defaultLocale || 'ar'

@@ -1,13 +1,22 @@
 'use client'
 import { useMemo, useState } from 'react'
-import { useApp } from '@/state/store'
+import { AppProvider, useApp } from '@/state/store'
 import { availableSlots, dayHours, servicesDuration, servicesPrice, WEEK_DAYS } from '@/lib/booking'
 import { dateKey, fmtDate, money } from '@/lib/utils'
 import { Crown, Icon } from '@/components/icons'
 import type { Product } from '@/lib/types'
 import { useT } from '@/i18n/useT'
 
-export default function PublicBookingPage({ slug }: { slug: string }) {
+// 523: الصفحة دي بتحمّل الستور بنفسها (مش في الـlayout الجذري)
+export default function PublicBookingPage() {
+  return (
+    <AppProvider>
+      <PublicBookingPageInner />
+    </AppProvider>
+  )
+}
+
+function PublicBookingPageInner({ slug }: { slug: string }) {
   const { tx } = useT()
   const { data, ready, bookAppointment } = useApp()
   const business = data.businesses.find((b) => b.slug === slug)

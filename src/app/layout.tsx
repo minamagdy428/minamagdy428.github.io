@@ -1,6 +1,5 @@
 import type { Metadata, Viewport } from 'next'
 import './globals.css'
-import { AppProvider } from '@/state/store'
 import { PWARegister } from '@/components/PWARegister'
 import ChunkGuard from '@/components/ChunkGuard'
 
@@ -45,11 +44,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <link rel="preload" href="/fonts/cairo-arabic.woff2" as="font" type="font/woff2" crossOrigin="" />
       </head>
       <body>
-        <AppProvider>
-          <ChunkGuard />
-          {children}
-          <PWARegister />
-        </AppProvider>
+        {/* 521: الستور مش في الـlayout الجذري — كل مسار بيحمّل اللي محتاجه بس */}
+        <ChunkGuard />
+        {children}
+        <PWARegister />
       </body>
     </html>
   )

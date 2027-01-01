@@ -1,6 +1,6 @@
 'use client'
 import { useEffect, useMemo, useState } from 'react'
-import { useApp } from '@/state/store'
+import { AppProvider, useApp } from '@/state/store'
 import { availableAt, priceAt } from '@/lib/branch-price'
 import { CategoryBar } from '@/components/category-bar'
 import { subtreeIds } from '@/lib/categories'
@@ -9,7 +9,16 @@ import { Icon, Crown } from '@/components/icons'
 import type { CartLine, Product } from '@/lib/types'
 import { useT } from '@/i18n/useT'
 
-export default function PublicMenuPage({ slug }: { slug: string }) {
+// 523: الصفحة دي بتحمّل الستور بنفسها (مش في الـlayout الجذري)
+export default function PublicMenuPage() {
+  return (
+    <AppProvider>
+      <PublicMenuPageInner />
+    </AppProvider>
+  )
+}
+
+function PublicMenuPageInner({ slug }: { slug: string }) {
   const { tx } = useT()
   const { data, ready, checkout } = useApp()
   // the key in the link can be the menu slug or the account number: a business

@@ -1,4 +1,4 @@
-// 366: التجربة 14 يوم — مصدر واحد لحساب نهايتها، والبيع بيتقفل بعدها بس.
+// 366: التجربة 15 يوم — مصدر واحد لحساب نهايتها، والبيع بيتقفل بعدها بس.
 export type TrialLike = { trialEndsAt?: string; createdAt?: string }
 
 /** آخر لحظة في التجربة (ms). 0 يعني مفيش تجربة معروفة. */
@@ -10,7 +10,7 @@ export function trialEndOf(b?: TrialLike | null): number {
   }
   if (b.createdAt) {
     const t = new Date(b.createdAt).getTime()
-    if (!Number.isNaN(t)) return t + 14 * 86400000
+    if (!Number.isNaN(t)) return t + 15 * 86400000
   }
   return 0
 }

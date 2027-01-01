@@ -126,7 +126,7 @@ const NEED_LABEL: Record<string, string> = {
   const pendingPath = ['/pos', '/orders', '/online', '/reports', '/accounting', '/hr', '/sessions', '/tables'].some((p) =>
     pathname.startsWith(p)
   )
-  // 360: تجربة 14 يوم — البيع شغال لحد نهاية التجربة حتى لو التفعيل لسه معلّق.
+  // 360: تجربة 15 يوم — البيع شغال لحد نهاية التجربة حتى لو التفعيل لسه معلّق.
   // بعد كده بس الشاشات دي تتقفل، وبرسالة فيها مخرج («كمّل الاشتراك»).
   const trialDaysLeft = trialDaysLeftOf(business)
   const subscribed = hasActiveSubscription(business)
@@ -724,7 +724,7 @@ const NEED_LABEL: Record<string, string> = {
                   <>
                     <div className="text-[16px] font-black text-gold-300">{tx('تجربتك خلصت — كمّل الاشتراك عشان تكمّل بيع')}</div>
                     <p className="text-[12.5px] text-slate-400 mt-2">
-                      {tx('التجربة 14 يوم مجانًا وخلصت. بياناتك وفواتيرك محفوظة زي ما هي — التفعيل بيتم مع مالك المنصة، وبيعود كل حاجة تشتغل من أول دقيقة بعد التفعيل.')}
+                      {tx('التجربة 15 يوم مجانًا وخلصت. بياناتك وفواتيرك محفوظة زي ما هي — التفعيل بيتم مع مالك المنصة، وبيعود كل حاجة تشتغل من أول دقيقة بعد التفعيل.')}
                     </p>
                     <Link href="/dashboard" className="btn-gold mt-4 inline-flex">
                       {tx('رجوع للوحة التحكم')}

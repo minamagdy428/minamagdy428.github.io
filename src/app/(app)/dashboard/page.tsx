@@ -233,7 +233,7 @@ export default function Dashboard() {
           <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
             <Icon name="clock" size={15} className="text-gold-500" />
             <span className="font-bold">
-              {tx('إنت في تجربة 14 يوم والبيع شغال — التفعيل اليدوي بيتم من مالك المنصة للتمديد أو الترقية بس.')}
+              {tx('إنت في تجربة 15 يوم والبيع شغال — التفعيل اليدوي بيتم من مالك المنصة للتمديد أو الترقية بس.')}
             </span>
             <Link href="/settings" className="btn-dark ms-auto px-2 py-1 text-[11.5px]">
               {tx('افتح الإعدادات')}

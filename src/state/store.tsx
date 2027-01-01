@@ -2031,10 +2031,10 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       onlineOrdering: false,
       approval: 'pending',
       ownerId: uid('u'),
-      // 360: الحساب الجديد بيبيع من أول دقيقة — تجربة 14 يوم، والتفعيل اليدوي
+      // 360: الحساب الجديد بيبيع من أول دقيقة — تجربة 15 يوم، والتفعيل اليدوي
       // بقى للتمديد/الترقية مش شرط للبيع
       active: true,
-      trialEndsAt: new Date(Date.now() + 14 * 86400000).toISOString(),
+      trialEndsAt: new Date(Date.now() + 15 * 86400000).toISOString(),
       // 367: التجربة أسخى من الباقة المجانية — فرعين و3 مستخدمين
       maxBranches: 2,
       maxUsers: 3,

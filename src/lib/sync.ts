@@ -85,7 +85,7 @@ const envKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim()
  */
 const DEFAULT_CLOUD: CloudCfg = {
   url: 'https://zvtpnnigyqcruayeujuz.supabase.co',
-  key: 'sb_publishable_piKvLLlPb4munKKtGj5NXw_4x_1LEyz'
+  key: 'sb_publishable_F9SR8ccgR2Nh0UKBw2JlYQ_30yjii67'
 }
 
 function defaultCloud(): CloudCfg | null {

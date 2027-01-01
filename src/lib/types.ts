@@ -231,7 +231,7 @@ export interface ManualEntry {
   lines: ManualEntryLine[]
   createdBy?: string
   createdAt?: string
-  /** 360: نهاية تجربة 14 يوم — البيع شغال لحد التاريخ ده حتى قبل التفعيل */
+  /** 360: نهاية تجربة 15 يوم — البيع شغال لحد التاريخ ده حتى قبل التفعيل */
   trialEndsAt?: string
 }
 

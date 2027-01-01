@@ -64,7 +64,7 @@ export default function RegisterPage() {
       <main className="min-h-screen grid place-items-center p-4 bg-ink-950">
         <Card className="card-pad w-full max-w-[520px] text-center space-y-3">
           <div className="text-[34px]">✅</div>
-          <h1 className="text-[17px] font-black">{tx('حسابك جاهز — تجربة 14 يوم، ابدأ تبيع دلوقتي')}</h1>
+          <h1 className="text-[17px] font-black">{tx('حسابك جاهز — تجربة 15 يوم، ابدأ تبيع دلوقتي')}</h1>
           <p className="text-[12.5px] text-slate-400">
             {tx('الكاشير والطلبات والتقارير شغالين من أول دقيقة. حط منيوك وأسعارك وابدأ تبيع — التفعيل اليدوي بقى للتمديد والترقية بس.')}
           </p>

@@ -6,6 +6,7 @@ import { claimCoupon } from '@/lib/sync'
 import { useT } from '@/i18n/useT'
 import { salesMetrics, expectedCashOf } from '@/lib/metrics'
 import { availableAt, priceAt } from '@/lib/branch-price'
+import { inBranch } from '@/lib/sales-scope'
 import { CategoryBar } from '@/components/category-bar'
 import { subtreeIds } from '@/lib/categories'
 import { cartTotals, taxModeOf } from '@/lib/cart'
@@ -850,10 +851,11 @@ export default function POSPage() {
 
         <Card className="card-pad flex flex-wrap items-center gap-2">
           {(() => {
+            // 444: «آخر فاتورة» لازم تكون آخر فاتورة على **الفرع المختار** — ترتيب بالوقت مش بالرقم
             const last = data.sales
-              .filter((x) => x.businessId === business?.id && x.status === 'paid')
+              .filter((x) => x.businessId === business?.id && x.status === 'paid' && inBranch(branch?.id, x.branchId))
               .slice()
-              .sort((a, b) => b.number - a.number)[0]
+              .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0]
             if (!last) return null
             return (
               <button

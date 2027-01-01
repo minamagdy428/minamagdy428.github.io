@@ -18,6 +18,7 @@ import {
   salePaid
 } from '@/lib/pay'
 import type { PaymentAccount, PaymentTxn, PurchaseOrder, Sale } from '@/lib/types'
+import { NoAccess } from '@/components/NoAccess'
 
 type DocType = 'sale' | 'purchase' | 'saleReturn' | 'purchaseReturn' | 'refund' | 'exchange' | 'none'
 
@@ -288,7 +289,7 @@ export default function PayPage() {
 
   // الشاشة دي مش من صلاحيات المستخدم: الناف بار بيخفيها، والحارس ده بيمنع الوصول بالرابط
   if (!can('pos')) {
-    return <div className="rounded-xl border border-white/10 bg-white/5 p-4 text-[13px] text-slate-300">{tx('الشاشة دي مش من صلاحياتك — كلّم المدير')}</div>
+    return <NoAccess what={'الشاشة دي محتاجة صلاحية الكاشير.'} />
   }
   return (
     <div className="space-y-4">

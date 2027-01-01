@@ -11,6 +11,7 @@ import { Icon } from '@/components/icons'
 import { dateKey, money, uid } from '@/lib/utils'
 import { ACCOUNTS, accountName, balanceSheet, costCenters, incomeStatement, journal, taxReport, trialBalance } from '@/lib/accounting'
 import type { ManualEntry, PurchaseInvoice } from '@/lib/types'
+import { NoAccess } from '@/components/NoAccess'
 
 type Tab = 'journal' | 'ledger' | 'trial' | 'sheet' | 'pl' | 'tax' | 'centers' | 'manual' | 'purchases'
 
@@ -86,7 +87,7 @@ export default function AccountingPage() {
   if (!business) return null
   // من غير صلاحية التقارير: الشاشة مابتفتحش، والرسالة بتقول السبب
   if (!can('reports')) {
-    return <div className="rounded-xl border border-white/10 bg-white/5 p-4 text-[13px] text-slate-300">{tx('الشاشة دي مش من صلاحياتك — كلّم المدير')}</div>
+    return <NoAccess what={'المحاسبي محتاج صلاحية التقارير.'} />
   }
 
   const tabs: { k: Tab; label: string }[] = [

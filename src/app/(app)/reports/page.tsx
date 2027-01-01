@@ -10,6 +10,7 @@ import { profitOf, salesMetrics } from '@/lib/metrics'
 import { productQtyAt, qtyAt } from '@/lib/stock-scope'
 import { stockItemCost } from '@/lib/costing'
 import { csvDownload, dateKey, dateKeyIn, fmtDateShort, money, num, pct, sum } from '@/lib/utils'
+import { NoAccess } from '@/components/NoAccess'
 
 export default function ReportsPage() {
   const { tx } = useT()
@@ -271,7 +272,7 @@ export default function ReportsPage() {
 
   // الشاشة دي مش من صلاحيات المستخدم: الناف بار بيخفيها، والحارس ده بيمنع الوصول بالرابط
   if (!can('reports')) {
-    return <div className="rounded-xl border border-white/10 bg-white/5 p-4 text-[13px] text-slate-300">{tx('الشاشة دي مش من صلاحياتك — كلّم المدير')}</div>
+    return <NoAccess what={'التقارير محتاجة صلاحية التقارير.'} />
   }
   return (
     <div className="space-y-3 max-w-[1400px]">

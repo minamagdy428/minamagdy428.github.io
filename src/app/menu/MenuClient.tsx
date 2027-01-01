@@ -1,5 +1,5 @@
 'use client'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AppProvider, useApp } from '@/state/store'
 import { availableAt, priceAt } from '@/lib/branch-price'
 import { CategoryBar } from '@/components/category-bar'
@@ -31,27 +31,29 @@ function PublicMenuPageInner({ slug }: { slug: string }) {
   // فبنقرا المنيو المنشور من السحابة زي /site بالظبط. قبل كده كان بيدوّر محليًا
   // بس، فأي مطعم مش على الجهاز كان بيطلع «المنيو غير موجود».
   const [cloudView, setCloudView] = useState<{ business: unknown; products: unknown[]; categories: unknown[]; branches: unknown[] } | null>(null)
-  const [cloudTried, setCloudTried] = useState(false)
+  const cloudTried = useRef(false)
   const localBusiness = data.businesses.find(
     (b) => b.slug === key || String(b.accountNumber || '').toLowerCase() === lower || b.id === key
   )
   useEffect(() => {
-    if (!key || localBusiness || cloudTried) return
+    // 527.1: ممنوع `cloudTried` يبقى في الـdeps — تغييره كان بينضّف الـeffect
+    // فيلغي الطلب قبل ما النتيجة توصل (MK-9016 كانت تفضل «مفيش منيو»).
+    if (!key || localBusiness || cloudTried.current) return
+    cloudTried.current = true
     let alive = true
-    setCloudTried(true)
     ;(async () => {
       try {
         const cloud = await fetchPublicSite(key)
         if (alive && cloud.business) setCloudView(cloud as never)
       } catch {
-        /* offline: الرسالة تحت بتقول الحقيقة */
+        /* offline */
       }
     })()
     return () => {
       alive = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, localBusiness?.id, cloudTried])
+  }, [key, localBusiness?.id])
   const business = localBusiness || (cloudView?.business as typeof localBusiness)
   const view = cloudView
     ? ({ ...data, businesses: business ? [business] : [], products: cloudView.products, categories: cloudView.categories, branches: cloudView.branches } as typeof data)

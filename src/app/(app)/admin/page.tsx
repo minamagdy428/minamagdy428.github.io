@@ -1609,6 +1609,11 @@ export default function AdminPage() {
               className="btn-gold"
               onClick={async () => {
                 if (!userEdit) return
+                // مستخدم من غير فرع = حساب مابيدخلش. المنصة ماتسمحش بيه من الأصل.
+                if (!(userEdit.branchIds || []).length) {
+                  toast.push('اختار فرع واحد على الأقل — مفيش مستخدم من غير فرع', 'err')
+                  return
+                }
                 const patch: Partial<User> = {
                   name: userEdit.name,
                   email: userEdit.email,
@@ -1616,7 +1621,11 @@ export default function AdminPage() {
                   active: userEdit.active,
                   permissions: userEdit.permissions,
                   businessIds: userEdit.businessIds,
-                  branchIds: userEdit.branchIds
+                  branchIds: userEdit.branchIds,
+                  // الدور والصلاحيات من المنصة بيسريا على الفروع المختارة كلها:
+                  // بنمسح النطاقات القديمة والنظام بيشتقها من الجديد (وإلا التعديل
+                  // ده كان هيبان كأنه ماعملش حاجة لأن النطاقات هي المصدر)
+                  branchGrants: undefined
                 }
                 // إعادة التعيين بتحفظ هاش فورًا: النص الصريح مابيتخزنش ولا بيتزامن،
                 // والهاش هو اللي بيمشي على الأجهزة التانية

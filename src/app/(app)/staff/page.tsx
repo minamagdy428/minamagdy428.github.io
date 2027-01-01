@@ -1,7 +1,7 @@
 'use client'
 import { safeConfirm } from '@/lib/confirm'
 import { clearUnsyncedLabel, markUnsynced } from '@/lib/unsynced'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useApp } from '@/state/store'
 import { checkPassword, randomPassword } from '@/lib/password'
 import { descendants, wouldCycle } from '@/lib/chain'
@@ -13,6 +13,7 @@ import { PERMISSIONS } from '@/lib/types'
 import type { BranchGrant, Permission, Role, Terminal, TerminalKind, User } from '@/lib/types'
 import { csvDownload, dateKey, dateKeyIn, fmtDateTime, money, uid } from '@/lib/utils'
 import { printReport } from '@/lib/print'
+import { deviceId } from '@/lib/sync'
 
 export default function StaffPage() {
   const { tx } = useT()
@@ -174,6 +175,23 @@ export default function StaffPage() {
   }
 
   /* ---------- أجهزة الفرع: مين داخل عليه، آخر نشاط، وفصل فوري ---------- */
+  /** هوية المتصفح الحالي — بتتقرأ بعد أول رسم عشان مفيش فرق بين السيرفر والمتصفح */
+  const [myDevice, setMyDevice] = useState('')
+  useEffect(() => setMyDevice(deviceId()), [])
+  const bindTerminal = (branchId: string, t: Terminal) => {
+    const me = myDevice || deviceId()
+    if (!me) return
+    const now = new Date().toISOString()
+    // جهاز واحد لكل متصفح: بنشيل الربط من أي جهاز تاني على نفس الفرع
+    writeTerminals(
+      branchId,
+      terminalsOf(branchId).map((x) =>
+        x.id === t.id ? { ...x, deviceId: me, lastSeenAt: now } : x.deviceId === me ? { ...x, deviceId: undefined } : x
+      )
+    )
+    setMyDevice(me)
+    toast.push(tx('الجهاز ده اتربط — الدخول من المتصفح ده هيتسجل على الجهاز'))
+  }
   const [dev, setDev] = useState<{ branchId: string; name: string; kind: TerminalKind; userId?: string }>(() => ({
     branchId: branches[0]?.id || '',
     name: '',
@@ -401,11 +419,18 @@ export default function StaffPage() {
                             <Badge tone={t.revokedAt ? 'coral' : 'mint'}>{tx(t.revokedAt ? 'مفصول' : 'شغال')}</Badge>
                           </td>
                           <td className="p-2">
-                            {t.revokedAt ? (
-                              <button className="chip" onClick={() => restoreTerminal(t.branchId, t)}>{tx('رجّعه')}</button>
-                            ) : (
-                              <button className="chip" onClick={() => void revokeTerminal(t.branchId, t)}>{tx('افصل')}</button>
-                            )}
+                            <div className="flex items-center gap-1">
+                              {t.deviceId && myDevice && t.deviceId === myDevice ? (
+                                <Badge tone="sky">{tx('الجهاز ده')}</Badge>
+                              ) : (
+                                <button className="chip" onClick={() => bindTerminal(t.branchId, t)}>{tx('اربط الجهاز ده')}</button>
+                              )}
+                              {t.revokedAt ? (
+                                <button className="chip" onClick={() => restoreTerminal(t.branchId, t)}>{tx('رجّعه')}</button>
+                              ) : (
+                                <button className="chip" onClick={() => void revokeTerminal(t.branchId, t)}>{tx('افصل')}</button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       )

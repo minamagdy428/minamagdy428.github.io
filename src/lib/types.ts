@@ -24,6 +24,8 @@ export interface Terminal {
   id: ID
   name: string
   kind: TerminalKind
+  /** هوية المتصفح اللي اتربط بالجهاز ده — بتتحدد من زرار «اربط الجهاز ده» */
+  deviceId?: string
   /** المستخدم المسجّل على الجهاز دلوقتي */
   userId?: ID
   signedInAt?: string

@@ -11,6 +11,13 @@
 import { NO_COMPARE_FIELD, firstDiff, sameValue, stableStr } from '@/lib/stable'
 import type { AuditRow, Tables } from './types'
 import { ENTITY_PERM } from './entity-perms'
+import { keepRow } from './access'
+
+/**
+ * نطاق فروع الجهاز: قائمة IDs أو 'all'. undefined = مفيش فلترة (سلوك ما قبل النطاقات).
+ * الفلترة بتتم على **الصفوف اللي بتنزل** وعلى **الصفوف اللي بتطلع** كمان.
+ */
+export type BranchScope = string[] | 'all' | undefined
 
 const CFG_KEY = 'mkp-cloud-cfg'
 const SESSION_KEY = 'mkp-cloud-session'
@@ -700,7 +707,8 @@ export async function pushChanges(
   data: Tables,
   businessId: string,
   cloudKey: string,
-  canWrite?: (perm: string) => boolean
+  canWrite?: (perm: string) => boolean,
+  scope: BranchScope = undefined
 ): Promise<PushResult> {
   if (isDeletedAccount(cloudKey)) throw new Error('account-deleted')
   const s = getSession()
@@ -736,6 +744,8 @@ export async function pushChanges(
           continue
         }
       }
+      // نطاق الفرع: الجهاز مايرفعش صف لفرع مش في نطاقه
+      if (scope && scope !== 'all' && !keepRow(scope, row as { branchId?: string })) continue
       const raw = sanitizeForPush(syncableRow(entity, row as Record<string, unknown>))
       // 390: ادمج حقل بحقل مع آخر نسخة من السيرفر قبل الرفع
       const payload = mergeByField(raw, readRemote()[entity]?.[id])
@@ -952,6 +962,8 @@ export type PullResult = {
   cursor?: number
   /** 485: صفوف محلية محفوظة لأنها مش على السيرفر */
   keptLocal?: { entity: string; id: string }[]
+  /** صفوف فرعها برّه نطاق الجهاز — ماتنزّلتش وماتمسحتش */
+  outOfScope?: number
 }
 
 /**
@@ -1288,12 +1300,14 @@ function applyRows(
   snap: Record<string, Record<string, string>>,
   me: string,
   businessId = '',
-  foreign: { entity: string; id: string; businessId: string }[] = []
-): { applied: number; removed: number; maxSeen: string; maxRev: number } {
+  foreign: { entity: string; id: string; businessId: string }[] = [],
+  scope: BranchScope = undefined
+): { applied: number; removed: number; maxSeen: string; maxRev: number; outOfScope: number } {
   let applied = 0
   let removed = 0
   let maxSeen = ''
   let maxRev = 0
+  let outOfScope = 0
   for (const r of rows) {
     if (r.updated_at && r.updated_at > maxSeen) maxSeen = r.updated_at
     if (typeof r.rev === 'number' && r.rev > maxRev) maxRev = r.rev
@@ -1306,6 +1320,12 @@ function applyRows(
         foreign.push({ entity: r.entity, id: r.row_id, businessId: rowBiz })
         continue
       }
+    }
+    // نطاق الفرع: صف بفرع برّه نطاق الجهاز ماينزلش. الصف من غير فرع (منتج/عميل/
+    // إعدادات/تصنيف) مشترك وبيعمل مع كل الفروع، فبينزل عادي.
+    if (scope && scope !== 'all' && !keepRow(scope, r.payload as { branchId?: string } | null)) {
+      outOfScope += 1
+      continue
     }
     // 372: النسخة هي الحكم مش الفاعل. قبل كده أي صف كتبه نفس الجهاز كان بيتخطى
     // للأبد، فتغيير من لوحة المنصة أو جهاز تاني أو الداتابيز ماكانش بيوصل.
@@ -1452,7 +1472,7 @@ function applyRows(
     if (r.updated_at) snap[atBucket] = { ...(snap[atBucket] || {}), [r.row_id]: r.updated_at }
     applied += 1
   }
-  return { applied, removed, maxSeen, maxRev }
+  return { applied, removed, maxSeen, maxRev, outOfScope }
 }
 
 /**
@@ -1464,7 +1484,12 @@ function applyRows(
 const MONEY_ENTITIES = ['sales', 'shifts', 'paymentTxns', 'paymentAccounts'] as const
 
 /** Pulls other devices' changes since the last pull and merges them into `data`. */
-export async function pullChanges(data: Tables, businessId: string, cloudKey: string): Promise<PullResult> {
+export async function pullChanges(
+  data: Tables,
+  businessId: string,
+  cloudKey: string,
+  scope: BranchScope = undefined
+): Promise<PullResult> {
   const st = getState()
   const key = encodeURIComponent(cloudKey)
   const sameAccount = st.cloudKey === cloudKey
@@ -1483,6 +1508,8 @@ export async function pullChanges(data: Tables, businessId: string, cloudKey: st
   let applied = 0
   let removed = 0
   let maxSeen = ''
+  /** صفوف فرعها برّه نطاق الجهاز — ماتنزّلتش (واللي عندنا محليًا بيفضل زي ما هو) */
+  let outOfScope = 0
   const foreignRows: { entity: string; id: string; businessId: string }[] = []
   const serverDeleted = new Set<string>()
 
@@ -1500,8 +1527,9 @@ export async function pullChanges(data: Tables, businessId: string, cloudKey: st
     if (!rows.length) break
     // 410: السجل يفضل على السيرفر — مابنزّلوش للجهاز
     for (const x of rows) if (x.deleted) serverDeleted.add(`${x.entity}:${x.row_id}`)
-    const r = applyRows(rows.filter((x) => x.entity !== 'auditLog'), next, snap, me, businessId, foreignRows)
+    const r = applyRows(rows.filter((x) => x.entity !== 'auditLog'), next, snap, me, businessId, foreignRows, scope)
     applied += r.applied
+    outOfScope += r.outOfScope || 0
     removed += r.removed
     if (r.maxSeen > maxSeen) maxSeen = r.maxSeen
     if (r.maxRev > maxRev) maxRev = r.maxRev
@@ -1523,8 +1551,9 @@ export async function pullChanges(data: Tables, businessId: string, cloudKey: st
         `sync_rows?cloud_key=eq.${key}&entity=in.(${MONEY_ENTITIES.join(',')})&order=updated_at.asc&limit=1000&offset=${page * 1000}`
       )
       if (!money.length) break
-      const r = applyRows(money, next, snap, me, businessId, foreignRows)
+      const r = applyRows(money, next, snap, me, businessId, foreignRows, scope)
       applied += r.applied
+      outOfScope += r.outOfScope || 0
       removed += r.removed
       if (r.maxRev > maxRev) maxRev = r.maxRev
       if (money.length < 1000) break
@@ -1568,7 +1597,7 @@ export async function pullChanges(data: Tables, businessId: string, cloudKey: st
     cloudKey
   })
   // 473.2: المؤشر بيتكتب **بعد** ما الصفوف تتحفظ محليًا — `commitPullCursor`.
-  return { applied, removed, tables: applied || removed || keptLocal.length ? next : null, cursor: maxRev || sinceRev, keptLocal }
+  return { applied, removed, tables: applied || removed || keptLocal.length ? next : null, cursor: maxRev || sinceRev, keptLocal, outOfScope }
 }
 
 /**
@@ -1650,7 +1679,8 @@ export function commitPullCursor(rev: number) {
  */
 export async function bootstrapPull(
   data: Tables,
-  cloudKey: string
+  cloudKey: string,
+  scope: BranchScope = undefined
 ): Promise<{ applied: number; removed: number; rows: number; existing: number; rejected: number; tables: Tables | null; cursor: number }> {
   const key = encodeURIComponent(cloudKey)
   const me = deviceId()
@@ -1693,6 +1723,11 @@ export async function bootstrapPull(
     const set = have[entity]
     if (!set) continue
     if (set.has(r.row_id)) continue // موجود عندنا: الزر مابيلمسش الموجود
+    // نطاق الفرع: صف فرع تاني ماينزلش على الجهاز ده
+    if (scope && scope !== 'all' && !keepRow(scope, r.payload as { branchId?: string } | null)) {
+      rejected += 1
+      continue
+    }
     if (r.deleted || !r.payload) {
       rejected += 1
       // 517: السطر بيقول الحقيقة — دول صفوف **محذوفة/فاضية على السيرفر**، وباسمها
@@ -1827,6 +1862,8 @@ const LAST_RESULT_KEY = 'mkp-last-sync-result'
 
 export type LastSyncResult = {
   at: string
+  /** 528: صفوف مش من فرع الجهاز اتخطت */
+  outOfScope?: number
   kind: 'pull' | 'push'
   ok: boolean
   rows?: number
@@ -1836,6 +1873,8 @@ export type LastSyncResult = {
   keptLocal?: { entity: string; id: string }[]
   foreign?: { entity: string; id: string; businessId: string }[]
   quarantined?: { entity: string; row_id: string }[]
+  /** صفوف فرعها برّه نطاق الجهاز — اتخطت */
+  outOfScope?: number
   pushed?: number
   error?: string
 }
@@ -1914,7 +1953,8 @@ export async function syncNow(
   data: Tables,
   businessId: string,
   cloudKey: string,
-  canWrite?: (perm: string) => boolean
+  canWrite?: (perm: string) => boolean,
+  scope: BranchScope = undefined
 ): Promise<{
   pushed: number
   deleted: number
@@ -1930,6 +1970,8 @@ export async function syncNow(
   foreign: { entity: string; id: string; businessId: string }[]
   /** 485: صفوف محلية مش على السيرفر — اتحفظت مش اتمسحت */
   keptLocal: { entity: string; id: string }[]
+  /** صفوف فرعها برّه نطاق الجهاز — اتخطت */
+  outOfScope?: number
 }> {
   // 516: نصلّح أي طابع اتسرّب جوه البيانات **قبل** أي رفع، وإلا صف واحد يحبس الكل
   const repairedRes = repairStampLeaks(data)
@@ -1951,19 +1993,19 @@ export async function syncNow(
   // قبل كده كنا بندمج مع نسخة محفوظة عند الجهاز، فجهاز ماسحبش كان بيعيد نشر
   // قيم قديمة (ويرجّع حقل اتمسح) لأن الطوابع على النسختين القديمتين متساوية.
   // التعديل المحلي اللي لسه ما اترفع محمي بـ`mkp-local-edits` + `__mt`، فمش بيتغطى.
-  const q = await pullChanges(data, businessId, cloudKey)
+  const q = await pullChanges(data, businessId, cloudKey, scope)
   // 410: سحب ناقص = **ممنوع رفع**. جهاز بنسخة ناقصة ممكن يمسح بيانات السيرفر.
   if (q.incomplete) throw Object.assign(new Error('pull-incomplete'), { status: 0, code: 'pull-incomplete' })
   // 496: الترقيم **قبل** الرفع — الدمج ثم إعادة الترقيم ثم الرفع ثم سحب تأكيدي
   const deduped = dedupeSaleNumbers(q.tables || data)
   const merged = deduped.tables
-  const p = await pushChanges(merged, businessId, cloudKey, canWrite)
+  const p = await pushChanges(merged, businessId, cloudKey, canWrite, scope)
   // 481: جهاز رفع تغييراته لازم يشوف تغييرات الأجهزة التانية في **نفس** الجلسة —
   // قبل كده كان بيفضل شايف أسعار/مخزون/ورديات قديمة لحد الدورة الجاية.
   let after: PullResult | null = null
   if (p.pushed > 0) {
     try {
-      after = await pullChanges(merged, businessId, cloudKey)
+      after = await pullChanges(merged, businessId, cloudKey, scope)
     } catch {
       after = null
     }
@@ -1982,6 +2024,7 @@ export async function syncNow(
     quarantined: p.quarantined || [],
     foreign: p.foreign || [],
     keptLocal: [...(q.keptLocal || []), ...(after?.keptLocal || [])],
+    outOfScope: (q.outOfScope || 0) + (after?.outOfScope || 0),
     repaired: fixed
   }
 }

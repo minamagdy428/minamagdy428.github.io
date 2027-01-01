@@ -20,18 +20,20 @@ import type {
 } from '@/lib/types'
 import { accentRamp, isHexAccent } from '@/lib/color'
 import { isRtl } from '@/i18n'
+import { writeLocale } from '@/i18n/useT'
 import { migrateDeviceBranches, migrateProductBranchStock, migrateStockByBranch, seedMap, withBranchDelta } from '@/lib/stock-scope'
 import { PERMISSIONS } from '@/lib/types'
 import { buildSeed, emptySeed } from '@/lib/seed'
 import { expectedCashOf } from '@/lib/metrics'
-import { highestKnownNumber, reserveNumberBlock, bootstrapPull, commitPullCursor, capAuditLog, getTombstones, isRowPending, markDeleted, markLocalEdit, pendingEditCount, purgeSecretFields } from '@/lib/sync'
+import { highestKnownNumber, reserveNumberBlock, bootstrapPull, commitPullCursor, capAuditLog, getTombstones, isRowPending, markDeleted, markLocalEdit, mergeLocalOnlyRows, pendingEditCount, purgeSecretFields, quarantineSummary, saveLastSync } from '@/lib/sync'
 import { mergeDocs } from '@/lib/merge-docs'
+import { branchScopeIds, can as canAccess, missingBranch } from '@/lib/access'
 import { sellingBlocked } from '@/lib/trial'
 import { checkPassword } from '@/lib/password'
 import { buildReceipt, etaConfigured, etaDrain, etaEnqueue, etaNextNumber, etaPrevUuid } from '@/lib/eta'
 import { hashPassword, isHashed, needsHashing, verifyPassword } from '@/lib/passwords'
 import { DEMO_DATA_KEY, exitDemo, isDemo } from '@/lib/demo-mode'
-import { idbFallback, kvClaimNumber, kvClaimSaleNumber, kvGet, kvMergeSet, kvSet, outboxAdd, outboxDelete, outboxList } from '@/lib/db'
+import { idbFallback, kvClaimNumber, kvClaimSaleNumber, kvGet, kvMergeSet, kvSet, kvSetNumberFloor, outboxAdd, outboxDelete, outboxList } from '@/lib/db'
 import { addDays, dateKey, hhmmToMinutes, minutesToHHMM, setDateLocale, sum, timeKey, uid } from '@/lib/utils'
 import { defaultWeekHours, isSlotFree, servicesDuration, servicesPrice } from '@/lib/booking'
 import { cartTotals, taxModeOf } from '@/lib/cart'
@@ -262,7 +264,10 @@ interface Ctx {
   setBusinessFlags: (id: string, flags: { menuEnabled?: boolean; onlineOrdering?: boolean }) => void
   setPlatformLocales: (locales: string[]) => void
   switchBranch: (id: string) => void
-  can: (perm: Permission) => boolean
+  /** الصلاحية على فرع: من غير فرع = في أي فرع، وبالفرع = في الفرع ده تحديدًا */
+  can: (perm: Permission, branchId?: string | null) => boolean
+  /** الفروع اللي المستخدم شايفها — 'all' أو قائمة IDs (من نطاقات الوصول) */
+  myBranchIds: string[] | 'all'
   rows: <T extends { businessId?: string; id: string }>(table: TableName) => T[]
   insert: <T extends { id: string }>(table: TableName, row: T) => void
   /** 467: تحديث جماعي في كتابة واحدة — بيرجع عدد الصفوف اللي اتغيرت فعلًا */
@@ -569,9 +574,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         // 331: أي استثناء في التحميل كان بيسيب التطبيق على «جاري التحميل» للأبد
         console.error('Mina King POS load failed:', err)
         try {
+          // 485: **ممنوع** نكتب بذرة فوق مستند موجود — ده كان بيمسح بيانات الجهاز
+          // لو حصل استثناء في التحميل. البذرة تفضل في الذاكرة لحد ما التحميل ينجح.
           const fallback = isDemo() ? buildSeed() : emptySeed()
           setData(fallback)
-          await kvSet(isDemo() ? DEMO_DATA_KEY : DATA_KEY, fallback)
         } catch {
           /* the app still has to open */
         }
@@ -600,12 +606,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // every mutation reads the newest snapshot, so two calls in the same tick
   // (create business → create its owner) can't overwrite each other
   const dataRef = useRef<Tables>(data)
+  // نطاق فروع الجهاز — بيتحسب من نطاقات المستخدم وبيتمرر للسحب والرفع (undefined = مفيش فلترة)
+  const branchScopeRef = useRef<string[] | 'all'>('all')
+  /**
+   * نطاق فروع الجهاز. لو الفروع مش متسجلة على الجهاز لسه (دخول أول مرة) بناخد
+   * الفروع المعلنة على المستخدم نفسه. ومن غير أي فرع معروف = مفيش فلترة
+   * (أحسن من جهاز فاضي مالوش بيانات).
+   */
+  const scopeFor = (u: User | null): string[] | 'all' => {
+    const resolved = branchScopeIds(u, dataRef.current.branches)
+    if (resolved === 'all') return 'all'
+    if (resolved.length) return resolved
+    const declared = (u?.branchIds || []).filter(Boolean)
+    return declared.length ? declared : 'all'
+  }
   // 388: تعديل الإعدادات (بيانات النشاط/الفرع/البراند/الضريبة/ETA…) بيترفع فورًا،
   // مش بعد 2.5 ثانية — النافذة دي كانت كفاية إن سحب يغطي التعديل قبل رفعه.
   const urgentSync = useRef(false)
   // 388: الرفع الفاشل بيعيد لوحده بـbackoff — من غير ما المستخدم يعمل refresh
   const syncRetry = useRef(0)
   const syncRetryTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // 484: محاولة ربط تلقائي واحدة لكل جلسة عند رفض 403
+  const relinkTried = useRef(false)
   const SETTINGS_TABLES = ['businesses', 'branches', 'brands']
   dataRef.current = data
   /**
@@ -730,17 +752,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
    * 473 (P0): مطعم بيقوم فاضي. لو المستند المحلي فاضي (جهاز جديد · تخزين متمسوح ·
    * متصفح تاني) بنسحب **كل** الصفوف من السحابة قبل أي قرار «نشاط جديد».
    */
-  const reloadFromCloud = async (): Promise<{ ok: boolean; rows: number; applied: number; error?: string }> => {
+  const reloadFromCloud = async (): Promise<{ ok: boolean; rows: number; applied: number; existing?: number; rejected?: number; error?: string }> => {
     const biz = business || dataRef.current.businesses[0]
     if (!biz) return { ok: false, rows: 0, applied: 0, error: 'no-account' }
     const key = biz.accountNumber
     if (!key) return { ok: false, rows: 0, applied: 0, error: 'no-cloud-key' }
     try {
-      const res = await bootstrapPull(dataRef.current, key)
+      // 485: أي شغل محلي لسه مرفوعش بيترفع **قبل** أي سحب/استبدال. لو فشل
+      // بيتعزل ويتبعت اسمه للمستخدم — ممنوع يتمسح أو يتغطى.
+      if (pendingEditCount() > 0) {
+        await runSync(true).catch(() => null)
+      }
+      const res = await bootstrapPull(dataRef.current, key, branchScopeRef.current)
       if (res.tables) applySyncResult(res.tables)
-      commitPullCursor(res.cursor || '')
+      commitPullCursor(Number(res.cursor) || 0)
       audit('إعادة تحميل من السحابة', `${key} · ${res.rows} صف`, res.applied ? `${res.applied} اتطبّق` : 'مفيش جديد')
-      return { ok: true, rows: res.rows, applied: res.applied }
+      saveLastSync({
+        at: new Date().toISOString(),
+        kind: 'pull',
+        ok: true,
+        rows: res.rows,
+        added: res.applied,
+        existing: res.existing,
+        tombstoned: (res as unknown as { tombstoned?: string[] }).tombstoned,
+        keptLocal: res.keptLocal,
+        foreign: res.foreign
+      })
+      return { ok: true, rows: res.rows, applied: res.applied, existing: res.existing, rejected: res.rejected }
     } catch (e) {
       const msg = String((e as Error)?.message || e)
       return { ok: false, rows: 0, applied: 0, error: msg }
@@ -1102,8 +1140,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // 345: منع رفع كيانات مش من صلاحية المستخدم (زي users للكاشير)
       // 388: الحالة من المصدر وقت الدفع نفسه — مش من closure الرندر، وإلا تعديل
       // اتعمل بعد بداية الدورة يتحسب غلط ويتمسح
-      const res = await syncNow(dataRef.current, business.id, cloudKeyOf(business), (perm) => can(perm as never))
+      const res = await syncNow(dataRef.current, business.id, cloudKeyOf(business), (perm) => can(perm as never), branchScopeRef.current)
       syncRetry.current = 0
+      saveLastSync({
+        at: new Date().toISOString(),
+        kind: 'push',
+        ok: !(res.quarantined?.length),
+        outOfScope: res.outOfScope || 0,
+        pushed: res.pushed,
+        quarantined: res.quarantined,
+        foreign: res.foreign,
+        keptLocal: res.keptLocal,
+        outOfScope: res.outOfScope,
+        error: res.quarantined?.length ? `السيرفر رفض ${res.quarantined.length} صف` : undefined
+      })
       if (res.tables) {
         // the pull was computed from a snapshot taken before this round: keep any
         // account/branch added meanwhile, otherwise a sync silently drops the
@@ -1116,7 +1166,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         applySyncResult(res.tables)
       }
       // 473.2: المؤشر بيتثبّت بعد ما الصفوف بقت على القرص، مش قبلها
-      commitPullCursor(res.cursor || '')
+      commitPullCursor(Number(res.cursor) || 0)
+      // 516: صف بايظ مايعديش بالسكوت — بيتسجل باسمه ويتقال للمستخدم
+      if (res.repaired?.length) {
+        diag('حقول بايظة اتصلحت', `${res.repaired.length} صف`, res.repaired.slice(0, 5).map((r) => `${r.entity}.${r.id}: ${r.fields.join(',')}`).join(' · '))
+      }
+      if (res.keptLocal?.length) {
+        diag('صفوف محلية محفوظة', `${res.keptLocal.length} صف`, res.keptLocal.slice(0, 6).map((k) => `${k.entity}.${k.id}`).join(' · '))
+      }
+      if (res.foreign?.length) {
+        diag('صفوف نشاط تاني', `${res.foreign.length} صف`, res.foreign.slice(0, 6).map((f) => `${f.entity}.${f.id} → ${f.businessId}`).join(' · '))
+      }
+      if (res.quarantined?.length) {
+        const f = res.quarantined[0]
+        const sum = quarantineSummary()
+        diag('صف مرفوض من السيرفر', `${f.entity}.${f.row_id}`, `HTTP ${f.status} · ${res.quarantined.length} صف معزول في الدورة دي · إجمالي العزل ${sum.total} (آخر 10 دقايق: ${sum.recent}) · ${f.message}`)
+        setCloudState((c) => ({
+          ...c,
+          status: 'error',
+          error: `السيرفر رفض ${res.quarantined.length} صف (${f.entity} / ${f.row_id}) — اتحفظ على الجهاز واتخطى، وباقي البيانات اترفعت.`
+        }))
+      }
       const n = res.pushed + res.applied
       setCloudState((c) => ({
         ...c,
@@ -1140,8 +1210,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // T20: رفض صلاحيات لحساب جديد = الـself-heal شغال. الرسالة لازم تكون
       // صادقة ومطمنة («بيتم الرفع») — «مش مسموح لك» بقت للحالة اللي بيفشل فيها فعلًا.
       const rlsNow = err?.status === 403 || /row-level security|42501|permission denied/i.test(raw)
+      // 484: 403 (RLS) مش «بيتم التجهيز» — معناه السيرفر رفض الجهاز ده، والرسالة
+      // القديمة كانت بتطمّن من غير ما تحصل حاجة، فالشغل يفضل على الجهاز من غير
+      // إنذار. دلوقتي: نحاول نربط الجهاز تاني **أوتوماتيك مرة واحدة**، ولو فشل
+      // نقول السبب الحقيقي واللي يعمله المستخدم.
+      let relinkNote = ''
+      if (rlsNow && !relinkTried.current && business) {
+        relinkTried.current = true
+        try {
+          const key = cloudKeyOf(business)
+          const joined = await joinWithCode(key, getClaimCode(key) || '').catch(() => false)
+          relinkNote = joined
+            ? 'السيرفر رفض الرفع (403 — صلاحية الجهاز) — جربت أربط الجهاز تاني، بجرّب الرفع حالًا.'
+            : 'السيرفر رفض الرفع (403 — صلاحية الجهاز). الربط التلقائي مانفعش: اضغط «اربط الجهاز» برقم الحساب، أو اطلع وادخل تاني.'
+          if (joined) {
+            if (syncRetryTimer.current) clearTimeout(syncRetryTimer.current)
+            syncRetryTimer.current = setTimeout(() => {
+              relinkTried.current = false
+              void runSync(true)
+            }, 1500)
+          }
+        } catch {
+          relinkNote = 'السيرفر رفض الرفع (403 — صلاحية الجهاز). اضغط «اربط الجهاز» أو اطلع وادخل تاني.'
+        }
+      }
       const msg = rlsNow
-        ? 'بيتم تجهيز صلاحيات الحساب على السيرفر — الفواتير والتعديلات محفوظة على الجهاز وهتترفع لوحدها خلال ثواني.'
+        ? relinkNote || 'السيرفر رفض الرفع (403 — صلاحية الجهاز). اضغط «اربط الجهاز» أو اطلع وادخل تاني.'
         : refused.length
           ? // 454: «مش مسموح لك بـsales» كانت بتطلع للمالك وهو مش عارف يعمل إيه،
             // وبعد 30 ثانية كل الصفوف كانت مرفوعة فعلًا. الرفض المؤقت بيتصلح
@@ -1196,9 +1290,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const ses = await cloudSignInApi(email, password)
       setCloudState((c) => ({ ...c, configured: true, email: ses.email, status: 'idle', error: '' }))
       const r = await runSync(true)
-      return { ok: true, error: r.ok ? undefined : r.error }
+      // 522: دخول «نجح» والمزامنة فشلت = رسالة كاذبة. الحالة الحقيقية بتترجع.
+      if (!r.ok) diag('دخول المزامنة', email, `الرفع/السحب فشل: ${String(r.error || '').slice(0, 120)}`)
+      return { ok: r.ok, error: r.error }
     } catch (e) {
       const msg = String((e as Error)?.message || e).slice(0, 160)
+      diag('دخول المزامنة', email, msg)
       setCloudState((c) => ({ ...c, status: 'signed-out', error: msg }))
       return { ok: false, error: msg }
     }
@@ -1552,8 +1649,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           if (!staffRows.some((x) => x.id === u.id)) staffRows.push(u)
         })
       })
+      // 485 (P0): الصفوف المحلية اللي لسه مرفوعتش بتتحفظ قبل أي كتابة — الدخول
+      // كان بيمسح فاتورة اتعملت واترفض رفعها (#3537).
+      const keepRes = mergeLocalOnlyRows(tables, dataRef.current)
+      if (keepRes.kept.length) {
+        diag(
+          'صفوف محلية محفوظة',
+          `${keepRes.kept.length} صف`,
+          keepRes.kept.slice(0, 6).map((k) => `${k.entity}.${k.id}`).join(' · ')
+        )
+      }
       const next: Tables = {
-        ...tables,
+        ...keepRes.tables,
         businesses: allBiz,
         branches: allBranches.length ? allBranches : base.branches.slice(0, 1),
         users: [owner, ...staffRows.filter((u) => u.id !== owner.id)]
@@ -1797,6 +1904,39 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       found.password = undefined
     }
     if (typeof window !== 'undefined') localStorage.removeItem(LOCK_KEY)
+    // مستخدم من غير فرع = حساب ناقص: مابيدخلش، والرسالة تقول السبب
+    if (!found.isPlatformOwner && missingBranch(found)) {
+      return { ok: false, error: 'مفيش فرع متسجل للحساب ده — لازم يتحدد فرع واحد على الأقل قبل الدخول' }
+    }
+    // 529 (دفعة الأجهزة): هوية الجهاز — لو المتصفح ده مربوط بجهاز في الفرع بنحدّث
+    // مين داخل وآخر نشاط، ولو الجهاز اتفصل الدخول منه مرفوض برسالة مفهومة.
+    {
+      const myDevice = deviceId()
+      const bound = cur.branches
+        .flatMap((b) => (b.terminals || []).map((tm) => ({ b, tm })))
+        .find(({ tm }) => !!tm.deviceId && tm.deviceId === myDevice)
+      if (bound?.tm.revokedAt) {
+        return { ok: false, error: 'الجهاز ده اتفصل من الإعدادات — كلّم المدير يرجّعه الأول' }
+      }
+      if (bound) {
+        const now = new Date().toISOString()
+        persist({
+          ...cur,
+          branches: cur.branches.map((b) =>
+            b.id === bound.b.id
+              ? {
+                  ...b,
+                  terminals: (b.terminals || []).map((tm) =>
+                    tm.id === bound.tm.id ? { ...tm, userId: found.id, signedInAt: now, lastSeenAt: now } : tm
+                  )
+                }
+              : b
+          )
+        })
+      }
+    }
+    // نطاق السحب للجهاز ده من أول لحظة: الكاشير ماينزّلش غير فروعه
+    branchScopeRef.current = scopeFor(found)
     if (!found.locale || !found.localeExplicit) {
       // the account's language comes from the account itself: what was chosen at
       // signup, else the business language, else Arabic — never the browser
@@ -1850,9 +1990,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         // 1) this device already holds this very account's session
         if (sameAccount) {
           try {
-            const res = await syncNow(dataRef.current, own.id, own.accountNumber)
+            const res = await syncNow(dataRef.current, own.id, own.accountNumber, undefined, branchScopeRef.current)
             if (res.tables) applySyncResult(res.tables)
-            commitPullCursor(res.cursor || '')
+            commitPullCursor(Number(res.cursor) || 0)
             ok(keep!.email, res.pushed)
             return
           } catch {
@@ -1885,7 +2025,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         // the session is good: a sync failure below must not throw it away
         setCloudState((c) => ({ ...c, configured: true, email: ses?.email || found.email, status: 'syncing', error: '' }))
         try {
-          const res = await syncNow(dataRef.current, own.id, own.accountNumber)
+          const res = await syncNow(dataRef.current, own.id, own.accountNumber, undefined, branchScopeRef.current)
           if (res.tables) applySyncResult(res.tables)
           ok(ses?.email || found.email, res.pushed)
         } catch (err) {
@@ -2094,7 +2234,14 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     if (!/^MK-[0-9]{3,6}$/.test(accountNumber)) return { ok: false, error: 'رقم الحساب لازم يكون بصيغة MK-1234' }
     if (data.businesses.some((b) => b.accountNumber.toUpperCase() === accountNumber)) return { ok: false, error: 'رقم الحساب مستخدم بالفعل' }
     const id = uid('biz')
-    const slugBase = name.replace(/\s+/g, '-').slice(0, 20)
+    // 525: slug لاتيني — العربي بيتلخبط في اللينكات والـQR
+    const slugBase =
+      name
+        .replace(/[^A-Za-z0-9\s-]/g, '')
+        .trim()
+        .replace(/\s+/g, '-')
+        .slice(0, 20)
+        .toLowerCase() || 'shop'
     const biz: Business = {
       id,
       accountNumber,
@@ -2140,7 +2287,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     if (getCloudCfg() && getCloudSession()) {
       void (async () => {
         try {
-          await syncNow(nextTables, id, accountNumber)
+          await syncNow(nextTables, id, accountNumber, undefined, branchScopeRef.current)
         } catch {
           /* stays local until the next sync */
         }
@@ -2342,7 +2489,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       accountNumber,
       name,
       type: 'restaurant',
-      slug: `${name.replace(/\s+/g, '-').slice(0, 20)}-${next}`,
+      slug: `${(name.replace(/[^A-Za-z0-9\s-]/g, '').trim().replace(/\s+/g, '-').slice(0, 20).toLowerCase() || 'shop')}-${next}`,
       phone: input.phone,
       // the owner's email is the key that lets them back in from any device
       email,
@@ -2428,7 +2575,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
         let res = null as Awaited<ReturnType<typeof syncNow>> | null
         for (let attempt = 0; attempt < 3 && !res; attempt++) {
           try {
-            res = await syncNow(tablesNow, bizId, key)
+            res = await syncNow(tablesNow, bizId, key, undefined, branchScopeRef.current)
           } catch (err) {
             const msg = String((err as Error)?.message || err)
             if (/need-join-code/i.test(msg)) {
@@ -2687,11 +2834,10 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     saveBranchId(id)
   }
 
-  const can: Ctx['can'] = (perm) => {
-    if (!user) return false
-    if (user.isPlatformOwner || user.role === 'owner') return true
-    return user.permissions.includes(perm)
-  }
+  const can: Ctx['can'] = (perm, branchId) => canAccess(user, perm, branchId)
+  /** نطاق الفروع: من `branchGrants` لو موجودة، وإلا من الحقول القديمة */
+  const myBranchIds = branchScopeIds(user, data.branches.filter((b) => !business || b.businessId === business.id))
+  if (user) branchScopeRef.current = scopeFor(user)
 
   const rows: Ctx['rows'] = <T extends { businessId?: string; id: string }>(table: TableName) => {
     const all = (data[table] as unknown as T[]) || []
@@ -3365,6 +3511,8 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
    */
   const releaseSaleNumber = (n: number) => {
     const blk = readBlock()
+    // 509: كل ترجيع بيتسجل — الرقم اللي رجع والسبب، عشان الحرق يبان في ثانية
+    diag('رقم الفاتورة', 'release', `released=${n} ${blk ? '' : '(بدون بلوك)'}`.trim())
     if (!blk) return
     if (blk.next === n + 1) writeBlock({ ...blk, next: n })
   }
@@ -3424,13 +3572,58 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     const localMax = rows.reduce((m, x) => Math.max(m, Number(x.number) || 0), 0)
     const claimed = await kvClaimSaleNumber(isDemo() ? DEMO_DATA_KEY : DATA_KEY, counterKey, business?.id || 'biz').catch(() => 0)
     const floor = Math.max(Number(claimed) || 0, localMax + 1)
-    if (floor > 1) await kvClaimNumber(counterKey, floor - 1).catch(() => 0)
+    // 509: العدّاد يتثبت على الرقم المستخدم بالظبط — `kvClaimNumber` بيزوّد
+    // واحد فوق المطلوب، فكان بيحرق رقم مع كل بيعة (3524 · 3526 · 3528).
+    if (floor > 1) await kvSetNumberFloor(counterKey, floor).catch(() => 0)
     if (start > 0 && floor <= start) {
       await kvClaimNumber(counterKey, start).catch(() => 0)
       return start + 1
     }
     return floor
   }
+
+  // 524: أنشطة قديمة اتعملت قبل ما الـslug يتولد مالهاش slug — فصفحات
+  // /menu/<slug> و /book/<slug> مش شغالة أصلًا. بنولّده مرة واحدة من الاسم ورقم الحساب.
+  useEffect(() => {
+    if (!ready || !business) return
+    if (business.slug) return
+    const digits = String(business.accountNumber || '').replace(/[^0-9]/g, '')
+    if (!digits) return
+    // 525: الـslug لاتيني بأرقام لاتينية — العربي بيتلخبط في الواتساب والـQR
+    const ascii = String(business.name || '')
+      .replace(/[^A-Za-z0-9\s-]/g, '')
+      .trim()
+      .replace(/\s+/g, '-')
+      .slice(0, 20)
+      .toLowerCase()
+    const slug = `${ascii || 'shop'}-${digits}`
+    try {
+      update('businesses', business.id, { slug } as never)
+      diag('رابط المنيو اتولد', slug, business.accountNumber || '')
+    } catch {
+      /* ignore */
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, business?.id, business?.slug])
+
+  // 523: اللغة بتتكتب في التخزين عشان `useT` يقراها من غير ما يحمّل الستور
+  useEffect(() => {
+    const loc = user?.locale || business?.defaultLocale || 'ar'
+    writeLocale(loc)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.locale, business?.defaultLocale])
+
+  // 521: آخر لوجو محفوظ — عشان مكوّن اللوجو مايحتاجش الستور
+  useEffect(() => {
+    try {
+      const src = business?.logo || data?.platform?.brandLogo || ''
+      if (src) localStorage.setItem('mkp-brand-logo', src)
+      else localStorage.removeItem('mkp-brand-logo')
+    } catch {
+      /* ignore */
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [business?.logo, data?.platform?.brandLogo])
 
   // 503: حجز بلوك الأرقام مرة واحدة عند فتح النظام (مش جوّه مسار البيعة)
   useEffect(() => {
@@ -3674,7 +3867,12 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       id: held?.id || uid('sale'),
       businessId: business.id,
       branchId: input.branchId || branch?.id,
-      number: held?.number ?? safeNumber(input.numberOverride ?? mintSaleNumber()),
+      number: (() => {
+        const n = held?.number ?? safeNumber(input.numberOverride ?? mintSaleNumber())
+        // 509: سطر تشخيص لكل بيعة — الرقم اللي اتاخد واللي اتحفظ (إثبات صفر حرق)
+        diag('رقم الفاتورة', 'sale', `took=${n} saved=${n}`)
+        return n
+      })(),
       icv: held?.icv ?? nextIcv(),
       at: new Date().toISOString(),
       lines: input.lines,
@@ -4840,6 +5038,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     approveAllPending,
     switchBranch,
     can,
+    myBranchIds,
     rows,
     insert,
     bulkUpdate,

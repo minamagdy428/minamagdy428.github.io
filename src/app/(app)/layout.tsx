@@ -65,15 +65,19 @@ export default function AppLayout(props: { children: React.ReactNode }) {
 
 function AppShell({ children }: { children: React.ReactNode }) {
   const { t , tx } = useT()
-  const { booting, cloudEmpty, storageWarn, ready, user, business, branch, businesses, branches, switchBusiness, switchBranch, logout, can, online, pendingCount, cloud, alerts, flushOutbox, data, currentShift, setLocale, demoNotice, ackDemoNotice, changeOwnPassword, cloudSync } = useApp()
+  const { booting, cloudEmpty, storageWarn, ready, user, business, branch, businesses, branches, switchBusiness, switchBranch, myBranchIds, logout, can, online, pendingCount, cloud, alerts, flushOutbox, data, currentShift, setLocale, demoNotice, ackDemoNotice, changeOwnPassword, cloudSync } = useApp()
   const locale = user?.locale || business?.defaultLocale || 'ar'
+  // الفروع اللي المستخدم شايفها بس — منتقي الفرع مايعرضش فرع برّه نطاقه
+  const allowedBranches = myBranchIds === 'all' ? branches : branches.filter((b) => myBranchIds.includes(b.id))
   // a cashier tied to one branch stays on it: no branch switcher for them
   const canSeeAllBranches =
-    !user ||
-    !!user.isPlatformOwner ||
-    user.role === 'owner' ||
-    user.role === 'manager' ||
-    (user.branchIds || []).length !== 1
+    !user || !!user.isPlatformOwner || user.role === 'owner' || user.role === 'manager' || allowedBranches.length > 1
+  // الفرع المختار لازم يبقى جوه النطاق: لو اتشال من نطاقه بنرجع لأول فرع مسموح
+  useEffect(() => {
+    if (!user || !branch || myBranchIds === 'all') return
+    if (myBranchIds.includes(branch.id)) return
+    if (allowedBranches[0]) switchBranch(allowedBranches[0].id)
+  }, [user, branch, myBranchIds, allowedBranches, switchBranch])
   // the app follows the account's language on every screen, direction included
   useEffect(() => {
     if (typeof document === 'undefined') return
@@ -513,14 +517,14 @@ const NEED_LABEL: Record<string, string> = {
                 )}
               </div>
 
-              {branches.length > 1 && canSeeAllBranches && (
+              {allowedBranches.length > 1 && canSeeAllBranches && (
                 <select
                   value={branch?.id || ''}
                   onChange={(e) => switchBranch(e.target.value)}
                   className="input input-sm order-last w-full sm:order-none sm:w-auto sm:max-w-[220px] bg-ink-850"
                   aria-label={tx('الفرع')}
                 >
-                  {branches.map((b) => (
+                  {allowedBranches.map((b) => (
                     <option key={b.id} value={b.id}>
                       {b.name}
                     </option>

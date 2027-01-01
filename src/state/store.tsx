@@ -606,6 +606,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // every mutation reads the newest snapshot, so two calls in the same tick
   // (create business → create its owner) can't overwrite each other
   const dataRef = useRef<Tables>(data)
+  // نطاق فروع الجهاز — بيتحسب من نطاقات المستخدم وبيتمرر للسحب والرفع (undefined = مفيش فلترة)
+  const branchScopeRef = useRef<string[] | 'all'>('all')
+  /**
+   * نطاق فروع الجهاز. لو الفروع مش متسجلة على الجهاز لسه (دخول أول مرة) بناخد
+   * الفروع المعلنة على المستخدم نفسه. ومن غير أي فرع معروف = مفيش فلترة
+   * (أحسن من جهاز فاضي مالوش بيانات).
+   */
+  const scopeFor = (u: User | null): string[] | 'all' => {
+    const resolved = branchScopeIds(u, dataRef.current.branches)
+    if (resolved === 'all') return 'all'
+    if (resolved.length) return resolved
+    const declared = (u?.branchIds || []).filter(Boolean)
+    return declared.length ? declared : 'all'
+  }
   // 388: تعديل الإعدادات (بيانات النشاط/الفرع/البراند/الضريبة/ETA…) بيترفع فورًا،
   // مش بعد 2.5 ثانية — النافذة دي كانت كفاية إن سحب يغطي التعديل قبل رفعه.
   const urgentSync = useRef(false)
@@ -749,7 +763,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (pendingEditCount() > 0) {
         await runSync(true).catch(() => null)
       }
-      const res = await bootstrapPull(dataRef.current, key)
+      const res = await bootstrapPull(dataRef.current, key, branchScopeRef.current)
       if (res.tables) applySyncResult(res.tables)
       commitPullCursor(Number(res.cursor) || 0)
       audit('إعادة تحميل من السحابة', `${key} · ${res.rows} صف`, res.applied ? `${res.applied} اتطبّق` : 'مفيش جديد')
@@ -1126,16 +1140,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // 345: منع رفع كيانات مش من صلاحية المستخدم (زي users للكاشير)
       // 388: الحالة من المصدر وقت الدفع نفسه — مش من closure الرندر، وإلا تعديل
       // اتعمل بعد بداية الدورة يتحسب غلط ويتمسح
-      const res = await syncNow(dataRef.current, business.id, cloudKeyOf(business), (perm) => can(perm as never))
+      const res = await syncNow(dataRef.current, business.id, cloudKeyOf(business), (perm) => can(perm as never), branchScopeRef.current)
       syncRetry.current = 0
       saveLastSync({
         at: new Date().toISOString(),
         kind: 'push',
         ok: !(res.quarantined?.length),
+        outOfScope: res.outOfScope || 0,
         pushed: res.pushed,
         quarantined: res.quarantined,
         foreign: res.foreign,
         keptLocal: res.keptLocal,
+        outOfScope: res.outOfScope,
         error: res.quarantined?.length ? `السيرفر رفض ${res.quarantined.length} صف` : undefined
       })
       if (res.tables) {
@@ -1892,6 +1908,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!found.isPlatformOwner && missingBranch(found)) {
       return { ok: false, error: 'مفيش فرع متسجل للحساب ده — لازم يتحدد فرع واحد على الأقل قبل الدخول' }
     }
+    // 529 (دفعة الأجهزة): هوية الجهاز — لو المتصفح ده مربوط بجهاز في الفرع بنحدّث
+    // مين داخل وآخر نشاط، ولو الجهاز اتفصل الدخول منه مرفوض برسالة مفهومة.
+    {
+      const myDevice = deviceId()
+      const bound = cur.branches
+        .flatMap((b) => (b.terminals || []).map((tm) => ({ b, tm })))
+        .find(({ tm }) => !!tm.deviceId && tm.deviceId === myDevice)
+      if (bound?.tm.revokedAt) {
+        return { ok: false, error: 'الجهاز ده اتفصل من الإعدادات — كلّم المدير يرجّعه الأول' }
+      }
+      if (bound) {
+        const now = new Date().toISOString()
+        persist({
+          ...cur,
+          branches: cur.branches.map((b) =>
+            b.id === bound.b.id
+              ? {
+                  ...b,
+                  terminals: (b.terminals || []).map((tm) =>
+                    tm.id === bound.tm.id ? { ...tm, userId: found.id, signedInAt: now, lastSeenAt: now } : tm
+                  )
+                }
+              : b
+          )
+        })
+      }
+    }
+    // نطاق السحب للجهاز ده من أول لحظة: الكاشير ماينزّلش غير فروعه
+    branchScopeRef.current = scopeFor(found)
     if (!found.locale || !found.localeExplicit) {
       // the account's language comes from the account itself: what was chosen at
       // signup, else the business language, else Arabic — never the browser
@@ -1945,7 +1990,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         // 1) this device already holds this very account's session
         if (sameAccount) {
           try {
-            const res = await syncNow(dataRef.current, own.id, own.accountNumber)
+            const res = await syncNow(dataRef.current, own.id, own.accountNumber, undefined, branchScopeRef.current)
             if (res.tables) applySyncResult(res.tables)
             commitPullCursor(Number(res.cursor) || 0)
             ok(keep!.email, res.pushed)
@@ -1980,7 +2025,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         // the session is good: a sync failure below must not throw it away
         setCloudState((c) => ({ ...c, configured: true, email: ses?.email || found.email, status: 'syncing', error: '' }))
         try {
-          const res = await syncNow(dataRef.current, own.id, own.accountNumber)
+          const res = await syncNow(dataRef.current, own.id, own.accountNumber, undefined, branchScopeRef.current)
           if (res.tables) applySyncResult(res.tables)
           ok(ses?.email || found.email, res.pushed)
         } catch (err) {
@@ -2242,7 +2287,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     if (getCloudCfg() && getCloudSession()) {
       void (async () => {
         try {
-          await syncNow(nextTables, id, accountNumber)
+          await syncNow(nextTables, id, accountNumber, undefined, branchScopeRef.current)
         } catch {
           /* stays local until the next sync */
         }
@@ -2530,7 +2575,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
         let res = null as Awaited<ReturnType<typeof syncNow>> | null
         for (let attempt = 0; attempt < 3 && !res; attempt++) {
           try {
-            res = await syncNow(tablesNow, bizId, key)
+            res = await syncNow(tablesNow, bizId, key, undefined, branchScopeRef.current)
           } catch (err) {
             const msg = String((err as Error)?.message || err)
             if (/need-join-code/i.test(msg)) {
@@ -2785,6 +2830,9 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
   }
 
   const switchBranch = (id: string) => {
+    // فرع برّه نطاق المستخدم مابيتفتحش حتى لو الكود نداه
+    const scope = branchScopeIds(user, dataRef.current.branches)
+    if (scope !== 'all' && !scope.includes(id)) return
     setBranchId(id)
     saveBranchId(id)
   }
@@ -2792,6 +2840,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
   const can: Ctx['can'] = (perm, branchId) => canAccess(user, perm, branchId)
   /** نطاق الفروع: من `branchGrants` لو موجودة، وإلا من الحقول القديمة */
   const myBranchIds = branchScopeIds(user, data.branches.filter((b) => !business || b.businessId === business.id))
+  if (user) branchScopeRef.current = scopeFor(user)
 
   const rows: Ctx['rows'] = <T extends { businessId?: string; id: string }>(table: TableName) => {
     const all = (data[table] as unknown as T[]) || []

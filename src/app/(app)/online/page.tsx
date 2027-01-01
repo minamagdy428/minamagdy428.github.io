@@ -8,6 +8,7 @@ import { money } from '@/lib/utils'
 import { fetchOnlineOrders, fetchPublicSite, fetchSitePublished, markOrderTaken, setOrderPayment, setSitePublished } from '@/lib/public-site'
 import { getSession } from '@/lib/sync'
 import { useEffect, useRef, useState } from 'react'
+import { NoAccess } from '@/components/NoAccess'
 
 // طلب اتحوّل فاتورة على الجهاز ده مايتحوّلش تاني حتى لو علامة السحابة فشلت:
 // الطلب كان بيرجع في القائمة ويتعمل له فاتورة تانية
@@ -90,7 +91,7 @@ export default function OnlinePage() {
 
   // الشاشة دي مش من صلاحيات المستخدم: الناف بار بيخفيها، والحارس ده بيمنع الوصول بالرابط
   if (!can('products')) {
-    return <div className="rounded-xl border border-white/10 bg-white/5 p-4 text-[13px] text-slate-300">{tx('الشاشة دي مش من صلاحياتك — كلّم المدير')}</div>
+    return <NoAccess what={'الشاشة دي محتاجة صلاحية المنتجات.'} />
   }
   return (
     <div className="space-y-3 max-w-[1100px]">

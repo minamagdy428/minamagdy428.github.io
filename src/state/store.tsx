@@ -2829,6 +2829,16 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       if (cp.expiresAt && new Date(cp.expiresAt).getTime() < Date.now())
         throw new Error('الكوبون ده منتهي — شيله قبل الدفع')
       if (cp.customerId && cp.customerId !== customer?.id) throw new Error('الكوبون ده لعميل تاني — شيله قبل الدفع')
+      // P0-7: حدود الاستخدام بتتحقق هنا كمان — الواجهة مش مصدر الحقيقة
+      if (cp.maxUses && Number(cp.usedCount || 0) >= Number(cp.maxUses))
+        throw new Error('الكوبون ده خلص — استُخدم ' + cp.maxUses + ' مرة (الحد الأقصى)')
+      if (cp.perCustomer) {
+        if (!customer) throw new Error('الكوبون ده مرة واحدة لكل عميل — اختار العميل الأول')
+        const already = data.sales.some(
+          (s) => s.businessId === business.id && (s.couponCode || '') === cp.code && s.customerId === customer.id && s.status !== 'void'
+        )
+        if (already) throw new Error('العميل ده استخدم الكوبون قبل كده — مرة واحدة لكل عميل')
+      }
     }
     // T8: الفاتورة المعلّقة بتحتفظ برقمها — الاستئناف والدفع مابيعملوش رقم جديد
     const held = input.resumeId ? data.sales.find((x) => x.id === input.resumeId && (x.status === 'held' || x.status === 'partial')) : undefined

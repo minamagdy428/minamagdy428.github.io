@@ -1060,6 +1060,12 @@ export interface Coupon {
   customerId?: ID
   categoryId?: ID
   expiresAt?: string
+  /** P0-7: الكوبون يتستخدم مرة واحدة لكل عميل */
+  perCustomer?: boolean
+  /** P0-7: أقصى عدد استخدامات كلي للكوبون */
+  maxUses?: number
+  /** P0-7: أقصى مبلغ خصم مهما كان النسبة */
+  maxDiscount?: number
 }
 
 export interface OwnerAlert {

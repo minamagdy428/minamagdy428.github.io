@@ -386,6 +386,30 @@ export default function POSPage() {
       toast.push(msg, 'err')
       return
     }
+    // P0-7: حدود الاستخدام — قبل أي خصم، برسالة تقول السبب بالظبط
+    if (c.maxUses && Number(c.usedCount || 0) >= Number(c.maxUses)) {
+      const msg = tx('الكوبون ده خلص — استُخدم') + ' ' + c.maxUses + ' ' + tx('مرة (الحد الأقصى)')
+      setCouponErr(msg)
+      toast.push(msg, 'err')
+      return
+    }
+    if (c.perCustomer) {
+      if (!customerId) {
+        const msg = tx('الكوبون ده مرة واحدة لكل عميل — اختار العميل الأول')
+        setCouponErr(msg)
+        toast.push(msg, 'err')
+        return
+      }
+      const used = data.sales.some(
+        (s) => s.businessId === business?.id && (s.couponCode || '') === c.code && s.customerId === customerId && s.status !== 'void'
+      )
+      if (used) {
+        const msg = tx('العميل ده استخدم الكوبون قبل كده — الكوبون مرة واحدة لكل عميل')
+        setCouponErr(msg)
+        toast.push(msg, 'err')
+        return
+      }
+    }
     // 423: الكوبون المنتهي بيترفض في الخانة نفسها برسالة صريحة
     if (c.expiresAt && new Date(c.expiresAt).getTime() < Date.now()) {
       const msg = tx('الكوبون ده منتهي') + ' — ' + new Date(c.expiresAt).toLocaleDateString('en-GB')
@@ -415,13 +439,24 @@ export default function POSPage() {
       setAppliedCoupon(c.code)
       setDiscountType('fixed')
       setDiscountValue(
-        c.type === 'percent' ? Math.round(catTotal * (Math.min(100, c.value) / 100) * 100) / 100 : Math.min(catTotal, c.value)
+        Math.min(
+          c.type === 'percent' ? Math.round(catTotal * (Math.min(100, c.value) / 100) * 100) / 100 : Math.min(catTotal, c.value),
+          Number(c.maxDiscount || 0) > 0 ? Number(c.maxDiscount) : Number.MAX_SAFE_INTEGER
+        )
       )
       toast.push(tx('تم تطبيق') + (c.code) + ' — ' + money(c.type === 'percent' ? Math.round(catTotal * (Math.min(100, c.value) / 100) * 100) / 100 : Math.min(catTotal, c.value), cur))
       return
     }
     setCouponErr('')
     setAppliedCoupon(c.code)
+    // P0-7: سقف مبلغ الخصم — بنحوّله مبلغ ثابت عشان الرقم المعروض = المحسوب
+    const rawPct = Math.round(((subtotal * Math.min(100, c.value)) / 100) * 100) / 100
+    if (c.type === 'percent' && Number(c.maxDiscount || 0) > 0 && rawPct > Number(c.maxDiscount)) {
+      setDiscountType('fixed')
+      setDiscountValue(Number(c.maxDiscount))
+      toast.push(tx('تم تطبيق') + ' ' + c.code + ' — ' + tx('الخصم اتحدد بالحد الأقصى') + ' ' + money(Number(c.maxDiscount), cur))
+      return
+    }
     setDiscountType(c.type)
     setDiscountValue(c.value)
     toast.push(tx('تم تطبيق') + (c.code))

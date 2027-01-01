@@ -165,7 +165,21 @@ export default function AppointmentsPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <select className="input input-sm w-auto" value={branch?.id} onChange={(e) => switchBranch(e.target.value)}>
+          <select
+            className="input input-sm w-auto"
+            value={formBranch?.id || branch?.id}
+            onChange={(e) => {
+              // 428: والنافذة مفتوحة، تغيير الفرع **مايستدعيش** switchBranch
+              // (اللي بيعمل reload ويقفل النافذة ويضيّع اللي المستخدم كتبه).
+              // بنغيّره محليًا، وبعد ما النافذة تتقفل بنبدّل الفرع فعليًا.
+              if (open) {
+                setFormBranchId(e.target.value)
+                setStart('')
+                return
+              }
+              switchBranch(e.target.value)
+            }}
+          >
             {branches.map((b) => (
               <option key={b.id} value={b.id}>
                 {b.name}
@@ -333,7 +347,10 @@ export default function AppointmentsPage() {
 
       <Modal
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={() => {
+          setOpen(false)
+          if (formBranchId && formBranchId !== branch?.id) switchBranch(formBranchId)
+        }}
         title={tx('حجز موعد جديد')}
         wide
         footer={

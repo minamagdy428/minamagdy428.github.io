@@ -1203,7 +1203,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return msg
   }
 
-  const runSync = async (silent = false): Promise<{ ok: boolean; error?: string }> => {
+  const runSyncUnlocked = async (silent = false): Promise<{ ok: boolean; error?: string }> => {
     // الديمو معزول تمامًا: مفيش أي رفع للسحابة ولا سحب
     if (isDemo()) return { ok: false, error: 'demo-mode' }
     const cfg = getCloudCfg()
@@ -1387,6 +1387,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return 0
     }
     return 0
+  }
+
+  /**
+   * 494: دورة مزامنة واحدة في المرة. كل تعديل كان بيفتح دورة، والدورة البطيئة
+   * (15–30 ثانية على السيرفر الحالي) كانت بتخلي عشرات الدورات تتراكب على نفس
+   * الصفوف — 48 طلب في ضغطة واحدة. دلوقتي: لو فيه دورة شغالة، الطلب الجديد
+   * بيتسجل ويتنفّذ مرة واحدة بعدها.
+   */
+  const syncBusy = useRef(false)
+  const syncQueued = useRef(false)
+  const runSync = async (silent = false): Promise<{ ok: boolean; error?: string }> => {
+    if (syncBusy.current) {
+      syncQueued.current = true
+      return { ok: true }
+    }
+    syncBusy.current = true
+    try {
+      return await runSyncUnlocked(silent)
+    } finally {
+      syncBusy.current = false
+      if (syncQueued.current) {
+        syncQueued.current = false
+        setTimeout(() => {
+          void runSync(true)
+        }, 1500)
+      }
+    }
   }
 
   const setCloud = async (cfg: CloudCfg | null) => {

@@ -1577,7 +1577,8 @@ export async function pullChanges(
 
   // 1) incremental pull, paged: a truncated page must never advance the cursor
   // past rows it did not deliver
-  const PAGE = 1000
+  // 494: صفحات أصغر = كل طلب أخف، والسحب بيكمّل بالـcursor
+  const PAGE = 300
   let cursor = sinceRev
   let incomplete = false
   let maxRev = 0

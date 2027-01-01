@@ -13,7 +13,7 @@ import { csvDownload, dateKey, dateKeyIn, fmtDateShort, money, num, pct, sum } f
 
 export default function ReportsPage() {
   const { tx } = useT()
-  const { data, business, branches, branch } = useApp()
+  const { data, business, branches, branch, can } = useApp()
   const cur = business?.currency || 'EGP'
   const [range, setRange] = useState('7')
   const [from, setFrom] = useState('')
@@ -269,6 +269,10 @@ export default function ReportsPage() {
 
   if (!business) return null
 
+  // الشاشة دي مش من صلاحيات المستخدم: الناف بار بيخفيها، والحارس ده بيمنع الوصول بالرابط
+  if (!can('reports')) {
+    return <div className="rounded-xl border border-white/10 bg-white/5 p-4 text-[13px] text-slate-300">{tx('الشاشة دي مش من صلاحياتك — كلّم المدير')}</div>
+  }
   return (
     <div className="space-y-3 max-w-[1400px]">
       <div className="flex flex-wrap items-center justify-between gap-2">

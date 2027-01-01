@@ -8,6 +8,7 @@ import { money, productEmoji, sum, uid } from '@/lib/utils'
 import { Icon, Crown } from '@/components/icons'
 import type { CartLine, Product } from '@/lib/types'
 import { useT } from '@/i18n/useT'
+import { fetchPublicSite } from '@/lib/public-site'
 
 // 523: الصفحة دي بتحمّل الستور بنفسها (مش في الـlayout الجذري)
 // 526: الـslug كان بيضيع في الـwrapper فالصفحة تكراش على undefined.toLowerCase()
@@ -26,9 +27,35 @@ function PublicMenuPageInner({ slug }: { slug: string }) {
   // created after the build has no static slug page, and its link must still work
   const key = String(slug || '').trim()
   const lower = key.toLowerCase()
-  const business = data.businesses.find(
+  // 527: المنيو العام لازم يشتغل على جهاز الزائر — الجهاز مالوش بيانات المطعم،
+  // فبنقرا المنيو المنشور من السحابة زي /site بالظبط. قبل كده كان بيدوّر محليًا
+  // بس، فأي مطعم مش على الجهاز كان بيطلع «المنيو غير موجود».
+  const [cloudView, setCloudView] = useState<{ business: unknown; products: unknown[]; categories: unknown[]; branches: unknown[] } | null>(null)
+  const [cloudTried, setCloudTried] = useState(false)
+  const localBusiness = data.businesses.find(
     (b) => b.slug === key || String(b.accountNumber || '').toLowerCase() === lower || b.id === key
   )
+  useEffect(() => {
+    if (!key || localBusiness || cloudTried) return
+    let alive = true
+    setCloudTried(true)
+    ;(async () => {
+      try {
+        const cloud = await fetchPublicSite(key)
+        if (alive && cloud.business) setCloudView(cloud as never)
+      } catch {
+        /* offline: الرسالة تحت بتقول الحقيقة */
+      }
+    })()
+    return () => {
+      alive = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, localBusiness?.id, cloudTried])
+  const business = localBusiness || (cloudView?.business as typeof localBusiness)
+  const view = cloudView
+    ? ({ ...data, businesses: business ? [business] : [], products: cloudView.products, categories: cloudView.categories, branches: cloudView.branches } as typeof data)
+    : data
   const [cat, setCat] = useState('all')
   const [cart, setCart] = useState<CartLine[]>([])
   const [modal, setModal] = useState<Product | null>(null)
@@ -49,21 +76,21 @@ function PublicMenuPageInner({ slug }: { slug: string }) {
     if (t) setTableId(t)
   }, [])
 
-  const menuBranch = data.branches.find((b) => b.id === branchId)
-  const menuTable = data.tables.find((t) => t.id === tableId)
+  const menuBranch = view.branches.find((b) => b.id === branchId)
+  const menuTable = (view.tables || []).find((t) => t.id === tableId)
 
   // 360: المنيو العام بيحترم إتاحة الفرع المختار — الصنف الموقوف في الفرع ده مايظهرش
   const products = useMemo(
     () =>
-      data.products
+      view.products
         .filter((p) => p.businessId === business?.id)
         .map((p) => ({ ...p, price: priceAt(p, branchId || undefined) }))
         .filter((p) => availableAt(p, branchId || undefined)),
-    [data.products, business, branchId]
+    [view.products, business, branchId]
   )
   const categories = useMemo(
-    () => data.categories.filter((c) => c.businessId === business?.id).sort((a, b) => a.sort - b.sort),
-    [data.categories, business]
+    () => view.categories.filter((c) => c.businessId === business?.id).sort((a, b) => a.sort - b.sort),
+    [view.categories, business]
   )
   const ordering = false // منيو QR = عرض فقط (بدون أوردرات) — الطلبات بتيجي من الموقع
   const brand = (data.brands || []).find((b) => b.businessId === business?.id && b.active)
@@ -142,7 +169,31 @@ function PublicMenuPageInner({ slug }: { slug: string }) {
   }
 
   if (!ready) return <div className="min-h-screen grid place-items-center text-slate-400">{tx('جاري التحميل…')}</div>
-  if (!business) return <div className="min-h-screen grid place-items-center text-slate-400">{tx('المنيو غير موجود')}</div>
+  // 527: رسالة صادقة — «مفيش أصناف» مش «المنيو غير موجود»
+  if (!business) {
+    return (
+      <div className="min-h-screen grid place-items-center bg-ink-950 text-slate-300 p-6" dir="rtl">
+        <div className="text-center max-w-[360px]">
+          <div className="text-[15px] font-bold">{tx('المنيو غير موجود')}</div>
+          <p className="mt-2 text-[12.5px] text-slate-400">
+            {key
+              ? tx('مفيش منيو منشور للنشاط ده دلوقتي — لو انت صاحب المكان، انشر المنيو من الإعدادات.')
+              : tx('اللينك ناقص رقم الحساب.')}
+          </p>
+        </div>
+      </div>
+    )
+  }
+  if (!products.length) {
+    return (
+      <div className="min-h-screen grid place-items-center bg-ink-950 text-slate-300 p-6" dir="rtl">
+        <div className="text-center max-w-[360px]">
+          <div className="text-[15px] font-bold">{business.name}</div>
+          <p className="mt-2 text-[12.5px] text-slate-400">{tx('مفيش أصناف معروضة على المنيو دلوقتي.')}</p>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="min-h-screen bg-ink-900 pb-24">

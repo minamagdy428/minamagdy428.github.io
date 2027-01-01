@@ -84,7 +84,10 @@ export default function AccountingPage() {
   )
 
   if (!business) return null
-  if (!can('reports')) return null
+  // من غير صلاحية التقارير: الشاشة مابتفتحش، والرسالة بتقول السبب
+  if (!can('reports')) {
+    return <div className="rounded-xl border border-white/10 bg-white/5 p-4 text-[13px] text-slate-300">{tx('الشاشة دي مش من صلاحياتك — كلّم المدير')}</div>
+  }
 
   const tabs: { k: Tab; label: string }[] = [
     { k: 'journal', label: 'قيود اليومية' },

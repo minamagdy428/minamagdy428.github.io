@@ -4,6 +4,7 @@ import { clearUnsyncedLabel, markUnsynced } from '@/lib/unsynced'
 import { useState } from 'react'
 import { useApp } from '@/state/store'
 import { checkPassword, randomPassword } from '@/lib/password'
+import { descendants, wouldCycle } from '@/lib/chain'
 import { hashPassword } from '@/lib/passwords'
 import { useT } from '@/i18n/useT'
 import { Badge, Card, Empty, Field, Modal, SectionTitle, Tabs, useToast } from '@/components/ui'
@@ -44,7 +45,7 @@ export default function StaffPage() {
   const [q, setQ] = useState('')
   const [pinDraft, setPinDraft] = useState('')
   // أخطاء الحفظ بتظهر تحت كل خانة: رسالة مخفية معناها إن المستخدم مش فاهم ليه مش اتحفظ
-  const [err, setErr] = useState<{ name?: string; email?: string; password?: string; permissions?: string; presetId?: string; branches?: string }>({})
+  const [err, setErr] = useState<{ name?: string; email?: string; password?: string; permissions?: string; presetId?: string; branches?: string; reportsTo?: string }>({})
   const [syncWarn, setSyncWarn] = useState('')
   const allStaff = data.users.filter((u) => u.businessIds.includes(business?.id || '') && !u.isPlatformOwner)
   const staff = allStaff
@@ -89,6 +90,7 @@ export default function StaffPage() {
 
   // مين يقدر يدي إيه: صلاحيات المنشئ هي السقف، ورتبة الدور كمان
   const ROLE_RANK: Record<string, number> = { owner: 3, manager: 2, cashier: 1, staff: 0 }
+  const ROLE_LABEL_UI: Record<string, string> = { owner: 'مالك', manager: 'مدير', cashier: 'كاشير', staff: 'موظف' }
   const iAmOwner = !!user && (user.isPlatformOwner || user.role === 'owner')
   const myRank = ROLE_RANK[user?.role || 'staff'] ?? 0
   const grantable = (key: string) => iAmOwner || !!user?.permissions.includes(key as never)
@@ -98,7 +100,7 @@ export default function StaffPage() {
 
   const save = () => {
     if (!edit) return
-    const next: { name?: string; email?: string; password?: string; permissions?: string; presetId?: string; branches?: string } = {}
+    const next: { name?: string; email?: string; password?: string; permissions?: string; presetId?: string; branches?: string; reportsTo?: string } = {}
     if (!edit.name.trim()) next.name = tx('اكتب اسم الموظف')
     if (!edit.email.trim()) next.email = tx('اكتب البريد الإلكتروني')
     else if (!/^\S+@\S+\.\S+$/.test(edit.email.trim())) next.email = tx('الإيميل مش صحيح')
@@ -110,6 +112,10 @@ export default function StaffPage() {
     // من غير مجموعة مختارة مفيش حفظ خالص: مستخدم بصلاحية واحدة بيقعد يدور ليه مش شايف حاجة
     if (!edit.presetId) next.presetId = tx('اختار مجموعة صلاحيات — مفيش حفظ من غير مجموعة')
     else if (!edit.permissions.length) next.permissions = tx('المجموعة دي فاضية — علّم صلاحية واحدة على الأقل')
+    // التسلسل الإداري: ممنوع الشخص يرفع لنفسه أو يعمل دائرة (أ → ب → أ)
+    if (edit.reportsTo && wouldCycle(data.users, edit.id, edit.reportsTo)) {
+      next.reportsTo = tx('الإسناد ده بيعمل دائرة — اختار مدير تاني')
+    }
     // مفيش مستخدم من غير فرع: الفرع هو نطاق الصلاحية نفسه
     const chosen = branches.filter((b) => (edit.branchIds || []).includes(b.id))
     if (!chosen.length) next.branches = tx('اختار فرع واحد على الأقل — مفيش مستخدم من غير فرع')
@@ -887,6 +893,22 @@ export default function StaffPage() {
                       {tx(r === 'owner' ? 'مالك' : r === 'manager' ? 'مدير' : r === 'cashier' ? 'كاشير' : 'موظف')}
                     </option>
                   ))}
+                </select>
+              </Field>
+              <Field label={tx('بيرفع تقريره لمين')} hint={err.reportsTo || tx('التسلسل: مدير الفرع → مدير أعلى → محاسب → المالك')}>
+                <select
+                  className="input"
+                  value={edit.reportsTo || ''}
+                  onChange={(e) => setEdit({ ...edit, reportsTo: e.target.value || undefined })}
+                >
+                  <option value="">{tx('من غير — أعلى واحد')}</option>
+                  {allStaff
+                    .filter((u) => u.id !== edit.id && !descendants(data.users, edit.id).some((d) => d.id === u.id))
+                    .map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.name} — {tx(ROLE_LABEL_UI[u.role] || u.role)}
+                      </option>
+                    ))}
                 </select>
               </Field>
             </div>

@@ -88,6 +88,10 @@ export default function OnlinePage() {
       : `/site?b=${business.accountNumber}`
   const onlineOrders = data.sales.filter((s) => s.businessId === business.id && s.source === 'online')
 
+  // الشاشة دي مش من صلاحيات المستخدم: الناف بار بيخفيها، والحارس ده بيمنع الوصول بالرابط
+  if (!can('products')) {
+    return <div className="rounded-xl border border-white/10 bg-white/5 p-4 text-[13px] text-slate-300">{tx('الشاشة دي مش من صلاحياتك — كلّم المدير')}</div>
+  }
   return (
     <div className="space-y-3 max-w-[1100px]">
       <div>

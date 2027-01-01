@@ -46,6 +46,7 @@ const NAV: { href: string; label: string; key: string; icon: string; perm?: stri
   { href: '/learn', label: 'ملك التعليم', key: 'nav.learn', icon: 'spark', sec: 'all' },
   { href: '/reports', label: 'التقارير', key: 'nav.reports', icon: 'chart', perm: 'reports', sec: 'all' },
   { href: '/staff', label: 'الموظفين', key: 'nav.staff', icon: 'users', perm: 'staff', sec: 'pos' },
+  { href: '/chain', label: 'سلسلة التقارير', key: 'nav.chain', icon: 'users', perm: 'reports', sec: 'acc' },
   { href: '/admin', label: 'لوحة المنصة', key: 'nav.admin', icon: 'store', ownerOnly: true, sec: 'all' },
   { href: '/settings', label: 'الإعدادات', key: 'nav.settings', icon: 'gear', perm: 'settings', sec: 'all' },
   { href: '/backup', label: 'النسخ الاحتياطي', key: 'nav.backup', icon: 'download', perm: 'settings', sec: 'all' },

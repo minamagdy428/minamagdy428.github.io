@@ -78,7 +78,7 @@ const emptyDraft = (methodId = ''): Draft => ({
 
 export default function PayPage() {
   const { tx } = useT()
-  const { business, user, rows, insert, update, remove } = useApp()
+  const { business, user, rows, insert, update, remove, can } = useApp()
   const toast = useToast()
   const confirm = useConfirm()
   const cur = business?.currency || 'EGP'
@@ -286,6 +286,10 @@ export default function PayPage() {
 
   if (!business) return <Empty text={tx('محتاج حساب شغال عشان تسجل معاملات')} icon="card" />
 
+  // الشاشة دي مش من صلاحيات المستخدم: الناف بار بيخفيها، والحارس ده بيمنع الوصول بالرابط
+  if (!can('pos')) {
+    return <div className="rounded-xl border border-white/10 bg-white/5 p-4 text-[13px] text-slate-300">{tx('الشاشة دي مش من صلاحياتك — كلّم المدير')}</div>
+  }
   return (
     <div className="space-y-4">
       <SectionTitle

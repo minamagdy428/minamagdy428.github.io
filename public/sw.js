@@ -1,6 +1,6 @@
 /* Mina King POS service worker — app shell cache + offline navigation fallback */
 // the build stamp changes on every deploy, so the browser always installs the new worker
-const BUILD = '1798832638613'
+const BUILD = '1798833192038'
 const VERSION = 'mkp-' + BUILD
 // 515: الـprecache كان بينزّل **/dashboard و/pos و/orders** مع أول زيارة لأي صفحة
 // (حتى /login) — يعني ~680 كيلو شانكات مسارات ماحدش فتحها. القشرة بقت الصفحة

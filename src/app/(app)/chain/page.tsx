@@ -151,7 +151,8 @@ export default function ChainPage() {
         <div className="space-y-3">
           {reportCard(tx('مستني عندي'), mine, tx('مفيش تقارير مستنية عندك'), true)}
           {reportCard(tx('اللي قدمته'), submitted, tx('مفيش تقارير قدمتها'), false)}
-          {reportCard(tx('تم'), done, tx('لسه مفيش تقارير مكتملة'), false)}
+          {/* 515: «تم» لازم يفضل ظاهر — وفيه المعتمد والمقفول بالعدد */}
+          {reportCard(tx('تم — معتمد ومقفول') + (done.length ? ` (${done.length})` : ''), done, tx('لسه مفيش تقارير مكتملة'), false)}
         </div>
       )}
       {tab === 'chain' && canSeeChain && (

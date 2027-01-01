@@ -1588,7 +1588,7 @@ export default function SettingsPage() {
                       ? tx('آخر مزامنة:') + ' ' + new Date(cloud.lastSync).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
                       : cloud.status === 'error'
                         ? tx('آخر محاولة فشلت — جرّب «زامن الآن»')
-                        : tx('مش متزامن — مفيش جلسة سحابة على الجهاز ده')}
+                        : tx('متصل بالسحابة — لسه مفيش دورة مزامنة كاملة')}
                 </span>
               </div>
               {/* 328: خانة الربط ظاهرة دايمًا — من غيرها الجهاز بيفضل «مش مربوط» */}
@@ -1630,10 +1630,12 @@ export default function SettingsPage() {
                   </div>
                   <div className="text-[11px] text-slate-400">
                     {tx('الحالة:')}{' '}
-                    {cloud.lastSync ? (
+                    {linked && cloud.lastSync ? (
                       <span className="text-mint font-bold">{tx('مربوط')} · {tx('آخر مزامنة')} {new Date(cloud.lastSync).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</span>
                     ) : (
-                      <span className="text-gold-200 font-bold">{tx('مش متزامن — مفيش جلسة سحابة على الجهاز ده')}</span>
+                      <span className={linked ? 'text-mint font-bold' : 'text-gold-200 font-bold'}>
+                        {linked ? tx('متصل بالسحابة — لسه مفيش دورة مزامنة كاملة') : tx('مش متزامن — مفيش جلسة سحابة على الجهاز ده')}
+                      </span>
                     )}
                   </div>
                   {cloud.error && <div className="text-[11.5px] text-coral">{cloud.error}</div>}

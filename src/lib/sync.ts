@@ -1679,6 +1679,37 @@ export function dedupeSaleNumbers(t: Tables): { tables: Tables; changed: number 
  * البيانات (شوفناه في صف `tables`: name/zone/businessId كلهم تواريخ). بنشيل
  * الحقل البايظ من النسخة المحلية، فالصف يتبعت نظيف بدل ما يتعزل كل دورة.
  */
+/**
+ * 485 (P0): **الدمج مش الاستبدال.** دخول جهاز أو «إعادة تحميل» كانوا بيبنوا
+ * المستند من صفوف السيرفر بس، فأي صف محلي **لسه مرفوعش** (بيعة اترفض رفعها،
+ * تعديل أوفلاين) كان بيتمسح — فاتورة #3537 ضاعت كده. الدالة دي بتحافظ على
+ * الصفوف المحلية اللي مش موجودة على السيرفر ولسه مستنية رفع.
+ */
+export function mergeLocalOnlyRows(
+  cloud: Tables,
+  local: Tables
+): { tables: Tables; kept: { entity: string; id: string }[] } {
+  const out = { ...cloud } as unknown as Record<string, unknown>
+  const kept: { entity: string; id: string }[] = []
+  for (const entity of ENTITIES) {
+    const cloudList = ((out[entity] as unknown as Record<string, unknown>[]) || []).slice()
+    const cloudIds = new Set(cloudList.map((r) => String((r as { id?: string })?.id || '')))
+    const localList = ((local as unknown as Record<string, unknown>)[entity] as unknown as Record<string, unknown>[]) || []
+    if (!Array.isArray(localList) || !localList.length) continue
+    for (const row of localList) {
+      const id = String((row as { id?: string })?.id || '')
+      if (!id || cloudIds.has(id)) continue
+      const pending = isRowPending(entity, id) || (row as { synced?: boolean }).synced === false
+      if (!pending) continue
+      cloudList.push(row)
+      cloudIds.add(id)
+      kept.push({ entity, id })
+    }
+    if (cloudList.length) out[entity] = cloudList
+  }
+  return { tables: out as unknown as Tables, kept }
+}
+
 export function repairStampLeaks(t: Tables): { tables: Tables; fixed: { entity: string; id: string; fields: string[] }[] } {
   const out = { ...t } as unknown as Record<string, unknown>
   const fixed: { entity: string; id: string; fields: string[] }[] = []

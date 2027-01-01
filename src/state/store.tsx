@@ -24,7 +24,7 @@ import { migrateDeviceBranches, migrateProductBranchStock, migrateStockByBranch,
 import { PERMISSIONS } from '@/lib/types'
 import { buildSeed, emptySeed } from '@/lib/seed'
 import { expectedCashOf } from '@/lib/metrics'
-import { highestKnownNumber, reserveNumberBlock, bootstrapPull, commitPullCursor, capAuditLog, getTombstones, isRowPending, markDeleted, markLocalEdit, pendingEditCount, purgeSecretFields } from '@/lib/sync'
+import { highestKnownNumber, reserveNumberBlock, bootstrapPull, commitPullCursor, capAuditLog, getTombstones, isRowPending, markDeleted, markLocalEdit, mergeLocalOnlyRows, pendingEditCount, purgeSecretFields } from '@/lib/sync'
 import { mergeDocs } from '@/lib/merge-docs'
 import { branchScopeIds, can as canAccess, missingBranch } from '@/lib/access'
 import { sellingBlocked } from '@/lib/trial'
@@ -573,9 +573,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         // 331: أي استثناء في التحميل كان بيسيب التطبيق على «جاري التحميل» للأبد
         console.error('Mina King POS load failed:', err)
         try {
+          // 485: **ممنوع** نكتب بذرة فوق مستند موجود — ده كان بيمسح بيانات الجهاز
+          // لو حصل استثناء في التحميل. البذرة تفضل في الذاكرة لحد ما التحميل ينجح.
           const fallback = isDemo() ? buildSeed() : emptySeed()
           setData(fallback)
-          await kvSet(isDemo() ? DEMO_DATA_KEY : DATA_KEY, fallback)
         } catch {
           /* the app still has to open */
         }
@@ -742,6 +743,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const key = biz.accountNumber
     if (!key) return { ok: false, rows: 0, applied: 0, error: 'no-cloud-key' }
     try {
+      // 485: أي شغل محلي لسه مرفوعش بيترفع **قبل** أي سحب/استبدال. لو فشل
+      // بيتعزل ويتبعت اسمه للمستخدم — ممنوع يتمسح أو يتغطى.
+      if (pendingEditCount() > 0) {
+        await runSync(true).catch(() => null)
+      }
       const res = await bootstrapPull(dataRef.current, key)
       if (res.tables) applySyncResult(res.tables)
       commitPullCursor(Number(res.cursor) || 0)
@@ -1595,8 +1601,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           if (!staffRows.some((x) => x.id === u.id)) staffRows.push(u)
         })
       })
+      // 485 (P0): الصفوف المحلية اللي لسه مرفوعتش بتتحفظ قبل أي كتابة — الدخول
+      // كان بيمسح فاتورة اتعملت واترفض رفعها (#3537).
+      const keepRes = mergeLocalOnlyRows(tables, dataRef.current)
+      if (keepRes.kept.length) {
+        diag(
+          'صفوف محلية محفوظة',
+          `${keepRes.kept.length} صف`,
+          keepRes.kept.slice(0, 6).map((k) => `${k.entity}.${k.id}`).join(' · ')
+        )
+      }
       const next: Tables = {
-        ...tables,
+        ...keepRes.tables,
         businesses: allBiz,
         branches: allBranches.length ? allBranches : base.branches.slice(0, 1),
         users: [owner, ...staffRows.filter((u) => u.id !== owner.id)]

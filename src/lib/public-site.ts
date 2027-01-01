@@ -15,7 +15,7 @@ type Row = { entity: string; row_id: string; payload: Record<string, unknown> | 
 export async function fetchUsedAccountNumbers(): Promise<number[]> {
   try {
     const rows = await restPublic<{ payload: { accountNumber?: string } | null }[]>(
-      `sync_rows?entity=eq.businesses&deleted=eq.false&select=payload&limit=1000`
+      `public_business_card?select=payload&limit=1000`
     )
     return rows
       .map((r) => Number(String(r.payload?.accountNumber || '').replace(/[^0-9]/g, '')))
@@ -49,19 +49,21 @@ async function restPublic<T>(path: string, init: RequestInit = {}): Promise<T> {
 /** Reads the published site for one account number (cloud_key). */
 export async function fetchPublicSite(cloudKey: string): Promise<PublicSiteData> {
   let key = cloudKey.trim().toUpperCase()
-  let rows = await restPublic<Row[]>(
-    `sync_rows?cloud_key=eq.${encodeURIComponent(key)}&entity=in.(businesses,products,categories,branches)&select=entity,row_id,payload,deleted`
-  )
+  const bizOf = async (k: string) =>
+    restPublic<Row[]>(`public_business_card?cloud_key=eq.${encodeURIComponent(k)}&select=entity,row_id,payload,deleted`)
+  const restOf = async (k: string) =>
+    restPublic<Row[]>(
+      `sync_rows?cloud_key=eq.${encodeURIComponent(k)}&entity=in.(products,categories,branches)&select=entity,row_id,payload,deleted`
+    )
+  let rows = [...(await bizOf(key)), ...(await restOf(key))]
   if (!rows.length) {
     // someone opened /site/<slug>: find the account that owns that menu slug
     const bySlug = await restPublic<{ cloud_key: string }[]>(
-      `sync_rows?entity=eq.businesses&deleted=eq.false&payload->>slug=eq.${encodeURIComponent(cloudKey.trim())}&select=cloud_key&limit=1`
+      `public_business_card?slug=eq.${encodeURIComponent(cloudKey.trim())}&select=cloud_key&limit=1`
     )
     if (bySlug.length) {
       key = bySlug[0].cloud_key
-      rows = await restPublic<Row[]>(
-        `sync_rows?cloud_key=eq.${encodeURIComponent(key)}&entity=in.(businesses,products,categories,branches)&select=entity,row_id,payload,deleted`
-      )
+      rows = [...(await bizOf(key)), ...(await restOf(key))]
     }
   }
   let business: Business | null = null
@@ -179,7 +181,7 @@ export async function fetchSitePublished(cloudKey: string): Promise<boolean | nu
     // no explicit publish row: the site is live when its business row is in the
     // cloud with site.published !== false, which is what the public page reads
     const biz = await restPublic<{ payload: { site?: { published?: boolean } } | null; deleted: boolean }[]>(
-      `sync_rows?cloud_key=eq.${encodeURIComponent(key)}&entity=eq.businesses&select=payload,deleted&limit=1`
+      `public_business_card?cloud_key=eq.${encodeURIComponent(key)}&select=payload,deleted&limit=1`
     )
     if (biz.length && !biz[0].deleted && biz[0].payload) return biz[0].payload.site?.published !== false
     return null

@@ -147,8 +147,12 @@ export default function StaffPage() {
     // من غير مجموعة مختارة مفيش حفظ خالص: مستخدم بصلاحية واحدة بيقعد يدور ليه مش شايف حاجة
     if (!edit.presetId) next.presetId = tx('اختار مجموعة صلاحيات — مفيش حفظ من غير مجموعة')
     else if (!edit.permissions.length) next.permissions = tx('المجموعة دي فاضية — علّم صلاحية واحدة على الأقل')
-    // التسلسل الإداري: ممنوع الشخص يرفع لنفسه أو يعمل دائرة (أ → ب → أ)
-    if (edit.reportsTo && wouldCycle(data.users, edit.id, edit.reportsTo)) {
+    // التسلسل الإداري: ممنوع الشخص يرفع لنفسه أو يعمل دائرة (أ → ب → أ).
+    // الفحص بيتم **بس لو المدير اتغيّر**: إسناد قديم سليم ممنوع يمنع تعديل أي
+    // حاجة تانية (ده اللي كان بيقفل النطاقات المخصّصة برسالة دائرة وهمية).
+    const stored = data.users.find((u) => u.id === edit.id)
+    const reportsToChanged = (edit.reportsTo || '') !== (stored?.reportsTo || '')
+    if (reportsToChanged && edit.reportsTo && wouldCycle(data.users, edit.id, edit.reportsTo)) {
       next.reportsTo = tx('الإسناد ده بيعمل دائرة — اختار مدير تاني')
     }
     // مفيش مستخدم من غير فرع: الفرع هو نطاق الصلاحية نفسه
@@ -171,6 +175,8 @@ export default function StaffPage() {
       ...ovs.map((r) => ({ branchId: r.branchId, role: r.role, permissions: r.permissions }))
     ]
     const record: User = { ...edit, branchIds: chosen.map((b) => b.id), branchGrants: grants }
+    // رابط قديم بيشاور على الشخص نفسه = بيانات بايظة مش اختيار: بنشيله بدل ما نمنع الحفظ
+    if (record.reportsTo === record.id) record.reportsTo = undefined
     // 491: باسورد فاضي في التعديل = ممنوع يمسح الموجود
     if (!isNewUser && !edit.password.trim()) {
       const old = data.users.find((u) => u.id === edit.id)
@@ -357,6 +363,7 @@ export default function StaffPage() {
             <option value="all">{tx('كل الأدوار')}</option>
             <option value="owner">{tx('مالك')}</option>
             <option value="manager">{tx('مدير')}</option>
+            <option value="accountant">{tx('محاسب')}</option>
             <option value="cashier">{tx('كاشير')}</option>
             <option value="staff">{tx('موظف')}</option>
           </select>
@@ -365,6 +372,7 @@ export default function StaffPage() {
             onClick={async () => {
               setEdit(blank())
               setOverrides([])
+              setErr({})
               setOpen(true)
             }}
           >
@@ -849,6 +857,7 @@ export default function StaffPage() {
                   onClick={async () => {
                     setEdit({ ...u, password: '' })
                     setOverrides(overridesOf(u))
+                    setErr({})
                     setOpen(true)
                   }}
                 >

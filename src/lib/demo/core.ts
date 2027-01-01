@@ -146,32 +146,6 @@ export const users: User[] = [
   }
 ]
 
-export const rolePresets: RolePreset[] = [
-  { id: 'rp_owner', name: 'مالك', base: 'owner', system: true, permissions: allPerms },
-  { id: 'rp_manager', name: 'مدير', base: 'manager', system: true, permissions: ['pos', 'discounts', 'refunds', 'products', 'inventory', 'tables', 'appointments', 'memberships', 'sessions', 'customers', 'marketing', 'suppliers', 'reports', 'staff'] },
-  { id: 'rp_supervisor', name: 'مشرف', base: 'manager', system: true, permissions: ['pos', 'discounts', 'refunds', 'products', 'tables', 'appointments', 'customers', 'reports'] },
-  { id: 'rp_accountant', name: 'محاسب', base: 'manager', system: true, permissions: ['reports', 'suppliers', 'inventory'] },
-  { id: 'rp_cashier', name: 'كاشير', base: 'cashier', system: true, permissions: ['pos', 'discounts', 'customers'] },
-  { id: 'rp_waiter', name: 'ويتر / صالة', base: 'cashier', system: true, permissions: ['pos', 'tables'] },
-  { id: 'rp_storekeeper', name: 'أمين مخزن', base: 'cashier', system: true, permissions: ['inventory', 'products'] },
-  { id: 'rp_marketing', name: 'مسؤول تسويق', base: 'cashier', system: true, permissions: ['marketing', 'customers'] }
-]
-
-export const platform = {
-  availableLocales: ['ar', 'en', 'de', 'fr', 'es', 'it', 'pt', 'nl', 'tr', 'ur', 'hi', 'ru', 'zh', 'ja', 'ko', 'id'],
-  localesVersion: 2,
-  currency: 'EGP',
-  taxRate: 14,
-  plans: [
-    { id: 'pl_starter', name: 'باقة مجانية', price: 0, maxBranches: 1, maxUsers: 2, modules: ['pos', 'products', 'reports'] },
-    // 369: التوصيل باقة نمو · ملك الدفع احترافية · KDS تابع للكاشير (pos)
-    { id: 'pl_growth', name: 'باقة نمو', price: 499, maxBranches: 3, maxUsers: 10, modules: ['pos', 'tables', 'delivery', 'products', 'inventory', 'customers', 'reports', 'qr'] },
-    { id: 'pl_pro', name: 'الباقة الاحترافية', price: 1000, maxBranches: 20, maxUsers: 50, modules: ['pos', 'tables', 'delivery', 'pay', 'appointments', 'memberships', 'sessions', 'products', 'inventory', 'customers', 'marketing', 'reports', 'qr'] }
-  ],
-  templates: [
-    { id: 'tpl_restaurant', name: 'قالب مطعم', note: 'أصناف + طاولات + منيو QR' },
-    { id: 'tpl_salon', name: 'قالب صالون', note: 'خدمات + مواعيد + كراسي' },
-    { id: 'tpl_gym', name: 'قالب جيم', note: 'اشتراكات + حصص يومية' },
-    { id: 'tpl_play', name: 'قالب بلايستيشن', note: 'أجهزة + جلسات بالوقت' }
-  ]
-}
+// قوالب الصلاحيات وإعدادات المنصة انتقلت لـ`seed-base` عشان الحساب الحقيقي
+// مايحمّلش بيانات العرض، ولسه بتتصدّر من هنا زي الأول.
+export { rolePresets, platform } from '../seed-base'

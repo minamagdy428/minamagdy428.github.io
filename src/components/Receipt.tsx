@@ -1,6 +1,6 @@
 'use client'
 import { useEffect, useState } from 'react'
-import QRCode from 'qrcode'
+import { qrDataURL } from '@/lib/qr'
 import type { Brand, Business, Sale } from '@/lib/types'
 import { fmtDateTime, money } from '@/lib/utils'
 import { useT } from '@/i18n/useT'
@@ -38,7 +38,7 @@ export function Receipt({
     // a tax-registered business gets the ZATCA (Fatoora) QR; everyone else keeps the plain receipt code
     // a phase-2 signed invoice carries its own nine-field QR: print that, not a fresh phase-1 one
     if (sale.zatca?.qr) {
-      QRCode.toDataURL(sale.zatca.qr, { width: 180, margin: 0 }).then(setQr).catch(() => undefined)
+      qrDataURL(sale.zatca.qr).then(setQr).catch(() => undefined)
       return
     }
     const payload = usesZatca(business)
@@ -50,7 +50,7 @@ export function Receipt({
           vatAmount: sale.tax || 0
         })
       : `${business.accountNumber}|${sale.number}|${(sale.total - (sale.tip || 0)).toFixed(2)}|${dateKeyIn(sale.at, business.timezone)}`
-    QRCode.toDataURL(payload, { width: 180, margin: 0 }).then(setQr).catch(() => undefined)
+    qrDataURL(payload).then(setQr).catch(() => undefined)
   }, [business.accountNumber, business.taxNumber, business.name, brand?.name, sale.number, sale.total, sale.tip, sale.at, sale.tax, sale.zatca?.qr])
   return (
     <div className="print-area" id="receipt" style={{ position: 'relative' }}>

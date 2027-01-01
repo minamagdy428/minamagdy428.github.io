@@ -113,18 +113,6 @@ function openingCashEntries(t: Tables): ManualEntry[] {
   return out
 }
 
-/**
- * بيانات البداية لحساب حقيقي: **من غير أي حساب أو بيزنس جاهز**.
- * الـseed فيه حساب مالك المنصة وبيزنس «مثال» — دول بتوع وضع العرض بس.
- * أي متصفح جديد كان بياخد نسخة منهم في البيانات الحقيقية، يعني أي حد يعرف
- * الباسورد الافتراضي يقدر يدخل كمالك المنصة، وبيزنس وهمي بيقعد في حساباته.
- */
-export function emptySeed(): Tables {
-  const full = buildSeed()
-  const out: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(full)) {
-    if (Array.isArray(v)) out[k] = k === 'rolePresets' ? v : []
-    else out[k] = v
-  }
-  return out as unknown as Tables
-}
+// `emptySeed` انتقلت لـ`seed-base` (الحساب الحقيقي مايحمّلش بيانات العرض)،
+// ولسه بتتصدّر من هنا لأي كود قديم بينادي عليها.
+export { emptySeed } from './seed-base'

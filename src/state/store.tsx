@@ -23,7 +23,7 @@ import { isRtl } from '@/i18n'
 import { writeLocale } from '@/i18n/useT'
 import { migrateDeviceBranches, migrateProductBranchStock, migrateStockByBranch, seedMap, withBranchDelta } from '@/lib/stock-scope'
 import { PERMISSIONS } from '@/lib/types'
-import { buildSeed, emptySeed } from '@/lib/seed'
+import { emptySeed } from '@/lib/seed-base'
 import { expectedCashOf } from '@/lib/metrics'
 import { highestKnownNumber, reserveNumberBlock, bootstrapPull, commitPullCursor, capAuditLog, getTombstones, isRowPending, markDeleted, markLocalEdit, mergeLocalOnlyRows, pendingEditCount, purgeSecretFields, quarantineSummary, saveLastSync } from '@/lib/sync'
 import { mergeDocs } from '@/lib/merge-docs'
@@ -93,15 +93,29 @@ function deletedAccountFor(email: string): boolean {
 }
 import { fetchDeletedAccounts, platformListAccounts } from '@/lib/public-site'
 
+/**
+ * بيانات وضع العرض — بتتحمّل وقت الحاجة بس. كانت متستوردة استاتيك في الستور،
+ * فكل حساب حقيقي (وكل صفحة) كان بينزّل ٧٠ كيلو بيانات تجريبية مابيستخدمهاش.
+ */
+async function demoSeed(): Promise<Tables | null> {
+  if (!isDemo()) return null
+  try {
+    const mod = await import('@/lib/seed')
+    return mod.buildSeed()
+  } catch {
+    return null
+  }
+}
+
 const DATA_KEY = 'mkp.data.v1'
 
 /**
  * Data saved by an older build can miss newer collections (rolePresets, platform.availableLocales, ...).
  * Merge whatever was stored on top of a fresh seed so a returning browser never crashes on a missing key.
  */
-function mergeStored(stored: Partial<Tables>): Tables {
+function mergeStored(stored: Partial<Tables>, base?: Tables): Tables {
   // وضع العرض بياخد بيانات العرض؛ الحساب الحقيقي بيبدأ فاضي (مفيش حساب جاهز ولا بيزنس وهمي)
-  const seed = isDemo() ? buildSeed() : emptySeed()
+  const seed = base || emptySeed()
   const merged: Tables = { ...seed, ...(stored as Tables) }
   merged.platform = { ...seed.platform, ...(stored.platform || {}) }
   // Arabic names for the default plans (older saved data still holds the English ones).
@@ -414,7 +428,7 @@ const AppCtx = createContext<Ctx | null>(null)
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false)
-  const [data, setData] = useState<Tables>(() => (isDemo() ? buildSeed() : emptySeed()))
+  const [data, setData] = useState<Tables>(() => emptySeed())
   // تنبيه الديمو (مرة واحدة في الجلسة) — أي كتابة في الديمو للعرض بس
   const [demoNotice, setDemoNotice] = useState(() => {
     if (typeof window === 'undefined' || !isDemo()) return false
@@ -455,6 +469,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     ;(async () => {
       try {
       const KEY = isDemo() ? DEMO_DATA_KEY : DATA_KEY
+      // البذرة بتحسب مرة واحدة للتحميل كله: بيانات العرض في الديمو، وهيكل فاضي في الحساب الحقيقي
+      const seed = (await demoSeed()) || emptySeed()
       let stored = await kvGet<Tables>(KEY)
       if (!alive) return
       // one-time migration: drop the old seeded theme so everyone starts on the
@@ -507,7 +523,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const DEV_MIG = 'mkp-stock-branch-v3'
       if (!localStorage.getItem(STOCK_MIG) || !localStorage.getItem(PROD_MIG) || !localStorage.getItem(DEV_MIG)) {
         // الترحيل بيمشي على البيانات اللي هتتفتح فعلًا — حتى أول مرة (ديمو/حساب جديد)
-        if (!stored) stored = isDemo() ? buildSeed() : emptySeed()
+        if (!stored) stored = seed
         const stock = migrateStockByBranch((stored.stockItems || []) as never[], stored.branches || [])
         const prods = migrateProductBranchStock((stored.products || []) as never[], stored.branches || [])
         const dev = migrateDeviceBranches(
@@ -540,9 +556,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           })
         )
       }
-      if (stored && stored.businesses?.length) setData(mergeStored(stored))
+      if (stored && stored.businesses?.length) setData(mergeStored(stored, seed))
       else {
-        const seed = isDemo() ? buildSeed() : emptySeed()
         setData(seed)
         await kvSet(KEY, seed)
       }
@@ -577,7 +592,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         try {
           // 485: **ممنوع** نكتب بذرة فوق مستند موجود — ده كان بيمسح بيانات الجهاز
           // لو حصل استثناء في التحميل. البذرة تفضل في الذاكرة لحد ما التحميل ينجح.
-          const fallback = isDemo() ? buildSeed() : emptySeed()
+          const fallback = (await demoSeed()) || emptySeed()
           setData(fallback)
         } catch {
           /* the app still has to open */
@@ -4991,13 +5006,14 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
 
   const reload = async () => {
     const stored = await kvGet<Tables>(DATA_KEY)
-    if (stored && stored.businesses?.length) setData(mergeStored(stored))
+    const base = (await demoSeed()) || emptySeed()
+    if (stored && stored.businesses?.length) setData(mergeStored(stored, base))
     const ops = await outboxList()
     setPendingCount(ops.length)
   }
 
-  const resetDemo = () => {
-    const seed = buildSeed()
+  const resetDemo = async () => {
+    const seed = (await demoSeed()) || emptySeed()
     persist(seed)
     setBusinessId(seed.businesses[0].id)
     setBranchId(seed.branches[0].id)

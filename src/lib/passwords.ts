@@ -1,4 +1,19 @@
-import bcrypt from 'bcryptjs'
+/**
+ * bcrypt بتتحمّل عند أول هاش/تحقق بس. كانت مستوردة استاتيك، فكل صفحة في
+ * التطبيق (حتى /pos) كانت بتنزّل ٢٠ كيلو منها وهي مش محتاجاها.
+ */
+type BcryptLib = {
+  hash: (v: string, rounds: number) => Promise<string>
+  compare: (v: string, h: string) => Promise<boolean>
+}
+let bcryptLib: BcryptLib | null = null
+async function bcrypt(): Promise<BcryptLib> {
+  if (!bcryptLib) {
+    const mod = (await import('bcryptjs')) as unknown as { default?: BcryptLib } & BcryptLib
+    bcryptLib = (mod.default || mod) as BcryptLib
+  }
+  return bcryptLib
+}
 
 /**
  * كلمات المرور: bcrypt (سيرفر-قابل للتحقق) + توافق مع القديم.
@@ -20,7 +35,8 @@ function isLegacyHash(value?: string | null): boolean {
 }
 
 export async function hashPassword(password: string): Promise<string> {
-  return bcrypt.hash(password, ROUNDS)
+  const lib = await bcrypt()
+  return lib.hash(password, ROUNDS)
 }
 
 async function verifyLegacy(password: string, stored: string): Promise<boolean> {
@@ -46,7 +62,8 @@ export async function verifyPassword(password: string, stored?: string | null): 
   if (!stored) return false
   if (isHashed(stored)) {
     try {
-      return await bcrypt.compare(password, stored)
+      const lib = await bcrypt()
+      return await lib.compare(password, stored)
     } catch {
       return false
     }

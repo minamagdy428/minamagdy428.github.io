@@ -32,7 +32,11 @@ export default function AppointmentsPage() {
   const [reChair, setReChair] = useState(1)
   const [weekOpen, setWeekOpen] = useState(false)
 
-  const services = rows<Product>('products').filter((p) => p.kind === 'service' && p.active && p.bookable !== false)
+  // 428: الخدمات بتتشال من الأصناف اللي نوعها «خدمة» — والصفوف القديمة اللي
+  // مفيهاش `kind` أو `active` ماينفعش تختفي من غير ما حد يعرف
+  const services = rows<Product>('products').filter(
+    (p) => (p.kind === 'service' || (p as unknown as { type?: string }).type === 'service') && p.active !== false && p.bookable !== false
+  )
   const staff = data.users.filter((u) => u.businessIds.includes(business?.id || '') && u.active)
   const [q, setQ] = useState('')
   const appts = useMemo(
@@ -57,7 +61,11 @@ export default function AppointmentsPage() {
     })
   }, [branch, date, duration, staffId, data.appointments])
 
-  const chairs = branch?.chairs || 1
+  // 428: لو عدد الكراسي مش متظبط للفرع، الحجز كان بيتقفل على «كرسي 1» — بقى
+  // فيه خانة تظبطه من هنا على طول
+  const chairsSet = Number(branch?.chairs || 0) > 0
+  const chairs = chairsSet ? Number(branch?.chairs) : 1
+  const [chairsDraft, setChairsDraft] = useState('')
 
   const resetForm = () => {
     setServiceIds([])
@@ -128,6 +136,27 @@ export default function AppointmentsPage() {
           <h1 className="text-[20px] font-black">{tx('المواعيد')}</h1>
           <p className="text-[12.5px] text-slate-400">
             {branch?.name} · {chairs} {tx('كرسي')} · {appts.length} {tx('موعد')} · {fmtDate(date)}
+            {branch && !chairsSet ? (
+              <span className="ms-2 inline-flex items-center gap-1">
+                <span className="text-coral font-bold">{tx('عدد الكراسي مش متظبط')}</span>
+                <input
+                  className="input input-sm w-16"
+                  type="number"
+                  min={1}
+                  dir="ltr"
+                  value={chairsDraft}
+                  placeholder="4"
+                  onChange={(e) => setChairsDraft(e.target.value)}
+                  onBlur={() => {
+                    const n = Number(chairsDraft)
+                    if (Number.isFinite(n) && n > 0) {
+                      update('branches', branch.id, { chairs: n } as never)
+                      toast.push(tx('تم ظبط عدد الكراسي') + ': ' + n)
+                    }
+                  }}
+                />
+              </span>
+            ) : null}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -337,7 +366,14 @@ export default function AppointmentsPage() {
                   </button>
                 )
               })}
-              {services.length === 0 && <span className="text-[12px] text-slate-500">{tx('مفيش خدمات — أضف صنف من نوع «خدمة»')}</span>}
+              {services.length === 0 && (
+                <span className="text-[12px] text-slate-500">
+                  {tx('مفيش خدمات — أضف صنف من نوع «خدمة»')}{' '}
+                  <Link href="/products" className="text-gold-200 underline">
+                    {tx('أضف خدمة')}
+                  </Link>
+                </span>
+              )}
             </div>
             {serviceIds.length > 0 && (
               <div className="mt-2 text-[12.5px] text-slate-300">

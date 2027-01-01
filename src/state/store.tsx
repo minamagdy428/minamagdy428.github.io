@@ -1133,6 +1133,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (res.repaired?.length) {
         diag('حقول بايظة اتصلحت', `${res.repaired.length} صف`, res.repaired.slice(0, 5).map((r) => `${r.entity}.${r.id}: ${r.fields.join(',')}`).join(' · '))
       }
+      if (res.keptLocal?.length) {
+        diag('صفوف محلية محفوظة', `${res.keptLocal.length} صف`, res.keptLocal.slice(0, 6).map((k) => `${k.entity}.${k.id}`).join(' · '))
+      }
+      if (res.foreign?.length) {
+        diag('صفوف نشاط تاني', `${res.foreign.length} صف`, res.foreign.slice(0, 6).map((f) => `${f.entity}.${f.id} → ${f.businessId}`).join(' · '))
+      }
       if (res.quarantined?.length) {
         const f = res.quarantined[0]
         diag('صف مرفوض من السيرفر', `${f.entity}.${f.row_id}`, `HTTP ${f.status} · ${res.quarantined.length} صف معزول · ${f.message}`)

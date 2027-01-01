@@ -618,6 +618,8 @@ export type PushResult = {
   deleted: number
   /** 516: صفوف رفضها السيرفر (4xx) واتعزلت بدل ما تحبس الطابور */
   quarantined?: { entity: string; row_id: string; status: number; message: string }[]
+  /** 517: صفوف نشاط تاني اتلقت على الجهاز — مبتترفعش ومبتتحذفش */
+  foreign?: { entity: string; id: string; businessId: string }[]
 }
 
 /**
@@ -696,6 +698,8 @@ export async function pushChanges(
   const now = new Date().toISOString()
   const out: SyncRow[] = []
   let deleted = 0
+  // 517: صفوف نشاط تاني بتتلقط هنا وبتتبعت في التقرير — مبتترفعش ومبتتحذفش
+  const foreign: { entity: string; id: string; businessId: string }[] = []
 
   for (const entity of ENTITIES) {
     // 345: الكيانات اللي مش من صلاحية المستخدم ماتتبعتش من الأصل
@@ -707,6 +711,16 @@ export async function pushChanges(
     for (const row of rows) {
       const id = String((row as { id?: string }).id || '')
       if (!id) continue
+      // 517: **حارس ملكية** — صف نشاط تاني مايتشالش أبدًا، حتى لو الكود اللي
+      // فوق اتغيّر يوم. مفتاح سحابة واحد شال بيانات نشاطين قبل كده (36 صف في
+      // MK-9015)، وده تسريب بين عملاء في منصة متعددة الأنشطة.
+      if (entity !== 'businesses' && entity !== 'users') {
+        const rowBiz = String((row as { businessId?: string }).businessId || '')
+        if (rowBiz && rowBiz !== businessId) {
+          foreign.push({ entity, id, businessId: rowBiz })
+          continue
+        }
+      }
       const raw = sanitizeForPush(syncableRow(entity, row as Record<string, unknown>))
       // 390: ادمج حقل بحقل مع آخر نسخة من السيرفر قبل الرفع
       const payload = mergeByField(raw, readRemote()[entity]?.[id])
@@ -908,10 +922,18 @@ export async function pushChanges(
     e.refused = refused
     throw e
   }
-  return { pushed: out.length - deleted, deleted, quarantined }
+  return { pushed: out.length - deleted, deleted, quarantined, foreign }
 }
 
-export type PullResult = { applied: number; removed: number; tables: Tables | null; incomplete?: boolean; cursor?: number }
+export type PullResult = {
+  applied: number
+  removed: number
+  tables: Tables | null
+  incomplete?: boolean
+  cursor?: number
+  /** 485: صفوف محلية محفوظة لأنها مش على السيرفر */
+  keptLocal?: { entity: string; id: string }[]
+}
 
 /**
  * Rows merged into the local copy. Shared by the incremental pull and the money
@@ -1196,7 +1218,9 @@ function applyRows(
   rows: SyncRow[],
   next: Tables,
   snap: Record<string, Record<string, string>>,
-  me: string
+  me: string,
+  businessId = '',
+  foreign: { entity: string; id: string; businessId: string }[] = []
 ): { applied: number; removed: number; maxSeen: string; maxRev: number } {
   let applied = 0
   let removed = 0
@@ -1206,6 +1230,15 @@ function applyRows(
     if (r.updated_at && r.updated_at > maxSeen) maxSeen = r.updated_at
     if (typeof r.rev === 'number' && r.rev > maxRev) maxRev = r.rev
     if (!(ENTITIES as readonly string[]).includes(r.entity)) continue
+    // 517: مفتاح السحابة شال قبل كده صفوف نشاط تاني — السحب ماينزّلهاش على
+    // جهاز النشاط ده، والعدد بيرجع في `foreign` عشان يبان مش يتخبى.
+    if (r.entity !== 'businesses' && r.entity !== 'users') {
+      const rowBiz = String((r.payload as { businessId?: string } | null)?.businessId || '')
+      if (rowBiz && businessId && rowBiz !== businessId) {
+        foreign.push({ entity: r.entity, id: r.row_id, businessId: rowBiz })
+        continue
+      }
+    }
     // 372: النسخة هي الحكم مش الفاعل. قبل كده أي صف كتبه نفس الجهاز كان بيتخطى
     // للأبد، فتغيير من لوحة المنصة أو جهاز تاني أو الداتابيز ماكانش بيوصل.
     // دلوقتي بنقارن updated_at بآخر نسخة شفناها لهذا الصف.
@@ -1382,6 +1415,8 @@ export async function pullChanges(data: Tables, businessId: string, cloudKey: st
   let applied = 0
   let removed = 0
   let maxSeen = ''
+  const foreignRows: { entity: string; id: string; businessId: string }[] = []
+  const serverDeleted = new Set<string>()
 
   // 1) incremental pull, paged: a truncated page must never advance the cursor
   // past rows it did not deliver
@@ -1396,7 +1431,8 @@ export async function pullChanges(data: Tables, businessId: string, cloudKey: st
     )
     if (!rows.length) break
     // 410: السجل يفضل على السيرفر — مابنزّلوش للجهاز
-    const r = applyRows(rows.filter((x) => x.entity !== 'auditLog'), next, snap, me)
+    for (const x of rows) if (x.deleted) serverDeleted.add(`${x.entity}:${x.row_id}`)
+    const r = applyRows(rows.filter((x) => x.entity !== 'auditLog'), next, snap, me, businessId, foreignRows)
     applied += r.applied
     removed += r.removed
     if (r.maxSeen > maxSeen) maxSeen = r.maxSeen
@@ -1419,7 +1455,7 @@ export async function pullChanges(data: Tables, businessId: string, cloudKey: st
         `sync_rows?cloud_key=eq.${key}&entity=in.(${MONEY_ENTITIES.join(',')})&order=updated_at.asc&limit=1000&offset=${page * 1000}`
       )
       if (!money.length) break
-      const r = applyRows(money, next, snap, me)
+      const r = applyRows(money, next, snap, me, businessId, foreignRows)
       applied += r.applied
       removed += r.removed
       if (r.maxRev > maxRev) maxRev = r.maxRev
@@ -1427,6 +1463,32 @@ export async function pullChanges(data: Tables, businessId: string, cloudKey: st
     }
   }
 
+  // 485 (P0): **ممنوع السحب يمسح صف محلي مش موجود على السيرفر.** الدمج كان
+  // بيبني المستند من صفوف السيرفر، فأي صف محلي لسه مرفوعش (أو اترفض) كان
+  // بيختفي مع أول pull — كده ضاعت فاتورة #3537 واتمسح صف منتج في الاختبار.
+  // الصف بيرجع للنسخة الجديدة، ويتسجل عدده، إلا لو محليًا معلّم حذف أو السيرفر
+  // نفسه باعت tombstone.
+  const keptLocal: { entity: string; id: string }[] = []
+  {
+    const tombs = getTombstones()
+    for (const entity of ENTITIES) {
+      const list = (next as unknown as Record<string, Record<string, unknown>[]>)[entity]
+      if (!Array.isArray(list)) continue
+      const ids = new Set(list.map((r) => String((r as { id?: string })?.id || '')))
+      const localList = ((data as unknown as Record<string, Record<string, unknown>[]>)[entity] || []) as Record<string, unknown>[]
+      if (!Array.isArray(localList)) continue
+      const t = tombs[entity] || {}
+      for (const row of localList) {
+        const id = String((row as { id?: string })?.id || '')
+        if (!id || ids.has(id) || t[id] || serverDeleted.has(`${entity}:${id}`)) continue
+        list.push(row)
+        ids.add(id)
+        keptLocal.push({ entity, id })
+      }
+    }
+    if (keptLocal.length && typeof console !== 'undefined')
+      console.info('[sync] kept local rows missing on the server', keptLocal.slice(0, 10))
+  }
   setSnap(snap)
   // 485: تشخيص مرئي لكل سحب — «pull: cursor=… → N صفوف» عشان أي جهاز متأخر يبان
   // من السجل بدل ما يفضل يرفع ومايستقبلش
@@ -1438,7 +1500,7 @@ export async function pullChanges(data: Tables, businessId: string, cloudKey: st
     cloudKey
   })
   // 473.2: المؤشر بيتكتب **بعد** ما الصفوف تتحفظ محليًا — `commitPullCursor`.
-  return { applied, removed, tables: applied || removed ? next : null, cursor: maxRev || sinceRev }
+  return { applied, removed, tables: applied || removed || keptLocal.length ? next : null, cursor: maxRev || sinceRev, keptLocal }
 }
 
 /**
@@ -1553,6 +1615,7 @@ export async function bootstrapPull(
     have[e] = new Set(list.map((x) => String(x.id)))
   }
   const addedPerEntity: Record<string, number> = {}
+  const tombstoned: string[] = []
   let rejected = 0
   for (const r of serverRows) {
     if (r.rev && r.rev > maxRev) maxRev = r.rev
@@ -1564,6 +1627,8 @@ export async function bootstrapPull(
     if (set.has(r.row_id)) continue // موجود عندنا: الزر مابيلمسش الموجود
     if (r.deleted || !r.payload) {
       rejected += 1
+      // 517: السطر بيقول الحقيقة — دول صفوف **محذوفة/فاضية على السيرفر**، وباسمها
+      if (tombstoned.length < 10) tombstoned.push(`${r.entity}.${r.row_id}${r.deleted ? '(deleted)' : '(no-payload)'}`)
       continue
     }
     const row = { ...(r.payload as Record<string, unknown>), id: r.row_id, __sat: r.updated_at, __rev: r.rev } as unknown as Record<string, unknown>
@@ -1583,7 +1648,7 @@ export async function bootstrapPull(
       at: new Date().toISOString(),
       kind: 'إصلاح من السحابة',
       target: cloudKey,
-      detail: `سيرفر=${rows} مضاف=${applied} موجود=${rows - applied - rejected} محذوف=${rejected} ${detail}`.trim()
+      detail: `سيرفر=${rows} مضاف=${applied} موجود=${rows - applied - rejected} محذوف-على-السيرفر=${rejected} ${detail}${tombstoned.length ? ' · ' + tombstoned.join(' ') : ''}`.trim()
     } as never)
     next.diagnostics = dg.slice(0, 2000)
   } catch {
@@ -1754,6 +1819,10 @@ export async function syncNow(
   quarantined: { entity: string; row_id: string; status: number; message: string }[]
   /** 516: حقول بايظة اتصلحت محليًا قبل الرفع */
   repaired: { entity: string; id: string; fields: string[] }[]
+  /** 517: صفوف نشاط تاني اتلقت على الجهاز — مبتترفعش */
+  foreign: { entity: string; id: string; businessId: string }[]
+  /** 485: صفوف محلية مش على السيرفر — اتحفظت مش اتمسحت */
+  keptLocal: { entity: string; id: string }[]
 }> {
   // 516: نصلّح أي طابع اتسرّب جوه البيانات **قبل** أي رفع، وإلا صف واحد يحبس الكل
   const repairedRes = repairStampLeaks(data)
@@ -1804,6 +1873,8 @@ export async function syncNow(
     tables: tables || (deduped.changed ? merged : null),
     cursor,
     quarantined: p.quarantined || [],
+    foreign: p.foreign || [],
+    keptLocal: [...(q.keptLocal || []), ...(after?.keptLocal || [])],
     repaired: fixed
   }
 }

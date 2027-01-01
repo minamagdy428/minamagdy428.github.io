@@ -191,11 +191,27 @@ export function deviceId(): string {
 
 // ---------------------------------------------------------------- auth
 async function authCall<T>(path: string, body: unknown, cfg: CloudCfg): Promise<T> {
-  const res = await fetch(`${cfg.url}/auth/v1/${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', apikey: cfg.key },
-    body: JSON.stringify(body)
-  })
+  // 545: نداءات المصادقة كانت خارج التتبّع — وهي أول من يتهم في أي تعليق
+  const t0 = Date.now()
+  const entry = { method: 'POST', path: `/auth/v1/${String(path).split('?')[0]}`, ms: -1, stage: currentStage, status: 0 }
+  try {
+    netLog.push(entry)
+  } catch {
+    /* ignore */
+  }
+  let res: Response
+  try {
+    res = await fetch(`${cfg.url}/auth/v1/${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: cfg.key },
+      body: JSON.stringify(body)
+    })
+  } catch (e) {
+    entry.ms = Date.now() - t0
+    throw e
+  }
+  entry.ms = Date.now() - t0
+  entry.status = res.status
   const text = await res.text()
   const json = text ? JSON.parse(text) : {}
   if (!res.ok) {
@@ -315,10 +331,28 @@ async function rest<T>(path: string, init: RequestInit = {}, timeoutMs = 45_000)
   const netStart = Date.now()
   const netPath = String(path).split('?')[0]
   const netMethod = String(init.method || 'GET').toUpperCase()
+  /**
+   * 545: المدخل بيتسجل **قبل** الطلب مش بعده. النداء اللي بيعلّق كان بيختفي من
+   * التتبّع تمامًا (لأن التسجيل بعد الرد)، فكنا بنشوف المراحل البطيئة بدون أي
+   * نداء — والسبب كان الطلب المعلّق نفسه. دلوقتي المدخل موجود من أول لحظة،
+   * ومدة الطلب المعلّق بتظهر سالبة (-1) لو لسه ما خلصش وقت الـflush.
+   */
+  const netEntry: { method: string; path: string; ms: number; stage: string; status?: number } = {
+    method: netMethod,
+    path: netPath,
+    ms: -1,
+    stage: currentStage
+  }
+  try {
+    netLog.push(netEntry)
+    if (netLog.length > 60) netLog = netLog.slice(-40)
+  } catch {
+    /* ignore */
+  }
   const recordNet = (status?: number) => {
     try {
-      netLog.push({ method: netMethod, path: netPath, ms: Date.now() - netStart, stage: currentStage, ...(status ? { status } : {}) })
-      if (netLog.length > 60) netLog = netLog.slice(-40)
+      netEntry.ms = Date.now() - netStart
+      if (status) netEntry.status = status
     } catch {
       /* ignore */
     }

@@ -38,7 +38,7 @@ export function makeMethod(businessId: ID, m: { name: string; kind: PaymentAccou
   return { id, businessId, name: m.name, kind: m.kind, active: true, system }
 }
 
-/** إجمالي المدفوع على فاتورة بيع: دفعات الكاشير الأصلية + معاملات كينج باي المرتبطة */
+/** إجمالي المدفوع على فاتورة بيع: دفعات الكاشير الأصلية + معاملات ملك الدفع المرتبطة */
 export function salePaid(sale: Sale, txns: PaymentTxn[]): number {
   const base = (sale.payments || []).reduce((a, p) => a + (Number(p.amount) || 0), 0)
   return base + txnsPaid(sale.id, txns)

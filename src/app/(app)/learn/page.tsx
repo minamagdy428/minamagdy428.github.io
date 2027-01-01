@@ -42,7 +42,7 @@ export default function LearnPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: GEMINI_SYSTEM }] },
-          contents: [{ role: 'user', parts: [{ text: `محتوى كينج بيو إديوكيشن:\n${learnCorpus()}\n\nالسؤال: ${question}` }] }],
+          contents: [{ role: 'user', parts: [{ text: `محتوى ملك بيو إديوكيشن:\n${learnCorpus()}\n\nالسؤال: ${question}` }] }],
           generationConfig: { temperature: 0.2, maxOutputTokens: 600 }
         })
       })
@@ -92,7 +92,7 @@ export default function LearnPage() {
   return (
     <div className="space-y-4">
       <SectionTitle
-        title={tx('كينج إديوكيشن')}
+        title={tx('ملك إديوكيشن')}
         hint={tx('شرح مكتوب بالصور لكل حاجة في النظام — منفصل تمامًا عن فيديوهات الشرح')}
       />
 
@@ -104,7 +104,7 @@ export default function LearnPage() {
               <Icon name="spark" size={17} className="text-gold-300" />
             </div>
             <div>
-              <div className="font-extrabold text-[13.5px]">{tx('اسأل مساعد كينج بيو')}</div>
+              <div className="font-extrabold text-[13.5px]">{tx('اسأل مساعد ملك بيو')}</div>
               <div className="text-[11.5px] text-slate-500">
                 {key ? tx('بيجاوب بمفتاح Gemini بتاعك') : tx('بيجاوب من محتوى الإديوكيشن — بدون مفتاح')}
               </div>

@@ -289,7 +289,7 @@ export default function PayPage() {
   return (
     <div className="space-y-4">
       <SectionTitle
-        title={tx('كينج باي')}
+        title={tx('ملك الدفع')}
         hint={tx('تسجيل ومتابعة كل المدفوعات — مفيش فلوس بتتحرك ولا ربط ببنوك أو بوابات دفع')}
         action={
           <button className="btn btn-gold" onClick={openNew}>

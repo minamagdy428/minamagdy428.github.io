@@ -5,7 +5,7 @@ import { PWARegister } from '@/components/PWARegister'
 import ChunkGuard from '@/components/ChunkGuard'
 
 export const metadata: Metadata = {
-  title: 'Mina King POS — كينج',
+  title: 'Mina King POS — ملك',
   description: 'نظام نقاط بيع وإدارة أعمال عربي متعدد الأنشطة — يعمل أوفلاين',
   manifest: '/manifest.webmanifest',
   appleWebApp: { capable: true, statusBarStyle: 'black-translucent', title: 'Mina King POS' },

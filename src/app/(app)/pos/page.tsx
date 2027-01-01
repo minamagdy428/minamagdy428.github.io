@@ -851,7 +851,7 @@ export default function POSPage() {
       {/* catalog */}
       <div className="min-w-0 space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <h1 className="text-[20px] font-black">{tx('كينج')}</h1>
+          <h1 className="text-[20px] font-black">{tx('ملك')}</h1>
           <div className="flex items-center gap-2">
             {branch && <span className="text-[12px] text-slate-400 hidden sm:inline">{branch.name}</span>}
             {can('products') && (

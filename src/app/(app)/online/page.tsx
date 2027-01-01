@@ -91,7 +91,7 @@ export default function OnlinePage() {
   return (
     <div className="space-y-3 max-w-[1100px]">
       <div>
-        <h1 className="text-[20px] font-black">{tx('كينج أونلاين')}</h1>
+        <h1 className="text-[20px] font-black">{tx('ملك أونلاين')}</h1>
         <p className="text-[12.5px] text-slate-400">
           {tx('موقع كامل لبيزنسك + الطلبات الأونلاين + منيو QR.')} · /menu?b={business.accountNumber}
         </p>

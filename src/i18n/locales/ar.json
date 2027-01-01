@@ -1,6 +1,6 @@
 {
   "nav.dashboard": "لوحة التحكم",
-  "nav.pos": "كينج",
+  "nav.pos": "ملك",
   "nav.orders": "الطلبات والفواتير",
   "nav.tables": "الطاولات والحجوزات",
   "nav.appointments": "المواعيد",
@@ -16,7 +16,7 @@
   "nav.admin": "لوحة المنصة",
   "nav.settings": "الإعدادات",
   "nav.backup": "النسخ الاحتياطي",
-  "nav.online": "كينج أونلاين",
+  "nav.online": "ملك أونلاين",
   "nav.audit": "سجل العمليات",
   "nav.about": "حول النظام",
   "nav.profile": "حسابي",
@@ -77,9 +77,9 @@
   "common.platformView": "أنت داخل كمالك المنصة",
   "common.platformOn": "على حساب",
   "common.noLimits": "(بدون حدود فروع أو مستخدمين أو اشتراك)",
-  "nav.pay": "كينج باي",
-  "nav.learn": "كينج إديوكيشن",
-  "nav.accounting": "كينج أكاونتنج",
+  "nav.pay": "ملك الدفع",
+  "nav.learn": "ملك إديوكيشن",
+  "nav.accounting": "ملك أكاونتنج",
   "nav.hr": "الموارد البشرية",
   "nav.kds": "شاشة المطبخ"
 }

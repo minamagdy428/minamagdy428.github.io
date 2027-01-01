@@ -164,7 +164,7 @@ export const platform = {
   taxRate: 14,
   plans: [
     { id: 'pl_starter', name: 'باقة مجانية', price: 0, maxBranches: 1, maxUsers: 2, modules: ['pos', 'products', 'reports'] },
-    // 369: التوصيل باقة نمو · كينج باي احترافية · KDS تابع للكاشير (pos)
+    // 369: التوصيل باقة نمو · ملك الدفع احترافية · KDS تابع للكاشير (pos)
     { id: 'pl_growth', name: 'باقة نمو', price: 499, maxBranches: 3, maxUsers: 10, modules: ['pos', 'tables', 'delivery', 'products', 'inventory', 'customers', 'reports', 'qr'] },
     { id: 'pl_pro', name: 'الباقة الاحترافية', price: 1000, maxBranches: 20, maxUsers: 50, modules: ['pos', 'tables', 'delivery', 'pay', 'appointments', 'memberships', 'sessions', 'products', 'inventory', 'customers', 'marketing', 'reports', 'qr'] }
   ],

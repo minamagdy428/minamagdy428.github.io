@@ -351,7 +351,7 @@ export interface Business {
   whatsapp?: string
   /** Public Linktree with King POS explainer videos (owner-only button). */
   linktreeUrl?: string
-  /** مفتاح Gemini المجاني بتاع صاحب الحساب — بيتحفظ مع إعدادات الحساب، وبيشغّل مساعد كينج بيو */
+  /** مفتاح Gemini المجاني بتاع صاحب الحساب — بيتحفظ مع إعدادات الحساب، وبيشغّل مساعد ملك بيو */
   aiKey?: string
   /** إعدادات الولاء (كسب/صرف النقاط) — الافتراضي 1 نقطة لكل 10، وقيمة النقطة = 1 */
   loyalty?: LoyaltyConfig
@@ -881,7 +881,7 @@ export interface PaymentAccount {
   note?: string
 }
 
-/** معاملة كينج باي: داخلة أو خارجة، مربوطة بفاتورة أو مستقلة. */
+/** معاملة ملك الدفع: داخلة أو خارجة، مربوطة بفاتورة أو مستقلة. */
 export interface PaymentTxn {
   id: ID
   businessId: ID
@@ -964,7 +964,7 @@ export interface PurchaseOrder {
   id: ID
   businessId: ID
   number: number
-  /** دفعات مسجّلة على أمر الشراء من كينج باي */
+  /** دفعات مسجّلة على أمر الشراء من ملك الدفع */
   payments?: { method: string; amount: number }[]
   supplierId?: ID
   supplierName?: string

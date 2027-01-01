@@ -179,7 +179,7 @@ export default function Dashboard() {
 
       <div className="grid sm:grid-cols-3 gap-2.5">
         {[
-          { href: '/pos', label: 'كينج', desc: 'كاشير · طاولات · مخزون · إنتاج · موظفين', icon: 'cart' },
+          { href: '/pos', label: 'ملك', desc: 'كاشير · طاولات · مخزون · إنتاج · موظفين', icon: 'cart' },
           { href: '/accounting', label: 'المحاسبي', desc: 'قيود · أستاذ · ميزانية · ضرائب · موارد بشرية', icon: 'chart' },
           { href: '/online', label: 'الأونلاين', desc: 'موقع · منيو QR · طلبات · فروع وتوصيل', icon: 'store' }
         ].map((sec) => (

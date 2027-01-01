@@ -122,7 +122,7 @@ export default function InventoryPage() {
   const itemsValue = branchItems.reduce((a, i) => a + stockItemCost(i, recipes, stockItems) * i.qty, 0)
   const totalStockValue = stockValue + itemsValue
 
-  /** رصيد المورد = إجمالي أوامر الشراء − المدفوع (دفعات الأمر + معاملات كينج باي المرتبطة) */
+  /** رصيد المورد = إجمالي أوامر الشراء − المدفوع (دفعات الأمر + معاملات ملك الدفع المرتبطة) */
   const supStats = (id: string) => {
     const list = pos.filter((p) => p.supplierId === id && p.status !== 'draft')
     const total = list.reduce((a, p) => a + p.total, 0)
@@ -1296,7 +1296,7 @@ export default function InventoryPage() {
                   note: supPay.supplier.name,
                   status: 'done'
                 } as PaymentTxn)
-                toast.push(tx('تم تسجيل الدفعة — بتظهر في كينج باي'))
+                toast.push(tx('تم تسجيل الدفعة — بتظهر في ملك الدفع'))
                 setSupPay(null)
               }}
             >

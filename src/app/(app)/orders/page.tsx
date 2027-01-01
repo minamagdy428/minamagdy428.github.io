@@ -871,7 +871,7 @@ export default function OrdersPage() {
               </div>
               {kingPay.filter((t) => t.invoiceId === view.id && t.status !== 'cancelled').length > 0 && (
                 <div className="mt-1 text-[11.5px] text-slate-400">
-                  {tx('دفعات كينج باي')}: {kingPay.filter((t) => t.invoiceId === view.id && t.status !== 'cancelled').map((t) => `${t.methodName} ${money(t.amount, cur)}`).join(' · ')}
+                  {tx('دفعات ملك الدفع')}: {kingPay.filter((t) => t.invoiceId === view.id && t.status !== 'cancelled').map((t) => `${t.methodName} ${money(t.amount, cur)}`).join(' · ')}
                 </div>
               )}
               {view.payments.length > 0 && (

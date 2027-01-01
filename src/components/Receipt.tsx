@@ -22,9 +22,9 @@ export function Receipt({
   sale: Sale
   business: Business
   brand?: Brand | null
-  /** دفعات كينج باي المرتبطة بالفاتورة — بتظهر كسطور دفع على الإيصال */
+  /** دفعات ملك الدفع المرتبطة بالفاتورة — بتظهر كسطور دفع على الإيصال */
   extraPayments?: { name: string; amount: number }[]
-  /** إجمالي المدفوع (دفعات الكاشير + كينج باي) */
+  /** إجمالي المدفوع (دفعات الكاشير + ملك الدفع) */
   paid?: number
   /** الباقي على العميل */
   remaining?: number

@@ -9,7 +9,7 @@ import type { ManualEntry } from './types'
 
 const BIZ = businesses[0].id
 
-/** كينج باي: الطرق الثلاثة الافتراضية لأي حساب، والنسخة التجريبية بتبدأ بيها */
+/** ملك الدفع: الطرق الثلاثة الافتراضية لأي حساب، والنسخة التجريبية بتبدأ بيها */
 const paymentAccounts = [
   { id: 'pm_cash', businessId: BIZ, name: 'كاش', kind: 'cash' as const, active: true, system: true },
   { id: 'pm_instapay', businessId: BIZ, name: 'إنستا بي', kind: 'instapay' as const, active: true, system: true },

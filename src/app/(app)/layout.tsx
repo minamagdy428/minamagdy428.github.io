@@ -18,14 +18,14 @@ import { hasActiveSubscription, sellingBlocked, trialDaysLeftOf } from '@/lib/tr
 
 type Section = 'pos' | 'acc' | 'online' | 'all'
 const SECTIONS: { key: Exclude<Section, 'all'>; label: string; icon: string; home: string; perm?: string }[] = [
-  { key: 'pos', label: 'كينج', icon: 'cart', home: '/dashboard', perm: 'pos' },
-  { key: 'acc', label: 'كينج أكاونتنج', icon: 'chart', home: '/accounting', perm: 'reports' },
-  { key: 'online', label: 'كينج أونلاين', icon: 'store', home: '/online', perm: 'products' }
+  { key: 'pos', label: 'ملك', icon: 'cart', home: '/dashboard', perm: 'pos' },
+  { key: 'acc', label: 'ملك أكاونتنج', icon: 'chart', home: '/accounting', perm: 'reports' },
+  { key: 'online', label: 'ملك أونلاين', icon: 'store', home: '/online', perm: 'products' }
 ]
 const NAV: { href: string; label: string; key: string; icon: string; perm?: string; module?: string; ownerOnly?: boolean; sec?: Section }[] = [
   { href: '/profile', label: 'حسابي', key: 'nav.profile', icon: 'users', sec: 'all' },
   { href: '/dashboard', label: 'لوحة التحكم', key: 'nav.dashboard', icon: 'chart', sec: 'all' },
-  { href: '/pos', label: 'كينج', key: 'nav.pos', icon: 'cart', perm: 'pos', sec: 'pos' },
+  { href: '/pos', label: 'ملك', key: 'nav.pos', icon: 'cart', perm: 'pos', sec: 'pos' },
   { href: '/orders', label: 'الطلبات والفواتير', key: 'nav.orders', icon: 'file', perm: 'pos', sec: 'pos' },
   { href: '/kds', label: 'شاشة المطبخ', key: 'nav.kds', icon: 'chart', perm: 'pos', sec: 'pos' },
   { href: '/tables', label: 'الطاولات والحجوزات', key: 'nav.tables', icon: 'table', perm: 'tables', module: 'tables', sec: 'pos' },
@@ -38,11 +38,11 @@ const NAV: { href: string; label: string; key: string; icon: string; perm?: stri
   { href: '/customers', label: 'العملاء', key: 'nav.customers', icon: 'users', perm: 'customers', sec: 'pos' },
   { href: '/qr', label: 'منيو QR', key: 'nav.qr', icon: 'qr', perm: 'products', sec: 'online' },
   { href: '/marketing', label: 'التسويق والولاء', key: 'nav.marketing', icon: 'spark', perm: 'marketing', sec: 'pos' },
-  { href: '/accounting', label: 'كينج أكاونتنج', key: 'nav.accounting', icon: 'chart', perm: 'reports', sec: 'acc' },
-  { href: '/pay', label: 'كينج باي', key: 'nav.pay', icon: 'card', perm: 'pos', sec: 'acc' },
+  { href: '/accounting', label: 'ملك أكاونتنج', key: 'nav.accounting', icon: 'chart', perm: 'reports', sec: 'acc' },
+  { href: '/pay', label: 'ملك الدفع', key: 'nav.pay', icon: 'card', perm: 'pos', sec: 'acc' },
   { href: '/hr', label: 'الموارد البشرية', key: 'nav.hr', icon: 'users', perm: 'staff', sec: 'acc' },
-  { href: '/online', label: 'كينج أونلاين', key: 'nav.online', icon: 'store', perm: 'products', sec: 'online' },
-  { href: '/learn', label: 'كينج إديوكيشن', key: 'nav.learn', icon: 'spark', sec: 'all' },
+  { href: '/online', label: 'ملك أونلاين', key: 'nav.online', icon: 'store', perm: 'products', sec: 'online' },
+  { href: '/learn', label: 'ملك إديوكيشن', key: 'nav.learn', icon: 'spark', sec: 'all' },
   { href: '/reports', label: 'التقارير', key: 'nav.reports', icon: 'chart', perm: 'reports', sec: 'all' },
   { href: '/staff', label: 'الموظفين', key: 'nav.staff', icon: 'users', perm: 'staff', sec: 'pos' },
   { href: '/admin', label: 'لوحة المنصة', key: 'nav.admin', icon: 'store', ownerOnly: true, sec: 'all' },
@@ -554,8 +554,8 @@ const NEED_LABEL: Record<string, string> = {
                     target="_blank"
                     rel="noreferrer"
                     className="hidden sm:grid w-9 h-9 rounded-full bg-gradient-to-b from-sky-400/25 to-sky-600/25 border border-sky-400/40 place-items-center hover:opacity-90"
-                    title={tx('شرح كينج — فيديوهات تعليمية')}
-                    aria-label={tx('شرح كينج')}
+                    title={tx('شرح ملك — فيديوهات تعليمية')}
+                    aria-label={tx('شرح ملك')}
                   >
                     <Icon name="users" size={16} className="text-sky-200" />
                   </a>
@@ -564,8 +564,8 @@ const NEED_LABEL: Record<string, string> = {
                     type="button"
                     onClick={() => router.push('/settings')}
                     className="hidden sm:grid w-9 h-9 rounded-full bg-gradient-to-b from-sky-400/15 to-sky-600/15 border border-sky-400/30 place-items-center opacity-70 hover:opacity-100"
-                    title={tx('شرح كينج — ضيف اللينك من الإعدادات')}
-                    aria-label={tx('شرح كينج')}
+                    title={tx('شرح ملك — ضيف اللينك من الإعدادات')}
+                    aria-label={tx('شرح ملك')}
                   >
                     <Icon name="users" size={16} className="text-sky-200" />
                   </button>

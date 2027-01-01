@@ -859,9 +859,9 @@ export default function SettingsPage() {
             </div>
           )}
           <div className="rounded-xl border border-gold-400/25 bg-gold-400/5 p-3 space-y-2">
-            <div className="text-[12.5px] font-bold">{tx('مساعد كينج إديوكيشن — مفتاح Gemini')}</div>
+            <div className="text-[12.5px] font-bold">{tx('مساعد ملك إديوكيشن — مفتاح Gemini')}</div>
             <p className="text-[11.5px] text-slate-400 leading-6">
-              {tx('المساعد بيجاوب من محتوى «كينج إديوكيشن» من غير مفتاح. لو حطيت مفتاح Gemini المجاني بتاعك، بيرد ردود أذكى على أسئلة فريقك.')}
+              {tx('المساعد بيجاوب من محتوى «ملك إديوكيشن» من غير مفتاح. لو حطيت مفتاح Gemini المجاني بتاعك، بيرد ردود أذكى على أسئلة فريقك.')}
             </p>
             {business.aiKey ? (
               <div className="flex items-center gap-2">

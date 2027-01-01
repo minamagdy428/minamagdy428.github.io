@@ -966,12 +966,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (sizeTick.current % 10 === 1) {
       try {
         const size = JSON.stringify(onDisk).length
-        if (size > 3_000_000)
+        if (size > 3_000_000) {
+          const mb = Math.round(size / 100_000) / 10
+          // 495: الرقم اللي بيتقال لازم يكون حقيقي. قبل كده كانت الرسالة بتقول
+          // «من ~5 ميجا» وبتطلع مع 5.9 — رقم أكبر من الحد اللي بتدّعي إنه الحد.
+          // بنسأل المتصفح عن السعة الحقيقية، ولو ماعندهاش بنقول الحجم بس.
           setStorageWarn(
-            'البيانات على الجهاز قربت من حد المتصفح (' +
-              Math.round(size / 100_000) / 10 +
-              ' ميجا من ~5) — نزّل نسخة احتياطية من الإعدادات، ومتسيبش الجهاز من غير نسخة.'
+            `البيانات على الجهاز وصلت ${mb} ميجا — نزّل نسخة احتياطية من الإعدادات، ومتسيبش الجهاز من غير نسخة.`
           )
+          void (async () => {
+            try {
+              const est = await navigator.storage?.estimate?.()
+              const quota = Number(est?.quota) || 0
+              if (quota <= 0) return
+              const used = Number(est?.usage) || size
+              const u = Math.round(used / 100_000) / 10
+              const q = Math.round(quota / 100_000) / 10
+              setStorageWarn(
+                `البيانات على الجهاز ${u} ميجا من ${q} ميجا المتاحة للمتصفح — نزّل نسخة احتياطية من الإعدادات، ومتسيبش الجهاز من غير نسخة.`
+              )
+            } catch {
+              /* ignore */
+            }
+          })()
+        }
         else if (idbFallback)
           setStorageWarn('التخزين على الجهاز ده محدود (المتصفح رفض IndexedDB) — البيانات بتتحفظ في مساحة أصغر، ونزّل نسخة احتياطية كل يوم.')
         else if (storageWarn) setStorageWarn('')

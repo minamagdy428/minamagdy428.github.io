@@ -227,6 +227,32 @@ export default function StaffPage() {
   /** هوية المتصفح الحالي — بتتقرأ بعد أول رسم عشان مفيش فرق بين السيرفر والمتصفح */
   const [myDevice, setMyDevice] = useState('')
   useEffect(() => setMyDevice(deviceId()), [])
+  /** 496: عمود المستخدم بيقول «مين داخل» — الاختيار بيظهر بس لما تدوس على الاسم */
+  const [pickUser, setPickUser] = useState('')
+  /**
+   * 496: آخر نشاط كان بيتكتب وقت الربط بس، فكل الأجهزة كانت بتورّي نفس اللحظة
+   * القديمة للأبد. دلوقتي الجهاز نفسه بيسجّل حضوره (والمستخدم اللي داخل عليه)
+   * كل ما الشاشة تفتح، بحد أدنى دقيقة بين كل تسجيل.
+   */
+  useEffect(() => {
+    const me = myDevice
+    if (!me) return
+    const at = new Date().toISOString()
+    branches.forEach((b) => {
+      const list = (b.terminals || []) as Terminal[]
+      const hit = list.find((t) => t.deviceId === me)
+      if (!hit) return
+      const fresh = hit.lastSeenAt && Date.now() - Date.parse(hit.lastSeenAt) < 60_000
+      const sameUser = (hit.userId || '') === (user?.id || '')
+      if (fresh && sameUser) return
+      update('branches', b.id, {
+        terminals: list.map((t) =>
+          t.deviceId === me ? { ...t, lastSeenAt: at, userId: user?.id || t.userId, signedInAt: t.signedInAt || at } : t
+        )
+      } as never)
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [myDevice])
   const bindTerminal = (branchId: string, t: Terminal) => {
     const me = myDevice || deviceId()
     if (!me) return
@@ -430,6 +456,19 @@ export default function StaffPage() {
           </Card>
           <Card>
             <SectionTitle title={tx('أجهزة الفروع')} hint={tx('مين داخل على الجهاز، آخر نشاط، وفصل فوري لو الجهاز اتسرق أو اتباع')} />
+            <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-slate-400">
+              <span>
+                {tx('الجهاز ده')}: <b dir="ltr" className="text-slate-200">{myDevice ? myDevice.slice(-8) : '…'}</b>
+              </span>
+              {(() => {
+                const mine = terminals.find((t) => t.deviceId && t.deviceId === myDevice && !t.revokedAt)
+                return mine ? (
+                  <Badge tone="sky">{mine.name}</Badge>
+                ) : (
+                  <span className="text-gold-200">{tx('المتصفح ده مش مربوط بأي جهاز — اربطه بزر «اربط الجهاز ده» في الصف الصح.')}</span>
+                )
+              })()}
+            </div>
             {!terminals.length ? (
               <Empty text={tx('مفيش أجهزة متسجلة لسه')} />
             ) : (
@@ -455,12 +494,28 @@ export default function StaffPage() {
                           <td className="p-2">{tx(kindLabel(t.kind))}</td>
                           <td className="p-2">{t.branchName}</td>
                           <td className="p-2">
-                            <select className="input py-1" value={t.userId || ''} onChange={(e) => setTerminalUser(t.branchId, t, e.target.value)}>
-                              <option value="">{tx('من غير مستخدم')}</option>
-                              {allStaff.map((u) => (
-                                <option key={u.id} value={u.id}>{u.name}</option>
-                              ))}
-                            </select>
+                            {pickUser === t.id ? (
+                              <select
+                                className="input py-1"
+                                autoFocus
+                                value={t.userId || ''}
+                                onChange={(e) => {
+                                  setTerminalUser(t.branchId, t, e.target.value)
+                                  setPickUser('')
+                                }}
+                                onBlur={() => setPickUser('')}
+                              >
+                                <option value="">{tx('من غير مستخدم')}</option>
+                                {allStaff.map((u) => (
+                                  <option key={u.id} value={u.id}>{u.name}</option>
+                                ))}
+                              </select>
+                            ) : (
+                              <button type="button" className="text-right hover:text-gold-200" title={tx('تغيير المستخدم')} onClick={() => setPickUser(t.id)}>
+                                {who ? who.name : <span className="text-slate-500">{tx('من غير مستخدم')}</span>}
+                                {t.signedInAt ? <span className="text-[10.5px] text-slate-500"> · {tx('دخل')} {fmtDateTime(t.signedInAt)}</span> : null}
+                              </button>
+                            )}
                           </td>
                           <td className="p-2 text-slate-400" dir="ltr">
                             {t.lastSeenAt ? fmtDateTime(t.lastSeenAt) : tx('لسه مادخلش')}
@@ -491,7 +546,7 @@ export default function StaffPage() {
             )}
             {terminals.some((t) => t.userId) && (
               <div className="text-[11px] text-slate-500 mt-2">
-                {tx('آخر نشاط بيتحدث لما الجهاز يزامن. الفصل بيمنع الكتابة من الجهاز فورًا.')}
+                {tx('آخر نشاط بيتحدث لما الجهاز يفتح الشاشة أو يزامن. الفصل بيمنع الكتابة من الجهاز فورًا.')}
               </div>
             )}
           </Card>

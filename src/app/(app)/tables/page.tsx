@@ -134,7 +134,7 @@ export default function TablesPage() {
   const [now, setNow] = useState(Date.now())
 
   useMemo(() => {
-    const t = setInterval(() => setNow(Date.now()), 30000)
+    const t = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(t)
   }, [])
 
@@ -515,7 +515,7 @@ export default function TablesPage() {
                       {t.active === false ? <Badge tone="coral">{tx('موقوفة')}</Badge> : <Badge tone="mint">{tx('نشطة')}</Badge>}
                     </div>
                     <div className="flex gap-1 justify-end mt-2">
-                      <button className="btn-dark px-2.5 py-1" onClick={() => setTableEdit({ ...t })}>
+                      <button className="btn-dark px-2.5 py-1" onClick={() => setTableEdit({ ...t, seats: tableSeats(t) })}>
                         <Icon name="edit" size={14} /> {tx('تعديل')}
                       </button>
                       <button
@@ -564,7 +564,7 @@ export default function TablesPage() {
                       </td>
                       <td className="td">
                         <div className="flex gap-1 justify-end">
-                          <button className="p-1.5 rounded-lg hover:bg-white/10" onClick={() => setTableEdit({ ...t })}>
+                          <button className="p-1.5 rounded-lg hover:bg-white/10" onClick={() => setTableEdit({ ...t, seats: tableSeats(t) })}>
                             <Icon name="edit" size={15} />
                           </button>
                           <button
@@ -862,7 +862,13 @@ export default function TablesPage() {
                 const sec = sections.find((x) => x.id === tableEdit.sectionId)
                 // 436: السعة بتتحفظ في `chairs` و`seats` مع بعض — الداتا القديمة
                 // والجديدة بيقراها نفس الهيلبر
-                const payload = { ...tableEdit, chairs: tableEdit.seats, zone: sec?.name || tableEdit.zone }
+                // 449/450: الفورم كان بيفتح بخانة مقاعد فاضية (الصف بيحفظ `chairs`)
+                // والحفظ بيكتب `chairs: undefined` — يعني يمسح السعة. الرقم بيتقرا
+                // من الاتنين، ولو الصف القديم مالوش سعة بنرفض الحفظ برسالة.
+                const existing = tables.find((t) => t.id === tableEdit.id)
+                const seats = Number(tableEdit.seats) || tableSeats(existing) || 0
+                if (!seats || seats < 1) return toast.push(tx('عدد المقاعد مطلوب'), 'err')
+                const payload = { ...tableEdit, seats, chairs: seats, zone: sec?.name || tableEdit.zone }
                 const exists = tables.some((t) => t.id === tableEdit.id)
                 if (exists) update('tables', tableEdit.id, payload)
                 else insert('tables', payload)

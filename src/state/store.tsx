@@ -2827,7 +2827,9 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
   const saleCounterKey = (branchId?: string) => `mkp.lastSale.v2.${business?.id || 'none'}.${branchId || branch?.id || 'main'}`
   const claimSaleNumber = async (branchId?: string): Promise<number> => {
     const b = branchId || branch?.id
-    const rows = dataRef.current.sales.filter((x) => !b || !x.branchId || x.branchId === b)
+    // 442: السلسلة **لكل فرع** — أكبر رقم على مستوى النشاط كان بيخلي الرئيسي
+    // ياخد 3053 من الفرع الصغير. الأرقام بتتحسب من فواتير نفس الفرع بس.
+    const rows = dataRef.current.sales.filter((x) => (x.branchId || '') === (b || ''))
     const maxUsed = rows.reduce((m, x) => Math.max(m, Number(x.number) || 0), 0)
     const start = nextSaleNumber(b) - 1
     const floor = Math.max(start, maxUsed)

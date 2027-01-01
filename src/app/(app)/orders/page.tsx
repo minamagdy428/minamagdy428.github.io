@@ -1,4 +1,5 @@
 'use client'
+import { refundedOf, remainingOf } from '@/lib/refunds'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useApp } from '@/state/store'
@@ -432,9 +433,7 @@ export default function OrdersPage() {
                               setAsk({ kind: 'refund', sale: s })
                               setAskErr('')
                               // 459: الدايلوج بيفتح بالمتبقي (الإجمالي − المرتجع قبل كده)
-                              setAskAmount(
-                                String(Math.round((s.total - (Number(s.refundedAmount) || 0)) * 100) / 100)
-                              )
+                              setAskAmount(String(remainingOf(s)))
                               setAskReason('')
                               setAskSecret('')
                             }}
@@ -521,21 +520,12 @@ export default function OrdersPage() {
                   {Number(askAmount) <= 0 ? <span className="text-coral font-bold">{tx('مبلغ الاسترجاع لازم يكون أكبر من صفر')}</span> : null}
                   {tx('من إجمالي')} {money(ask.sale.total, cur)}
                   {' · '}
-                  {tx('مرتجع قبل كده')} {money(Number(ask.sale.refundedAmount) || 0, cur)}
+                  {tx('مرتجع قبل كده')} {money(refundedOf(ask.sale), cur)}
                   {' · '}
-                  {tx('المتبقي')}{' '}
-                  {money(
-                    Math.round((ask.sale.total - (Number(ask.sale.refundedAmount) || 0)) * 100) / 100,
-                    cur
-                  )}
-                  {Number(askAmount) >
-                  Math.round((ask.sale.total - (Number(ask.sale.refundedAmount) || 0)) * 100) / 100 + 0.005 ? (
+                  {tx('المتبقي')} {money(remainingOf(ask.sale), cur)}
+                  {Number(askAmount) > remainingOf(ask.sale) + 0.005 ? (
                     <div className="text-coral font-bold mt-1">
-                      {tx('أكبر من المتبقي — أقصى مبلغ')}{' '}
-                      {money(
-                        Math.round((ask.sale.total - (Number(ask.sale.refundedAmount) || 0)) * 100) / 100,
-                        cur
-                      )}
+                      {tx('أكبر من المتبقي — أقصى مبلغ')} {money(remainingOf(ask.sale), cur)}
                     </div>
                   ) : null}
                 </div>

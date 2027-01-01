@@ -1,4 +1,5 @@
 'use client'
+import { refundStateOf } from '@/lib/refunds'
 import { sameValue, stableStr } from '@/lib/stable'
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type {
@@ -3400,8 +3401,8 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     // 459: الاسترجاع بيتراكم — الأساس هو **المتبقي** بعد المرتجعات السابقة، مش
     // إجمالي الفاتورة. قبل كده استرجاع تاني كان بيستبدل `refundedAmount` بدل ما
     // يزوّد عليه، فالفلوس كانت تتبلع بصمت والكاشير يشوف «تم».
-    const already = Math.round((Number(sale.refundedAmount) || 0) * 100) / 100
-    const remaining = Math.round((sale.total - already) * 100) / 100
+    // 461: كل الأرقام من `refunds[]` — مش من حقل مخزّن ممكن يبقى «آخر حركة» بس
+    const { refunded: already, remaining } = refundStateOf(sale)
     if (remaining <= 0.005) throw new Error(`الفاتورة #${sale.number} مسترجعة بالكامل — مفيش مبلغ متبقي`)
     const asked = amount === undefined ? remaining : Number(amount)
     // مبلغ غير صالح = مفيش استرجاع: مفيش clamp صامت لفلوس
@@ -3416,8 +3417,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       refundedBy: approvedBy ? approvedBy + ' (اعتماد مدير)' : who,
       refundedAt: new Date().toISOString(),
       voidReason: reason || sale.voidReason,
-      refundReason: reason || '',
-      refundedAmount: refundAmount
+      refundReason: reason || ''
     }
     const nextProducts = data.products.map((p) => {
       const line = sale.lines.find((l) => l.productId === p.id)
@@ -3485,6 +3485,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
               ...s,
               // 351: الاسترجاع الجزئي مايغيّرش حالة الدفع — الفاتورة تفضل
               // «مدفوعة»/«مدفوعة جزئيًا» والمرتجع ليه حالته الخاصة
+              ...trail,
               status: fullyRefunded ? 'refunded' : s.status === 'refunded' ? 'refunded' : s.status,
               refundStatus: fullyRefunded ? 'refunded' : 'partially_refunded',
               refundedAmount: newRefunded,
@@ -3492,8 +3493,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
               refunds: [
                 ...(s.refunds || []),
                 { at: new Date().toISOString(), amount: refundAmount, reason: reason || '', by: trail.refundedBy }
-              ],
-              ...trail
+              ]
             }
           : s
       ),

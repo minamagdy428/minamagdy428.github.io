@@ -844,6 +844,18 @@ export function mergeByField(localRaw: Record<string, unknown>, remoteRaw: Recor
     if (k === '__mt' || k === 'updatedAt' || k === 'createdAt') continue
     const lt = lm[k] || ''
     const rt = rm[k] || ''
+    /**
+     * 555: **الدمج جمعي — القيمة الفاضية في السيرفر مش أمر بمسح.**
+     * لو الحقل موجود محليًا بقيمة ونسخة السيرفر فاضية (null/undefined/'')،
+     * القيمة المحلية تفضل. قبل كده `closedAt` رجع null بعد ما الوردية اتقفلت،
+     * لأن الدمج أخد الفاضي من السيرفر.
+     */
+    const emptyRemote = remote[k] === null || remote[k] === undefined || remote[k] === ''
+    const localHasValue = local[k] !== null && local[k] !== undefined && local[k] !== ''
+    if (emptyRemote && localHasValue) {
+      out[k] = local[k]
+      continue
+    }
     if (rt && rt > lt) out[k] = remote[k]
     else if (lt) out[k] = local[k]
     else out[k] = remoteRowNewer ? remote[k] : local[k]
@@ -995,7 +1007,10 @@ export async function pushChanges(
         blocked.push({ entity, id, reason: 'scope' })
         continue
       }
-      const raw = sanitizeForPush(syncableRow(entity, row as Record<string, unknown>))
+      const cleanedRow = Object.fromEntries(
+        Object.entries(syncableRow(entity, row as Record<string, unknown>)).filter(([, v]) => v !== undefined)
+      )
+      const raw = sanitizeForPush(cleanedRow)
       // 390: ادمج حقل بحقل مع آخر نسخة من السيرفر قبل الرفع
       const payload = mergeByField(raw, readRemote()[entity]?.[id])
       const sig = signature(payload)
@@ -1236,10 +1251,12 @@ export async function pushChanges(
         }
         if (lost.length) {
           // 532: حقول ضاعت في صف معين — بيتعزل الصف نفسه بدل ما الكيان كله يفشل
+          // 555: سبب الرفض بيتكتب بالحقل نفسه — مش كلمة «مرفوض» بس
+          const lostList = [...new Set(lost)].slice(0, 5).join(',')
           const badRows = chunk
             .filter((c) => rows2.some((r) => r && String(r.row_id) === String(c.row_id)))
             .slice(0, 5)
-            .map((c) => ({ entity, row_id: String(c.row_id), status: 409, message: 'push-field-lost' }))
+            .map((c) => ({ entity, row_id: String(c.row_id), status: 409, message: `push-field-lost: ${lostList}` }))
           if (badRows.length) {
             quarantineRows(badRows)
             quarantined.push(...badRows)

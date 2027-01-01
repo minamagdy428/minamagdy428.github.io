@@ -931,6 +931,8 @@ export interface DiningTable {
   sectionId?: ID
   code?: string
   active?: boolean
+  /** 463: سعر ساعة الجلسة على الطاولة — فاضي معناها جلسة وقت بس من غير فلوس */
+  hourlyRate?: number
   seats: number
   status: 'free' | 'occupied' | 'reserved'
   saleId?: ID
@@ -1037,6 +1039,8 @@ export interface TimeSession {
   id: ID
   businessId: ID
   branchId?: ID
+  /** 463: جلسة على طاولة — بتتحسب على سعر ساعة الطاولة لو محدد */
+  tableId?: ID
   deviceId: ID
   deviceName: string
   customerName?: string

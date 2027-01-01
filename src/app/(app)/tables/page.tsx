@@ -35,6 +35,43 @@ export default function TablesPage() {
   // 435: صفوف الطاولات القديمة ممكن تكون من غير `seats` — الرقم كان بيطلع
   // undefined في القايمة وفي نص التحذير. الهيلبر ده بيمنع الرقم المكسور.
   // 436: بيانات الطاولات بتحفظ السعة في `chairs` (مش `seats`) — بنقرا الاتنين
+  // 463: جلسة الطاولة — وقت بس، وفلوس بس لو الطاولة ليها سعر ساعة
+  const tableSession = (t?: DiningTable | null) =>
+    t ? data.sessions.find((s) => s.businessId === business?.id && s.tableId === t.id && s.status === 'running') : undefined
+  const sessionMinutes = (s?: { startedAt?: string }) => (s?.startedAt ? Math.max(0, Math.round((Date.now() - +new Date(s.startedAt)) / 60000)) : 0)
+  const sessionAmount = (t: DiningTable, s?: { startedAt?: string }) => {
+    const rate = Number(t.hourlyRate || 0)
+    if (!rate || !s?.startedAt) return 0
+    return Math.round((sessionMinutes(s) / 60) * rate * 100) / 100
+  }
+  const openTableSession = (t: DiningTable) => {
+    if (!business) return
+    insert('sessions', {
+      id: uid('ss'),
+      businessId: business.id,
+      branchId: t.branchId || branch?.id,
+      tableId: t.id,
+      deviceId: 'table:' + t.id,
+      deviceName: t.name,
+      startedAt: new Date().toISOString(),
+      hourlyRate: Number(t.hourlyRate || 0),
+      status: 'running'
+    })
+    update('tables', t.id, { status: 'occupied', seatedAt: new Date().toISOString() })
+    toast.push(Number(t.hourlyRate || 0) > 0 ? tx('فتحت جلسة بسعر الساعة') : tx('فتحت جلسة وقت'))
+  }
+  const closeTableSession = (t: DiningTable, s: { id: string; startedAt?: string }) => {
+    const mins = sessionMinutes(s)
+    const amount = sessionAmount(t, s)
+    update('sessions', s.id, { status: 'closed', endedAt: new Date().toISOString(), total: amount })
+    update('tables', t.id, { status: 'free', seatedAt: undefined, saleId: undefined })
+    toast.push(
+      amount > 0
+        ? tx('اتقفلت الجلسة') + ' · ' + mins + ' ' + tx('دقيقة') + ' · ' + money(amount, business?.currency)
+        : tx('اتقفلت الجلسة') + ' · ' + mins + ' ' + tx('دقيقة') + ' · ' + tx('من غير احتساب فلوس')
+    )
+  }
+
   // 447: the table-booking form kept nothing on a refresh — same three-store draft
   // the appointment form uses, so a reload never loses what the guest already said.
   const TABLE_DRAFT = 'mkp-table-draft'
@@ -626,18 +663,30 @@ export default function TablesPage() {
             <button className="btn-dark" onClick={() => setSel(null)}>
               {tx('إغلاق')}
             </button>
-            {sel && (
-              <button
-                className="btn-gold"
-                onClick={() => {
-                  if (sel.status === 'occupied') update('tables', sel.id, { status: 'free', seatedAt: undefined, saleId: undefined })
-                  else update('tables', sel.id, { status: 'occupied', seatedAt: new Date().toISOString() })
-                  setSel(null)
-                }}
-              >
-                {tx(sel.status === 'occupied' ? 'تحرير الطاولة' : 'إشغال الطاولة')}
-              </button>
-            )}
+            {sel && (() => {
+              const run = tableSession(sel)
+              return run ? (
+                <button
+                  className="btn-gold"
+                  onClick={() => {
+                    closeTableSession(sel, run)
+                    setSel(null)
+                  }}
+                >
+                  {tx('إغلاق الجلسة')}
+                </button>
+              ) : (
+                <button
+                  className="btn-gold"
+                  onClick={() => {
+                    openTableSession(sel)
+                    setSel(null)
+                  }}
+                >
+                  {tx('فتح جلسة')}
+                </button>
+              )
+            })()}
           </>
         }
       >
@@ -661,6 +710,24 @@ export default function TablesPage() {
                 <span>{elapsedLabel(now - +new Date(sel.seatedAt))}</span>
               </div>
             )}
+            {(() => {
+              const run = tableSession(sel)
+              if (!run) return null
+              const mins = sessionMinutes(run)
+              const amount = sessionAmount(sel, run)
+              return (
+                <>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">{tx('الجلسة شغالة')}</span>
+                    <span className="tabular-nums">{mins} {tx('دقيقة')}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">{tx('المتوقع')}</span>
+                    <span className="tabular-nums">{Number(sel.hourlyRate || 0) > 0 ? money(amount, business?.currency) : tx('بدون احتساب فلوس')}</span>
+                  </div>
+                </>
+              )
+            })()}
           </div>
         )}
       </Modal>
@@ -843,6 +910,16 @@ export default function TablesPage() {
                   <option value="1">{tx('نشطة')}</option>
                   <option value="0">{tx('موقوفة')}</option>
                 </select>
+              </Field>
+              <Field label={tx('سعر الساعة (اختياري)')} hint={tx('فاضي = جلسة وقت بس من غير احتساب فلوس')}>
+                <input
+                  className="input tabular-nums"
+                  type="number"
+                  dir="ltr"
+                  min={0}
+                  value={tableEdit.hourlyRate ?? ''}
+                  onChange={(e) => setTableEdit({ ...tableEdit, hourlyRate: e.target.value === '' ? undefined : Number(e.target.value) })}
+                />
               </Field>
             </div>
           </div>

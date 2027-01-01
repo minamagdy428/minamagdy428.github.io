@@ -2,7 +2,11 @@
 // the build stamp changes on every deploy, so the browser always installs the new worker
 const BUILD = '1798808259329'
 const VERSION = 'mkp-' + BUILD
-const SHELL = ['/', '/dashboard', '/pos', '/orders', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png']
+// 515: الـprecache كان بينزّل **/dashboard و/pos و/orders** مع أول زيارة لأي صفحة
+// (حتى /login) — يعني ~680 كيلو شانكات مسارات ماحدش فتحها. القشرة بقت الصفحة
+// الرئيسية والأيقونات بس، وأي صفحة تانية بتتخزن **لما تتفتح** (الشبكة الأول
+// والكاش بديل)، فالموقع يفتح أوفلاين للصفحات اللي اتزور قبل كده.
+const SHELL = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png']
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

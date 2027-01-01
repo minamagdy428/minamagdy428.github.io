@@ -3243,7 +3243,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     }
     // 469: مفيش بيعة من غير وردية مفتوحة — فاتورة بـ`shiftId` فاضي = فلوس مش
     // تابعة لعهدة، ومش هتظهر في «المتوقع في الدرج». الإعداد الصريح للمالك بيلغي الشرط.
-    if (sale.status !== 'held' && !currentShift() && (business as { allowSaleWithoutShift?: boolean })?.allowSaleWithoutShift !== true) {
+    if (input.status !== 'held' && !currentShift() && (business as { allowSaleWithoutShift?: boolean })?.allowSaleWithoutShift !== true) {
       throw new Error('مفيش وردية مفتوحة — افتح وردية الأول عشان العهدة النقدية تتسجل')
     }
     // T8: الفاتورة المعلّقة بتحتفظ برقمها — الاستئناف والدفع مابيعملوش رقم جديد

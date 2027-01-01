@@ -92,6 +92,22 @@ export default function StaffPage() {
   // مين يقدر يدي إيه: صلاحيات المنشئ هي السقف، ورتبة الدور كمان
   const ROLE_RANK: Record<string, number> = { owner: 3, manager: 2, accountant: 2, cashier: 1, staff: 0 }
   const ROLE_LABEL_UI: Record<string, string> = { owner: 'مالك', manager: 'مدير', accountant: 'محاسب', cashier: 'كاشير', staff: 'موظف' }
+  /** نطاق مخصّص: فرع واحد بدور ومجموعة مختلفين عن النطاق الأساسي */
+  type OverrideRow = { branchId: string; role: Role; presetId?: string; permissions: Permission[] }
+  const [overrides, setOverrides] = useState<OverrideRow[]>([])
+  /** نطاقات مستخدم موجود = الأساس + المخصّص (اللي دوره/مجموعته مختلفة) */
+  const overridesOf = (u: User): OverrideRow[] => {
+    const list = u.branchGrants || []
+    if (list.length < 2) return []
+    return list
+      .filter((g) => g.branchId !== 'all' && (g.role !== u.role || (g.permissions || []).join() !== (u.permissions || []).join()))
+      .map((g) => ({
+        branchId: g.branchId as string,
+        role: g.role,
+        presetId: visiblePresets.find((rp) => rp.base === g.role && rp.permissions.join() === (g.permissions || []).join())?.id,
+        permissions: g.permissions || []
+      }))
+  }
   const iAmOwner = !!user && (user.isPlatformOwner || user.role === 'owner')
   const myRank = ROLE_RANK[user?.role || 'staff'] ?? 0
   const grantable = (key: string) => iAmOwner || !!user?.permissions.includes(key as never)
@@ -138,13 +154,22 @@ export default function StaffPage() {
     // مفيش مستخدم من غير فرع: الفرع هو نطاق الصلاحية نفسه
     const chosen = branches.filter((b) => (edit.branchIds || []).includes(b.id))
     if (!chosen.length) next.branches = tx('اختار فرع واحد على الأقل — مفيش مستخدم من غير فرع')
+    // النطاق المخصّص لازم يبقى ليه مجموعة — وإلا الفرع ياخد صلاحيات مش معروفة
+    if (overrides.some((r) => chosen.some((b) => b.id === r.branchId) && !r.presetId)) {
+      next.permissions = tx('كل نطاق مخصّص محتاج مجموعة صلاحيات')
+    }
     setErr(next)
     if (Object.keys(next).length) return
-    // نطاقات الوصول: كل الفروع = نطاق واحد «all» (بيغطي أي فرع جديد)، وإلا نطاق لكل فرع
-    const grants: BranchGrant[] =
-      branches.length > 0 && chosen.length === branches.length
-        ? [{ branchId: 'all', role: edit.role, permissions: edit.permissions }]
-        : chosen.map((b) => ({ branchId: b.id, role: edit.role, permissions: edit.permissions }))
+    // نطاقات الوصول: النطاق الأساسي على الفروع المختارة + نطاق مخصّص لكل فرع ليه دور
+    // ومجموعة مختلفين. الفرع المخصّص بيتشال من الأساس عشان مايتجمعش صلاحيتين عليه.
+    const ovs = overrides.filter((r) => chosen.some((b) => b.id === r.branchId) && !!r.presetId)
+    const baseBranches = chosen.filter((b) => !ovs.some((r) => r.branchId === b.id))
+    const grants: BranchGrant[] = [
+      ...(baseBranches.length > 0 && baseBranches.length === branches.length
+        ? [{ branchId: 'all' as const, role: edit.role, permissions: edit.permissions }]
+        : baseBranches.map((b) => ({ branchId: b.id, role: edit.role, permissions: edit.permissions }))),
+      ...ovs.map((r) => ({ branchId: r.branchId, role: r.role, permissions: r.permissions }))
+    ]
     const record: User = { ...edit, branchIds: chosen.map((b) => b.id), branchGrants: grants }
     // 491: باسورد فاضي في التعديل = ممنوع يمسح الموجود
     if (!isNewUser && !edit.password.trim()) {
@@ -313,6 +338,7 @@ export default function StaffPage() {
             className="btn-gold"
             onClick={async () => {
               setEdit(blank())
+              setOverrides([])
               setOpen(true)
             }}
           >
@@ -767,6 +793,7 @@ export default function StaffPage() {
                   aria-label={tx('تعديل بيانات الموظف')}
                   onClick={async () => {
                     setEdit({ ...u, password: '' })
+                    setOverrides(overridesOf(u))
                     setOpen(true)
                   }}
                 >
@@ -1003,6 +1030,82 @@ export default function StaffPage() {
                 <p className="text-[11.5px] text-coral mt-1 font-bold">{err.presetId || err.permissions}</p>
               ) : (
                 <p className="text-[11px] text-slate-500 mt-1">{tx('اختار مجموعة وبعدها تقدر تظبط استثناءات فردية تحت.')}</p>
+              )}
+            </div>
+            <div>
+              <div className="flex items-center justify-between">
+                <span className="label">{tx('نطاق مخصّص لفرع')}</span>
+                <button
+                  type="button"
+                  className="chip"
+                  onClick={() => {
+                    const firstFree = branches.find((b) => (edit.branchIds || []).includes(b.id) && !overrides.some((r) => r.branchId === b.id))
+                    if (!firstFree) return toast.push(tx('اختار فروع الأول، وكل فرع ليه صف واحد'), 'err')
+                    setOverrides([...overrides, { branchId: firstFree.id, role: edit.role, permissions: edit.permissions }])
+                  }}
+                >
+                  {tx('ضيف فرع')}
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-500 mt-1">
+                {tx('الفرع هنا بياخد دوره ومجموعته هو — باقي الفروع بتاخد الدور والمجموعة اللي فوق.')}
+              </p>
+              {overrides.map((row, i) => (
+                <div key={row.branchId + i} className="grid sm:grid-cols-[1fr_1fr_1fr_auto] gap-1.5 mt-1.5">
+                  <select
+                    className="input"
+                    value={row.branchId}
+                    onChange={(e) => setOverrides(overrides.map((x, j) => (j === i ? { ...x, branchId: e.target.value } : x)))}
+                  >
+                    {branches
+                      .filter((b) => (edit.branchIds || []).includes(b.id))
+                      .map((b) => (
+                        <option key={b.id} value={b.id}>{b.name}</option>
+                      ))}
+                  </select>
+                  <select
+                    className="input"
+                    value={row.role}
+                    onChange={(e) => {
+                      const role = e.target.value as Role
+                      const preset = visiblePresets.find((rp) => rp.base === role)
+                      setOverrides(
+                        overrides.map((x, j) =>
+                          j === i ? { ...x, role, presetId: preset?.id, permissions: preset ? preset.permissions : x.permissions } : x
+                        )
+                      )
+                    }}
+                  >
+                    {(['owner', 'manager', 'accountant', 'cashier', 'staff'] as Role[])
+                      .filter((r) => roleAllowed(r) && (r !== 'owner' || edit.isPlatformOwner))
+                      .map((r) => (
+                        <option key={r} value={r}>{tx(ROLE_LABEL_UI[r] || r)}</option>
+                      ))}
+                  </select>
+                  <select
+                    className="input"
+                    value={row.presetId || ''}
+                    onChange={(e) => {
+                      const preset = visiblePresets.find((rp) => rp.id === e.target.value)
+                      setOverrides(
+                        overrides.map((x, j) =>
+                          j === i ? { ...x, presetId: preset?.id, permissions: preset ? preset.permissions : x.permissions } : x
+                        )
+                      )
+                    }}
+                  >
+                    <option value="">{tx('اختار مجموعة')}</option>
+                    {visiblePresets.map((rp) => (
+                      <option key={rp.id} value={rp.id}>{tx(rp.name)}</option>
+                    ))}
+                  </select>
+                  <button type="button" className="chip" onClick={() => setOverrides(overrides.filter((_, j) => j !== i))}>
+                    {tx('امسح')}
+                  </button>
+                </div>
+              ))}
+              {overrides.some((r) => !r.presetId) && (
+                <p className="text-[11.5px] text-coral mt-1 font-bold">{tx('كل نطاق مخصّص محتاج مجموعة صلاحيات')}</p>
               )}
             </div>
             <div>

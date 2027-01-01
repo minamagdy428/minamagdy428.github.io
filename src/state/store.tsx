@@ -2875,14 +2875,25 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
 
   /** رتبة الدور — ممنوع حد يدي دور أعلى من دوره أو صلاحية مش عنده */
   const ROLE_RANK: Record<string, number> = { owner: 3, manager: 2, cashier: 1, staff: 0 }
-  const mayGrantUser = (candidate: { role?: string; permissions?: string[]; isPlatformOwner?: boolean }) => {
+  const mayGrantUser = (candidate: {
+    role?: string
+    permissions?: string[]
+    isPlatformOwner?: boolean
+    branchGrants?: { role: string; permissions: string[] }[]
+  }) => {
     if (!user) return false
     if (user.isPlatformOwner || user.role === 'owner') return true
     if (candidate.isPlatformOwner) return false
     const mine = ROLE_RANK[user.role] ?? 0
     const theirs = ROLE_RANK[candidate.role || 'staff'] ?? 0
     if (theirs > mine) return false
-    return (candidate.permissions || []).every((p) => user.permissions.includes(p as never))
+    if (!(candidate.permissions || []).every((p) => user.permissions.includes(p as never))) return false
+    // نطاقات الفرع: كل نطاق بيعدي نفس الحارس — وإلا حد يدي دور أعلى على فرع معيّن
+    for (const g of candidate.branchGrants || []) {
+      if ((ROLE_RANK[g.role] ?? 0) > mine) return false
+      if (!(g.permissions || []).every((p) => user.permissions.includes(p as never))) return false
+    }
+    return true
   }
 
   const insert: Ctx['insert'] = (table, row) => {

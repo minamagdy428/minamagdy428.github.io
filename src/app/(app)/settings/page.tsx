@@ -1370,6 +1370,78 @@ export default function SettingsPage() {
       {tab === 'eta' && <EtaPanel />}
 
       {tab === 'data' && (
+        <Card className="mb-3">
+          <SectionTitle title={tx('تسجيل دخول المزامنة')} hint={tx('بإيميلك وباسورد حسابك على سوبابيز — نفس الحساب اللي فتحت بيه المشروع')} />
+          <div className="grid sm:grid-cols-2 gap-2 mt-2">
+            <Field label={tx('الإيميل')}>
+              <input className="input" dir="ltr" type="email" value={cloudEmail} onChange={(e) => setCloudEmail(e.target.value)} placeholder="you@example.com" />
+            </Field>
+            <Field label={tx('الباسورد')}>
+              <input className="input" dir="ltr" type="password" value={cloudPass} onChange={(e) => setCloudPass(e.target.value)} />
+            </Field>
+          </div>
+          <div className="flex flex-wrap gap-2 mt-2">
+            <button
+              className="btn-gold"
+              disabled={cloudBusy}
+              onClick={async () => {
+                setCloudBusy(true)
+                setSignMsg('')
+                try {
+                  const r = await Promise.race([
+                    cloudSignIn(cloudEmail.trim(), cloudPass),
+                    new Promise<{ ok: boolean; error?: string }>((resolve) =>
+                      setTimeout(() => resolve({ ok: false, error: 'السيرفر ماردش في 30 ثانية — جرّب تاني' }), 30_000)
+                    )
+                  ])
+                  const msg = r.ok ? tx('تم تسجيل الدخول وبدأت المزامنة ✓') : tx('الدخول فشل') + ': ' + (r.error || tx('من غير رسالة من السيرفر'))
+                  setSignMsg(msg)
+                  setCloudPass('')
+                  toast.push(msg, r.ok ? 'ok' : 'err')
+                } catch (e) {
+                  const msg = tx('الدخول فشل') + ': ' + String((e as Error)?.message || e).slice(0, 120)
+                  setSignMsg(msg)
+                  toast.push(msg, 'err')
+                } finally {
+                  setCloudBusy(false)
+                }
+              }}
+            >
+              <Icon name="logout" size={15} /> {tx('دخول ومزامنة')}
+            </button>
+            <button
+              className="btn-dark"
+              disabled={cloudBusy}
+              onClick={async () => {
+                setCloudBusy(true)
+                setSignMsg('')
+                try {
+                  const r = await cloudSignUp(cloudEmail.trim(), cloudPass)
+                  const msg = r.ok ? tx('اتعمل الحساب وبدأت المزامنة ✓') : tx('إنشاء الحساب فشل') + ': ' + (r.error || '')
+                  setSignMsg(msg)
+                  setCloudPass('')
+                  toast.push(msg, r.ok ? 'ok' : 'err')
+                } catch (e) {
+                  const msg = tx('إنشاء الحساب فشل') + ': ' + String((e as Error)?.message || e).slice(0, 120)
+                  setSignMsg(msg)
+                  toast.push(msg, 'err')
+                } finally {
+                  setCloudBusy(false)
+                }
+              }}
+            >
+              {tx('حساب جديد')}
+            </button>
+            {sessionEmail ? <span className="text-[11.5px] text-mint font-bold self-center">{tx('متصل حاليًا')}: {sessionEmail}</span> : null}
+          </div>
+          {signMsg ? (
+            <p className={`text-[11.5px] font-bold mt-1 ${signMsg.includes('✓') ? 'text-mint' : 'text-coral'}`} dir="auto">
+              {signMsg}
+            </p>
+          ) : null}
+        </Card>
+      )}
+      {tab === 'data' && (
         <Card className="card-pad space-y-3">
           <SectionTitle
             title={tx('المزامنة السحابية')}
@@ -1497,7 +1569,7 @@ export default function SettingsPage() {
                       ? tx('آخر مزامنة:') + ' ' + new Date(cloud.lastSync).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
                       : cloud.status === 'error'
                         ? tx('آخر محاولة فشلت — جرّب «زامن الآن»')
-                        : tx('لسه مزامنة أولى')}
+                        : tx('مش متزامن — مفيش جلسة سحابة على الجهاز ده')}
                 </span>
               </div>
               {/* 328: خانة الربط ظاهرة دايمًا — من غيرها الجهاز بيفضل «مش مربوط» */}

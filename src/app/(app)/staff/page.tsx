@@ -153,7 +153,8 @@ export default function StaffPage() {
       overrides.some((r) => {
         if (!(edit.branchIds || []).includes(r.branchId)) return false
         const realPreset = (data.rolePresets || []).some((rp) => rp.id === r.presetId)
-        return !realPreset && !(r.permissions || []).length
+        // 510: القالب هو المرجع — صلاحيات قديمة على الصف مش بديل عن مجموعة
+        return !realPreset
       })
     ) {
       out.push(tx('مجموعة النطاق المخصّص'))

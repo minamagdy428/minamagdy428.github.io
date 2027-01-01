@@ -862,15 +862,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     // 440/443: الدمج والكتابة في معاملة واحدة — مفيش تبويب يمسح شغل التبويب التاني
     kvMergeSet(isDemo() ? DEMO_DATA_KEY : DATA_KEY, onDisk, (stored, incoming) =>
       mergeDocs(stored as Tables | null, incoming as Tables, getTombstones())
-    ).then(() => {
-      try {
-        docChannel.current?.postMessage('changed')
-      } catch {
-        /* ignore */
-      }
-    })
+    )
+      .then(() => {
+        try {
+          docChannel.current?.postMessage('changed')
+        } catch {
+          /* ignore */
+        }
+      })
+      .catch((e) => {
+        // 504: فشل الكتابة على القرص مايتسيبش يطلع كخطأ خام للمستخدم — بيتقال
+        // بالعربي ويتسجل في التشخيص، والتحذير يظهر في كل الشاشات.
+        setStorageWarn('البيانات بتتحفظ على الجهاز بس — السعة محدودة، ونزّل نسخة احتياطية من الإعدادات دلوقتي.')
+        try {
+          console.error('[storage] write failed', e)
+        } catch {
+          /* ignore */
+        }
+      })
     // 483: حد المتصفح ~5 ميجا. بنحذّر المالك عند 3 ميجا **قبل** ما الحفظ يفشل،
     // وبنقول السبب لو التطبيق وقع على localStorage بدل IndexedDB.
+    // 504: الوقوع على localStorage يبان فورًا، مش كل 10 كتابات
+    if (idbFallback && !storageWarn)
+      setStorageWarn('التخزين على الجهاز ده محدود (المتصفح رفض IndexedDB) — البيانات بتتحفظ في مساحة أصغر، ونزّل نسخة احتياطية كل يوم.')
     sizeTick.current += 1
     if (sizeTick.current % 10 === 1) {
       try {
@@ -3353,6 +3367,28 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     if (blk.next === n + 1) writeBlock({ ...blk, next: n })
   }
 
+  /** 503: حجز بلوك في الخلفية + تسجيل سبب الفشل في التشخيص (مش تخمين) */
+  const ensureBlock = async () => {
+    const blk = await hydrateBlock().catch(() => null)
+    if (blk && blk.next <= blk.to) return blk
+    const biz = business?.id || 'biz'
+    const key = cloudKeyOf(business)
+    if (!key) {
+      diag('حجز البلوك فشل', biz, 'مفيش رقم حساب سحابي')
+      return null
+    }
+    if (!getCloudSession()) {
+      diag('حجز البلوك فشل', biz, 'مفيش جلسة سحابة — الترقيم من الأساس المحلي')
+      return null
+    }
+    const fresh = await reserveBlock().catch((e) => {
+      diag('حجز البلوك فشل', biz, String((e as Error)?.message || e))
+      return null
+    })
+    if (!fresh) diag('حجز البلوك فشل', biz, 'السحابة رفضت الحجز (409/شبكة)')
+    return fresh
+  }
+
   const claimSaleNumber = async (branchId?: string): Promise<number> => {
     const b = branchId || branch?.id
     // 453: **رقم واحد لكل فاتورة على مستوى النشاط** — الترقيم لكل فرع خلّى
@@ -3366,6 +3402,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     // 488: البلوك الأول — رقم متسلسل جوه البلوك، والحجز بيحصل لما يفضل 20 رقم
     {
       const blk = await hydrateBlock()
+      if (!blk) void ensureBlock()
       if (blk && blk.next <= blk.to) {
         const n = blk.next
         writeBlock({ ...blk, next: n + 1 })
@@ -3373,13 +3410,9 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
         if (blk.to - n <= 20) void reserveBlock()
         return n
       }
-      if (!blk) {
-        const fresh = await reserveBlock().catch(() => null)
-        if (fresh) {
-          writeBlock({ ...fresh, next: fresh.from + 1 })
-          return fresh.from
-        }
-      }
+      // 503: ممنوع البيعة تستنى الشبكة — الحجز بيحصل في الخلفية، والرقم هنا
+      // من الأساس المحلي لو مفيش بلوك جاهز.
+
     }
     // 476 (P0): العدّاد اللي جوه IndexedDB بيرجع صفر على أي جهاز بياناته اتحفظت
     // في localStorage (الـfallback) — فكل فاتورة كانت تاخد رقم 1. الأساس بقى
@@ -3394,6 +3427,13 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     }
     return floor
   }
+
+  // 503: حجز بلوك الأرقام مرة واحدة عند فتح النظام (مش جوّه مسار البيعة)
+  useEffect(() => {
+    if (!ready || !user || !business) return
+    void ensureBlock()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, user?.id, business?.id])
 
   // 473: على جهاز فاضي، السحب الكامل بيحصل **قبل** أي تحويل لمعالج التأسيس
   const [booting, setBooting] = useState(true)

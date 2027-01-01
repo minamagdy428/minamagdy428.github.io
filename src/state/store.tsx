@@ -52,8 +52,8 @@ import {
   setDeletedAccounts,
   fetchAllRows,
   fetchEntityRows,
-  findMyAccounts,
   myCloudKeys,
+  findMyAccounts,
   amIPlatformAdmin,
   deviceId,
   type CloudCfg,
@@ -2810,8 +2810,11 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     const live = dataRef.current
     const bid = branchId || branch?.id
     const start = Math.max(1, Number(live.branches.find((b) => b.id === bid)?.invoiceStart) || 1001)
+    // 442: سلسلة كل فرع لوحدها — الفاتورة اللي مالهاش فرع تتحسب على الفرع
+    // الرئيسي (أول فرع) بس، مش على كل الفروع
+    const mainBranchId = live.branches.find((b) => b.businessId === business?.id)?.id
     const nums = live.sales
-      .filter((s) => s.businessId === business?.id && (!bid || !s.branchId || s.branchId === bid))
+      .filter((s) => s.businessId === business?.id && (s.branchId || mainBranchId) === bid)
       .map((s) => Number(s.number) || 0)
     const maxLocal = nums.length ? Math.max(...nums, start - 1) : start - 1
     let counter = 0
@@ -2914,6 +2917,26 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     const held = input.resumeId ? data.sales.find((x) => x.id === input.resumeId && (x.status === 'held' || x.status === 'partial')) : undefined
     // 430: لو الرقم محجوز لفاتورة تانية (تبويب/جهاز تاني) بنزوّد لحد أول رقم فاضي
     const mintSaleNumber = () => {
+      // 443: قفل قصير في التخزين (بيشاركه كل التبويبات) قبل تخصيص الرقم
+      const lockKey = `mkp.numlock.${business.id}`
+      const t0 = Date.now()
+      for (let i = 0; i < 40; i++) {
+        let until = 0
+        try {
+          until = Number(localStorage.getItem(lockKey)) || 0
+        } catch {
+          until = 0
+        }
+        if (!until || until < Date.now()) {
+          try {
+            localStorage.setItem(lockKey, String(Date.now() + 1500))
+          } catch {
+            /* ignore */
+          }
+          break
+        }
+        if (Date.now() - t0 > 300) break
+      }
       const taken = new Set(dataRef.current.sales.map((s) => Number(s.number) || 0))
       let n = nextSaleNumber(branch?.id)
       let guard = 0
@@ -2923,6 +2946,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       }
       try {
         localStorage.setItem(saleCounterKey(branch?.id), String(n))
+        localStorage.removeItem(`mkp.numlock.${business.id}`)
       } catch {
         /* ignore */
       }

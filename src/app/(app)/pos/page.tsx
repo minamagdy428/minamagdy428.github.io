@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useApp } from '@/state/store'
+import { claimCoupon } from '@/lib/sync'
 import { useT } from '@/i18n/useT'
 import { salesMetrics, expectedCashOf } from '@/lib/metrics'
 import { availableAt, priceAt } from '@/lib/branch-price'
@@ -531,7 +532,7 @@ export default function POSPage() {
 
   // T8: الدفع مرة واحدة — ضغطة مزدوجة مابتعملش فاتورتين ولا بتفضّي السلة من غير فاتورة
   const paying = useRef(false)
-  const doCheckout = () => {
+  const doCheckout = async () => {
     if (!lines.length || paying.current) return
     // a part payment is a real sale: the invoice closes as «مدفوعة جزئيًا» with the rest showing on it
     const partial = remaining > 0.01
@@ -542,6 +543,27 @@ export default function POSPage() {
     // 414: الحارس بيفضل مقفول لحد ما تفتح شاشة دفع تانية — الضغط المتتابع
     // على «تأكيد الدفع» كان بيدخل checkout كذا مرة ويحرق أرقام فواتير.
     paying.current = true
+    // 441: الكوبون بياخد «حجز استخدام» على السيرفر قبل ما الفاتورة تتكتب —
+    // تبويبين على نفس الحد مابيعدّوش، والعدّاد ماينزلش
+    if (appliedCoupon && business) {
+      const claim = await claimCoupon(business.accountNumber, appliedCoupon, customerId || undefined)
+      if (!claim.ok) {
+        paying.current = false
+        const why =
+          claim.reason === 'exhausted'
+            ? tx('الكوبون خلص — الحد الأقصى') + ' ' + (claim.max ?? '') + ' ' + tx('استخدام')
+            : claim.reason === 'used-by-customer'
+              ? tx('العميل ده استخدم الكوبون قبل كده')
+              : claim.reason === 'needs-customer'
+                ? tx('الكوبون محتاج عميل')
+                : tx('الكوبون مش متاح دلوقتي')
+        toast.push(why, 'err')
+        setAppliedCoupon('')
+        setDiscountType(null)
+        setDiscountValue(0)
+        return
+      }
+    }
     let sale: Sale
     try {
       sale = checkout({

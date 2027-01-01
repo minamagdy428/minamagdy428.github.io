@@ -36,7 +36,7 @@ export default function AppointmentsPage() {
   const DRAFT_KEY = 'mkp-appt-draft'
   useEffect(() => {
     try {
-      const raw = sessionStorage.getItem(DRAFT_KEY)
+      const raw = localStorage.getItem(DRAFT_KEY) || sessionStorage.getItem(DRAFT_KEY)
       if (!raw) return
       const d = JSON.parse(raw) as { serviceIds?: string[]; staffId?: string; chairNo?: number; start?: string; name?: string; phone?: string; note?: string }
       if (d.serviceIds?.length) setServiceIds(d.serviceIds)
@@ -53,8 +53,14 @@ export default function AppointmentsPage() {
   useEffect(() => {
     try {
       const empty = !serviceIds.length && !name && !phone && !start
-      if (empty) sessionStorage.removeItem(DRAFT_KEY)
-      else sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ serviceIds, staffId, chairNo, start, name, phone, note }))
+      const payload = JSON.stringify({ serviceIds, staffId, chairNo, start, name, phone, note })
+      if (empty) {
+        localStorage.removeItem(DRAFT_KEY)
+        sessionStorage.removeItem(DRAFT_KEY)
+      } else {
+        localStorage.setItem(DRAFT_KEY, payload)
+        sessionStorage.setItem(DRAFT_KEY, payload)
+      }
     } catch {
       /* ignore */
     }
@@ -102,6 +108,7 @@ export default function AppointmentsPage() {
 
   const resetForm = () => {
     try {
+      localStorage.removeItem('mkp-appt-draft')
       sessionStorage.removeItem('mkp-appt-draft')
     } catch {
       /* ignore */

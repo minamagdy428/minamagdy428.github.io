@@ -367,6 +367,28 @@ async function ensureMembership(cloudKey: string): Promise<'created' | 'joined'>
 }
 
 /** Tries the join code a person typed on this device. */
+/**
+ * 441: حجز استخدام كوبون **على السيرفر** (ذرّي). بيرجع ok=false مع سبب لما
+ * الكوبون يبقى خلص أو العميل استخدمه — العدّاد المحلي مش مصدر حقيقة.
+ */
+export async function claimCoupon(
+  cloudKey: string,
+  code: string,
+  customerId?: string
+): Promise<{ ok: boolean; reason?: string; used?: number; max?: number }> {
+  try {
+    const res = await rest<Record<string, unknown>>('rpc/coupon_claim', {
+      method: 'POST',
+      body: JSON.stringify({ p_cloud_key: cloudKey, p_code: code, p_customer: customerId || null })
+    })
+    const obj = (res || {}) as { ok?: boolean; reason?: string; used?: number; max?: number }
+    return { ok: !!obj.ok, reason: obj.reason, used: obj.used, max: obj.max }
+  } catch {
+    // أوفلاين/شبكة واقعة: مانوقفش بيع — الفحص المحلي بيمسك الحالة الشائعة
+    return { ok: true, reason: 'offline' }
+  }
+}
+
 export async function joinWithCode(cloudKey: string, code: string): Promise<boolean> {
   const clean = code.trim().toUpperCase()
   if (!clean) return false

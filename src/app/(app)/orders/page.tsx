@@ -524,7 +524,9 @@ export default function OrdersPage() {
               </Field>
             ) : null}
             <div>
-              <span className="label">{tx('PIN المدير أو باسورده')}</span>
+              <span className="label">
+                {hasStaffPin() ? tx('PIN المدير أو باسورده') : tx('باسورد المالك أو المدير')}
+              </span>
               <input className="input" type="password" dir="ltr" value={askSecret} onChange={(e) => setAskSecret(e.target.value)} placeholder="••••" />
               <div className="text-[11px] text-slate-500 mt-1">
                 {hasStaffPin()

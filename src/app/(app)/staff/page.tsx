@@ -99,6 +99,19 @@ export default function StaffPage() {
   const visiblePresets = data.rolePresets.filter((rp) => rp.permissions.every((p) => grantable(p)) && roleAllowed(rp.base))
   const tooHigh = (perms: string[], role: string) => !iAmOwner && (!roleAllowed(role) || perms.some((p) => !grantable(p)))
 
+  // 493: الحقول الناقصة بتتحسب قبل الحفظ عشان الزرار يقول السبب بدل ما يسكت
+  const missing = (() => {
+    if (!edit) return []
+    const out: string[] = []
+    const isNew = !data.users.some((u) => u.id === edit.id)
+    if (!edit.name.trim()) out.push(tx('الاسم'))
+    if (!edit.email.trim()) out.push(tx('البريد الإلكتروني'))
+    if ((isNew || edit.password.trim()) && !checkPassword(edit.password).ok) out.push(tx('كلمة مرور صحيحة'))
+    if (!edit.presetId) out.push(tx('المجموعة'))
+    if (!(edit.branchIds || []).length) out.push(tx('فرع واحد على الأقل'))
+    return out
+  })()
+
   const save = () => {
     if (!edit) return
     const next: { name?: string; email?: string; password?: string; permissions?: string; presetId?: string; branches?: string; reportsTo?: string } = {}
@@ -106,8 +119,13 @@ export default function StaffPage() {
     if (!edit.email.trim()) next.email = tx('اكتب البريد الإلكتروني')
     else if (!/^\S+@\S+\.\S+$/.test(edit.email.trim())) next.email = tx('الإيميل مش صحيح')
     else if (data.users.some((u) => u.id !== edit.id && u.email.toLowerCase() === edit.email.trim().toLowerCase())) next.email = tx('الإيميل ده مستخدم بالفعل')
-    const pw = checkPassword(edit.password)
-    if (!pw.ok) next.password = passwordHint(pw.problems)
+    // 491: الباسورد **اختياري في التعديل** — فاضي = من غير تغيير. قبل كده أي
+    // تعديل على موظف كان بيطلب باسورد جديد، والمالك يغيّر دوره فيقفل عليه الدخول.
+    const isNewUser = !data.users.some((u) => u.id === edit.id)
+    if (isNewUser || edit.password.trim()) {
+      const pw = checkPassword(edit.password)
+      if (!pw.ok) next.password = passwordHint(pw.problems)
+    }
     // ممنوع تدي صلاحية مش عندك أو دور أعلى من دورك
     if (tooHigh(edit.permissions, edit.role)) next.permissions = tx('مش من حقك تدي صلاحية أو دور أعلى من صلاحياتك')
     // من غير مجموعة مختارة مفيش حفظ خالص: مستخدم بصلاحية واحدة بيقعد يدور ليه مش شايف حاجة
@@ -128,6 +146,12 @@ export default function StaffPage() {
         ? [{ branchId: 'all', role: edit.role, permissions: edit.permissions }]
         : chosen.map((b) => ({ branchId: b.id, role: edit.role, permissions: edit.permissions }))
     const record: User = { ...edit, branchIds: chosen.map((b) => b.id), branchGrants: grants }
+    // 491: باسورد فاضي في التعديل = ممنوع يمسح الموجود
+    if (!isNewUser && !edit.password.trim()) {
+      const old = data.users.find((u) => u.id === edit.id)
+      record.passwordHash = old?.passwordHash
+      record.password = old?.password
+    }
     const exists = data.users.some((u) => u.id === edit.id)
     if (exists) update('users', edit.id, record)
     else insert('users', record)
@@ -713,7 +737,7 @@ export default function StaffPage() {
                   <>
                     <Badge tone="coral">{tx('بدون طريقة دخول')}</Badge>
                     <button
-                      className="px-2 py-1 rounded-lg bg-gold-400/15 text-gold-200 text-[11.5px] font-bold"
+                      className="ms-2 px-2 py-1 rounded-lg bg-gold-400/15 text-gold-200 text-[11.5px] font-bold"
                       onClick={async () => {
                         const pass = randomPassword()
                         const h = await hashPassword(pass)
@@ -736,18 +760,29 @@ export default function StaffPage() {
                 >
                   {tx(u.active ? 'إيقاف' : 'تفعيل')}
                 </button>
+                {/* 492: كل زرار بنصه — الأيقونات الفاضية خلّت المراجع يدوس غلط */}
                 <button
-                  className="p-1.5 rounded-lg hover:bg-white/10"
+                  className="px-2 py-1 rounded-lg bg-white/5 text-[11.5px] inline-flex items-center gap-1"
+                  title={tx('تعديل بيانات الموظف')}
+                  aria-label={tx('تعديل بيانات الموظف')}
                   onClick={async () => {
-                    setEdit({ ...u })
+                    setEdit({ ...u, password: '' })
                     setOpen(true)
                   }}
                 >
-                  <Icon name="edit" size={15} />
+                  <Icon name="edit" size={13} /> {tx('تعديل')}
                 </button>
                 {!u.isPlatformOwner && (
-                  <button className="p-1.5 rounded-lg hover:bg-white/10 text-coral" onClick={async () => { if (!await safeConfirm(tx('حذف المستخدم') + ' «' + u.name + '» ' + tx('؟'))) return; remove('users', u.id) }}>
-                    <Icon name="trash" size={15} />
+                  <button
+                    className="px-2 py-1 rounded-lg bg-coral/10 text-coral text-[11.5px] inline-flex items-center gap-1"
+                    title={tx('حذف الموظف')}
+                    aria-label={tx('حذف الموظف')}
+                    onClick={async () => {
+                      if (!(await safeConfirm(tx('حذف المستخدم') + ' «' + u.name + '» ' + tx('؟')))) return
+                      remove('users', u.id)
+                    }}
+                  >
+                    <Icon name="trash" size={13} /> {tx('حذف')}
                   </button>
                 )}
               </div>
@@ -826,10 +861,24 @@ export default function StaffPage() {
         wide
         footer={
           <>
+            {/* 493: «حفظ» كان بيعمل لا شيء من غير رسالة — دلوقتي بيقول الناقص */}
+            {missing.length ? (
+              <span className="text-[11.5px] text-coral me-auto">{tx('ناقص:')} {missing.join(' · ')}</span>
+            ) : null}
             <button className="btn-dark" onClick={() => setOpen(false)}>
               {tx('إلغاء')}
             </button>
-            <button className="btn-gold" onClick={save}>
+            <button
+              className="btn-gold disabled:opacity-50"
+              disabled={missing.length > 0}
+              onClick={() => {
+                if (missing.length) {
+                  toast.push(tx('ناقص:') + ' ' + missing.join(' · '), 'err')
+                  return
+                }
+                save()
+              }}
+            >
               {tx('حفظ')}
             </button>
           </>

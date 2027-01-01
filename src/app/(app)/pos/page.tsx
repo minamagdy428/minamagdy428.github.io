@@ -1172,7 +1172,7 @@ export default function POSPage() {
                 }}
               />
               <button className="btn-soft btn-sm px-3" onClick={applyCoupon} type="button">
-                {tx('تطبيق')}
+                {tx('تأكيد الكود')}
               </button>
               {/* 463: أزرار سريعة + خصم مخصص (نسبة أو مبلغ) */}
               {[5, 10, 15].map((pct) => (

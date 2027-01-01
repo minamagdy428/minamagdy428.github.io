@@ -1545,7 +1545,7 @@ export default function ProductsPage() {
                 const okGo = await confirm({
                   title: tx('تعديل أسعار جماعي'),
                   body: tx('تغيير سعر') + ' ' + ids.length + ' ' + tx('صنف بنسبة') + ' ' + bulkPct + '%؟',
-                  ok: tx('طبّق')
+                  ok: tx('تأكيد التعديل')
                 })
                 if (!okGo) return
                 // تحديث واحد لكل الصفوف — مش update() في لوب (كل نداء بيقرا نسخة)
@@ -1571,7 +1571,7 @@ export default function ProductsPage() {
                 toast.push(tx('اتعدّل') + ' ' + done + ' ' + tx('صنف'))
               }}
             >
-              {tx('تطبيق')}
+              {tx('خصم / تعديل جماعي')}
             </button>
           </>
         }

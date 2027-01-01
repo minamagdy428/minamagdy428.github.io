@@ -805,7 +805,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   /** 466: تطبيق نتيجة دورة مزامنة — كل مسار جاي من السحابة يمر من هنا */
   const applySyncResult = (round: Tables) => {
     const keep = dataRef.current
+    const before = (keep.sales || []).map((x) => x.id + ':' + x.number).join('|')
     const merged = dedupeSaleNumbers(keepUnsynced(round, keep))
+    const after = (merged.sales || []).map((x) => x.id + ':' + x.number).join('|')
+    // 491: الترقيم بيحصل **بعد** الرفع، فلازم رفع تاني — من غيره السحابة تفضل
+    // بالأرقام القديمة وكل جهاز يعمل سحب يرجع يشوفها.
+    if (before !== after) setTimeout(() => void runSync(true), 600)
     // 486: فحص تكرار بعد الدمج — لو رقمين متطابقين والاتنين مرفوعين، ده خطأ دمج
     // بيتسجل في سجل التشخيص بدل ما يظهر للمستخدم كأنه سليم
     try {
@@ -3245,27 +3250,22 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       /* ignore */
     }
   }
+  /** 495: سطر تشخيص مرئي (مش console بس) — بيتقرا من سجل التشخيص في الإعدادات */
+  const diag = (kind: string, target: string, detail?: string) => {
+    try {
+      const live = dataRef.current
+      const rows = [{ id: 'dg' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), at: new Date().toISOString(), kind, target, detail }, ...(live.diagnostics || [])].slice(0, 2000)
+      persist({ ...live, diagnostics: rows })
+    } catch {
+      /* ignore */
+    }
+  }
+
   const reserveBlock = async (): Promise<{ from: number; to: number; next: number } | null> => {
     const biz = business?.id || 'biz'
     const key = cloudKeyOf(business)
     if (!key || !getCloudSession()) return null
-    const baseKey = `mkp.numblock.base.${biz}`
-    let base = 0
-    try {
-      base = Number(localStorage.getItem(baseKey)) || 0
-    } catch {
-      base = 0
-    }
-    if (!base) {
-      // 492: الأساس = أعلى رقم فاتورة **وأعلى `to` في البلوكات المحجوزة** + 1
-      // بالظبط (مش لأقرب مية) — الفجوة تبقى صفر عند أول بلوك.
-      base = Math.max((await highestKnownNumber(key, biz).catch(() => 0)) + 1, 1001)
-      try {
-        localStorage.setItem(baseKey, String(base))
-      } catch {
-        /* ignore */
-      }
-    }
+
     const idxKey = `mkp.numblock.idx.${biz}`
     let idx = 1
     try {
@@ -3275,7 +3275,11 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     }
     for (let attempt = 0; attempt < 3; attempt++) {
       const n = idx + attempt
-      const from = base + (n - 1) * 100
+      // 494: البداية = max(أعلى رقم فاتورة في السحابة, أعلى to في البلوكات
+      // المحجوزة, أعلى رقم محلي) + 1 — **مفيش أي ضرب في 100**، فالفجوة صفر.
+      const cloudMax = await highestKnownNumber(key, biz).catch(() => 0)
+      const localMax = (dataRef.current.sales || []).reduce((m, x) => Math.max(m, Number(x.number) || 0), 0)
+      const from = Math.max(cloudMax, localMax, 1000) + 1
       const to = from + 99
       // eslint-disable-next-line no-await-in-loop
       const res = await reserveNumberBlock(key, biz, from, to, n).catch(() => ({ ok: false, conflict: false }))
@@ -3288,6 +3292,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
         const blk = { from, to, next: from }
         writeBlock(blk)
         console.info('[block] reserved', `blk-${biz}-${n}`, `${from}..${to}`)
+        diag('حجز بلوك أرقام', `blk-${biz}-${n}`, `${from}..${to}`)
         return blk
       }
       if (!res.conflict) break

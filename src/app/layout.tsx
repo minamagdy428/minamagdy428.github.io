@@ -33,6 +33,15 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="ar" dir="rtl">
       <head>
+        {/* 447: the saved theme is applied before the first paint — a refresh on the dark
+            theme used to flash white (and the reverse) because the theme was read after paint. */}
+        <meta name="color-scheme" content="dark light" />
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              "(function(){try{var m=localStorage.getItem('mkp-device-theme');var ok=m==='dark'||m==='light'||m==='auto';var sys=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches;var d=!ok?sys:(m==='dark'||(m==='auto'&&sys));var r=document.documentElement;r.setAttribute('data-theme',d?'dark':'light');r.style.colorScheme=d?'dark':'light';r.style.backgroundColor=d?'#0b1220':'#f1f5f9'}catch(e){}})()"
+          }}
+        />
         <link rel="preload" href="/fonts/cairo-arabic.woff2" as="font" type="font/woff2" crossOrigin="" />
       </head>
       <body>

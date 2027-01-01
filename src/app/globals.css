@@ -1,3 +1,8 @@
+/* 447: first-paint background — the page must not flash white before the theme applies */
+html { background-color: #0b1220; }
+html[data-theme='light'] { background-color: #f1f5f9; }
+html, body { transition: none; }
+
 @font-face {
   font-family: 'Cairo';
   font-style: normal;

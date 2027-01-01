@@ -14,7 +14,7 @@ import type { Shift } from '@/lib/types'
 
 export default function ShiftsPage() {
   const { tx } = useT()
-  const { data, business, branch, can, openShift, closeShift, currentShift } = useApp()
+  const { data, business, branch, can, user, openShift, closeShift, currentShift } = useApp()
   const toast = useToast()
   const cur = business?.currency || 'EGP'
   const live = currentShift()
@@ -47,8 +47,14 @@ export default function ShiftsPage() {
     }
   }
 
+  // 470: وردية مش بتاعة اللي واقف = للقراءة بس. الكاشير ميقفلهاش.
+  const mine =
+    !!live &&
+    (!live.staffId || live.staffId === user?.id || !!user?.isPlatformOwner || user?.role === 'owner' || user?.role === 'manager')
+
   const close = () => {
     if (!live) return
+    if (!mine) return toast.push(tx('الوردية دي مفتوحة على اسم موظف تاني — مالهاش تقفيل من حسابك'), 'err')
     const cash = Number(closeCash)
     if (!Number.isFinite(cash) || cash < 0) return toast.push(tx('اكتب النقدية المعدودة'), 'err')
     setBusy(true)
@@ -57,6 +63,9 @@ export default function ShiftsPage() {
       setCloseCash('')
       setNote('')
       toast.push(tx('الوردية اتقفلت') + ' — ' + tx('الفرق') + ' ' + money(diff, cur))
+    } catch (e) {
+      // 476: الرفض بيتقال — قبل كده كان استثناء بيضيع في السكوت
+      toast.push(String((e as Error)?.message || tx('مش قادر أقفل الوردية')), 'err')
     } finally {
       setBusy(false)
     }
@@ -108,9 +117,15 @@ export default function ShiftsPage() {
                 ) : null}
               </div>
             </div>
-            <button className="btn-dark" onClick={close} disabled={busy}>
-              {tx('إغلاق الوردية')}
-            </button>
+            {mine ? (
+              <button className="btn-dark" onClick={close} disabled={busy}>
+                {tx('إغلاق الوردية')}
+              </button>
+            ) : (
+              <div className="text-[12px] text-amber-300">
+                {tx('الوردية دي مفتوحة على اسم')} {live.staffName || live.staffId} — {tx('للقراءة بس، مالهاش تقفيل من حسابك')}
+              </div>
+            )}
           </>
         ) : (
           <>

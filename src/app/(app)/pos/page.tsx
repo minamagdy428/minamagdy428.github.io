@@ -1440,7 +1440,11 @@ export default function POSPage() {
             <button className="btn-dark" onClick={() => setPayOpen(false)}>
               {tx('رجوع')}
             </button>
-            <button className="btn-gold" onClick={doCheckout} disabled={paid <= 0 || paying.current}>
+            <button
+              className="btn-gold"
+              onClick={doCheckout}
+              disabled={(paid <= 0 && total > 0.005) || paying.current}
+            >
               {remaining > 0.01 ? `${tx('تأكيد دفع جزئي')} · ${tx('المتبقي')} ${money(remaining, cur)}` : tx('تأكيد الدفع')}
             </button>
           </>

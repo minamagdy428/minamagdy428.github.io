@@ -1229,7 +1229,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     // 401: السيرفر تحقق من الباسورد في المحاولة دي — الدخول التالي على نفس
     // المحاولة مايعيدش التحقق محليًا (ومفيش هاش على الجهاز أصلًا)
     serverVerifiedEmail = clean
-    audit('تسجيل دخول', clean, undefined, dataRef.current.users.find((u) => (u.email || '').toLowerCase() === clean)?.businessIds?.[0])
+    {
+      const who = dataRef.current.users.find((u) => (u.email || '').toLowerCase() === clean)
+      audit(
+        'تسجيل دخول',
+        clean,
+        undefined,
+        who?.businessIds?.[0],
+        who ? `${who.name} (${who.email})` : clean
+      )
+    }
     return { ok: true }
   }
 
@@ -2992,11 +3001,13 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     void migratePasswords()
   }, [data.users.length])
 
-  const audit = (action: string, target: string, extra?: string, bizOverride?: string) => {
+  const audit = (action: string, target: string, extra?: string, bizOverride?: string, whoOverride?: string) => {
     if (typeof window === 'undefined') return
     const live = dataRef.current
     const me = live.users.find((u) => u.id === userId)
-    const who = me ? `${me.name} (${me.email})` : '—'
+    // 470/478: سطر «تسجيل الدخول» كان بيتكتب قبل ما الجلسة تتجهّز فيطلع «—».
+    // الهوية بتيجي من صاحب العملية نفسه، وممنوع «—» تتحفظ.
+    const who = whoOverride || (me ? `${me.name} (${me.email})` : '')
     const at = new Date().toISOString()
     try {
       // 349: السجل بيتزامن مع السحابة — مش localStorage بس، عشان أي مدير
@@ -3088,14 +3099,19 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     // `dedupeDone` (بتحتفظ بكل الفواتير وتعيد ترقيم المكرر بس).
     const rows = dataRef.current.sales.filter((x) => x.businessId === business?.id)
     const start = rows.length ? 0 : Math.max(1000, nextSaleNumber(b) - 1)
-    // 455: الرقم بيتحسب **جوه معاملة IndexedDB** من المستند المحفوظ نفسه (مش حالة
-    // React اللي ممكن تكون قديمة) + العدّاد — فأعلى رقم في النشاط هو الأساس دايمًا.
-    const claimed = await kvClaimSaleNumber(isDemo() ? DEMO_DATA_KEY : DATA_KEY, `mkp.salenum.${business?.id || 'biz'}`, business?.id || 'biz')
-    if (start > 0 && claimed <= start) {
-      await kvClaimNumber(`mkp.salenum.${business?.id || 'biz'}`, start)
+    const counterKey = `mkp.salenum.${business?.id || 'biz'}`
+    // 476 (P0): العدّاد اللي جوه IndexedDB بيرجع صفر على أي جهاز بياناته اتحفظت
+    // في localStorage (الـfallback) — فكل فاتورة كانت تاخد رقم 1. الأساس بقى
+    // **أعلى رقم محفوظ فعلاً في النشاط**، والعدّاد أرضية بتزيد بس.
+    const localMax = rows.reduce((m, x) => Math.max(m, Number(x.number) || 0), 0)
+    const claimed = await kvClaimSaleNumber(isDemo() ? DEMO_DATA_KEY : DATA_KEY, counterKey, business?.id || 'biz').catch(() => 0)
+    const floor = Math.max(Number(claimed) || 0, localMax + 1)
+    if (floor > 1) await kvClaimNumber(counterKey, floor - 1).catch(() => 0)
+    if (start > 0 && floor <= start) {
+      await kvClaimNumber(counterKey, start).catch(() => 0)
       return start + 1
     }
-    return claimed
+    return floor
   }
 
   // 473: على جهاز فاضي، السحب الكامل بيحصل **قبل** أي تحويل لمعالج التأسيس
@@ -3285,19 +3301,41 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       }
       return n
     }
+    // 476 (P0): رقم الفاتورة مايتكررش أبدًا جوه نفس النشاط. لو الرقم جاي من
+    // العدّاد ومستخدم قبل كده (جهازين/تبويبين/عدّاد اتصفّر) بنزوّد لحد أول رقم فاضي.
+    const safeNumber = (n: number): number => {
+      const used = new Set(
+        (dataRef.current.sales || []).filter((x) => x.businessId === business?.id && x.id !== input.resumeId).map((x) => Number(x.number) || 0)
+      )
+      let v = Math.max(1, Math.round(Number(n) || 0))
+      // 476: الأساس أعلى رقم موجود فعلًا — رقم أقل منه معناه تكرار/رجوع للصفر
+      let maxExisting = 0
+      used.forEach((x) => {
+        if (x > maxExisting) maxExisting = x
+      })
+      if (maxExisting >= v) v = maxExisting + 1
+      let guard = 0
+      while (used.has(v) && guard < 5000) {
+        v += 1
+        guard += 1
+      }
+      return v
+    }
     const sale: Sale = {
       id: held?.id || uid('sale'),
       businessId: business.id,
       branchId: input.branchId || branch?.id,
-      number: held?.number ?? input.numberOverride ?? mintSaleNumber(),
+      number: held?.number ?? safeNumber(input.numberOverride ?? mintSaleNumber()),
       at: new Date().toISOString(),
       lines: input.lines,
       subtotal,
       discount,
       discountType: effDiscountType,
       discountValue: effDiscountValue,
-      discountReason: input.discountReason,
-      discountApprovedBy: input.discountApprovedBy,
+      // 478: سبب/معتمد الخصم بيتسجل بس لما فيه خصم فعلي — سبب من محاولة مرفوضة
+      // كان بيتحفظ على فاتورة بدون خصم ويلخبط تقارير الخصومات
+      discountReason: discount > 0.005 ? input.discountReason : undefined,
+      discountApprovedBy: discount > 0.005 ? input.discountApprovedBy : undefined,
       couponCode: input.couponCode,
       tax,
       tip: input.tip,
@@ -3787,13 +3825,17 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
   const currentShift = () => {
     if (!user) return null
     const live = dataRef.current
-    const own = live.shifts.find((s) => s.businessId === business?.id && s.staffId === user.id && s.status === 'open')
+    // 476: الدرج بيتقفل على الفرع المختار في الهيدر. قبل كده «ورديتي» كانت
+    // بترجع وردية فرع تاني، والكارت يعرضها وتقفيلها يكتب الكاش المعدود على
+    // درج الفرع الغلط.
+    const sameBranch = (s: { branchId?: string }) => !branch?.id || !s.branchId || s.branchId === branch.id
+    const own = live.shifts.find((s) => s.businessId === business?.id && s.staffId === user.id && s.status === 'open' && sameBranch(s))
     if (own) return own
     // a drawer already open on this branch is the drawer the cashier sells into,
     // even when a colleague opened it
     return (
       live.shifts.find(
-        (s) => s.businessId === business?.id && s.status === 'open' && (!branch?.id || !s.branchId || s.branchId === branch.id)
+        (s) => s.businessId === business?.id && s.status === 'open' && sameBranch(s)
       ) || null
     )
   }
@@ -3845,6 +3887,10 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
   const closeShift: Ctx['closeShift'] = (closingCash, note) => {
     const shift = currentShift()
     if (!shift) return
+    // 476: حارس أخير — ممنوع تقفيل وردية فرع مش اللي في الهيدر
+    if (branch?.id && shift.branchId && shift.branchId !== branch.id) {
+      throw new Error('الوردية دي على فرع تاني — غيّر الفرع من الهيدر الأول قبل ما تقفلها')
+    }
     // 470: الكاشير يقفل ورديته هو بس — وردية حد تاني مش بتتقفل من حسابه
     const owner = user?.isPlatformOwner || user?.role === 'owner' || user?.role === 'manager'
     if (shift.staffId && user && shift.staffId !== user.id && !owner) throw new Error('الوردية دي مفتوحة على اسم موظف تاني — ماليهاش تقفيل من حسابك')

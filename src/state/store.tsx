@@ -46,6 +46,8 @@ import {
   abortActiveSync,
   beginSyncAbort,
   endSyncAbort,
+  traceFlush,
+  traceMark,
   checkCloud,
   getClaimCode,
   getCloudCfg,
@@ -1510,6 +1512,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       let timedOut = false
       const timer = setTimeout(() => {
         timedOut = true
+        // 541: بنسجل المراحل اللي وصلتلها الدورة قبل الإلغاء — ده اللي بيقول فين العلّة
+        traceMark('timeout')
+        traceFlush({ timedOut: true })
         // 526: بنلغي الطلب الحقيقي — مش بنسيب الدورة شغالة ونفتح واحدة تانية فوقها
         abortActiveSync()
       }, SYNC_TIMEOUT_MS)

@@ -1016,6 +1016,7 @@ export async function pushChanges(
   let firstError: (Error & { status?: number }) | null = null
   const sent: Record<string, Record<string, string>> = {}
   for (const [entity, rows] of byEntity) {
+    traceMark(`push:${entity}`, `rows=${rows.length}`)
     const attemptSend = async () => {
       for (let i = 0; i < rows.length; i += CHUNK) {
         // 529: حزام أمان تاني — مفيش مفتاح مكرر يدخل نفس الطلب
@@ -1246,6 +1247,8 @@ export async function pushChanges(
   }
   const sentByEntity: Record<string, number> = {}
   for (const row of out) sentByEntity[row.entity] = (sentByEntity[row.entity] || 0) + 1
+  traceMark('done', `pushed=${out.length - deleted}`)
+  traceFlush({ pushed: out.length - deleted, refused })
   return { pushed: out.length - deleted, deduped: dropped, deleted, quarantined, foreign, blocked, refused, byEntity: sentByEntity }
 }
 
@@ -1888,20 +1891,20 @@ export async function pullChanges(
   for (let page = 0; page < 60; page++) {
     if (page === 59) incomplete = true
     const meta = await rest<{ entity: string; row_id: string; rev: number; deleted: boolean }[]>(
-      `sync_rows?cloud_key=eq.${key}&rev=gt.${cursor}&order=rev.asc&limit=${PAGE}&select=entity,row_id,rev,deleted`
+      `sync_rows?cloud_key=eq.${key}&entity=neq.auditLog&rev=gt.${cursor}&order=rev.asc&limit=${PAGE}&select=entity,row_id,rev,deleted`
     )
     if (!meta.length) break
     // 410: السجل يفضل على السيرفر — مابنزّلوش للجهاز
     for (const x of meta) if (x.deleted) serverDeleted.add(`${x.entity}:${x.row_id}`)
     const pageMax = meta.reduce((acc, m) => Math.max(acc, Number(m.rev) || 0), 0)
     if (pageMax > maxRev) maxRev = pageMax
-    const changed = meta.filter((m) => revIndex.get(`${m.entity}:${m.row_id}`) !== Number(m.rev))
+    const changed = meta.filter((m) => m.entity !== 'auditLog' && revIndex.get(`${m.entity}:${m.row_id}`) !== Number(m.rev))
     const rows = changed.length
       ? await rest<SyncRow[]>(
           `sync_rows?cloud_key=eq.${key}&rev=in.(${changed.map((m) => Number(m.rev)).join(',')})&select=entity,row_id,rev,deleted,payload`
         )
       : []
-    const r = applyRows(rows, next, snap, me, businessId, foreignRows, scope)
+    const r = applyRows(rows.filter((x) => x.entity !== 'auditLog'), next, snap, me, businessId, foreignRows, scope)
     applied += r.applied
     outOfScope += r.outOfScope || 0
     removed += r.removed
@@ -2052,9 +2055,19 @@ export async function reserveNumberBlock(
      * بلوك أرقام بيعتمد على قيد UNIQUE، والـ409 هنا معناه «البلوك ده محجوز
      * لجهاز تاني» وبنكمّل على البلوك اللي بعده. مش خطأ، ومش جزء من رفع الصفوف.
      */
+    // 541: مرة واحدة لكل جلسة وبمهلة 5 ثواني — الحجز مايعلّقش الدورة
+    const triedKey = `mkp-numblock-try-${cloudKey}`
+    try {
+      const last = Number(sessionStorage.getItem(triedKey) || 0)
+      if (last && Date.now() - last < 10 * 60_000) return { ok: false, conflict: true }
+      sessionStorage.setItem(triedKey, String(Date.now()))
+    } catch {
+      /* ignore */
+    }
     await rest<unknown>('sync_rows', {
       method: 'POST',
       headers: { Prefer: 'return=minimal' },
+      signal: AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined,
       body: JSON.stringify({
         cloud_key: cloudKey,
         entity: 'numblock',
@@ -2067,7 +2080,18 @@ export async function reserveNumberBlock(
   } catch (e) {
     const status = (e as { status?: number }).status
     // 409 = البلوك محجوز لجهاز تاني (قيد UNIQUE على sync_rows)
-    if (status === 409 || /duplicate key|23505/i.test(String((e as Error)?.message || ''))) return { ok: false, conflict: true }
+    if (status === 409 || /duplicate key|23505/i.test(String((e as Error)?.message || ''))) {
+      // 541: حجز بلوك محجوز = **مقصود**، بيتسجل بـentity واضح عشان مايتلخبطش مع رفع الصفوف
+      saveLastSyncError({
+        at: new Date().toISOString(),
+        endpoint: '/sync_rows',
+        status: 409,
+        code: '23505',
+        message: 'numblock already reserved (مقصود — بنكمّل على البلوك اللي بعده)',
+        entity: 'numblock'
+      })
+      return { ok: false, conflict: true }
+    }
     return { ok: false }
   }
 }
@@ -2114,7 +2138,7 @@ export async function bootstrapPull(
   for (let page = 0; page < 60; page++) {
     // eslint-disable-next-line no-await-in-loop
     const chunk = await rest<SyncRow[]>(
-      `sync_rows?cloud_key=eq.${key}&order=rev.asc&limit=1000&offset=${page * 1000}`
+      `sync_rows?cloud_key=eq.${key}&entity=neq.auditLog&order=rev.asc&limit=1000&offset=${page * 1000}`
     )
     if (!chunk.length) break
     rows += chunk.length
@@ -2322,6 +2346,29 @@ export type LastSyncError = {
   entity?: string
 }
 
+/**
+ * 541: تتبّع زمني للدورة — كل مرحلة باسمها ومدتها. ده اللي بيحدد **فين** الدورة
+ * بتعلّق بدل التخمين. بيتكتب في `mkp-sync-trace` في آخر الدورة (وأول 20 مرحلة).
+ */
+let traceRows: { stage: string; ms: number; at: string; note?: string }[] = []
+let traceLast = 0
+export function traceStart() {
+  traceRows = []
+  traceLast = Date.now()
+}
+export function traceMark(stage: string, note?: string) {
+  const now = Date.now()
+  traceRows.push({ stage, ms: now - traceLast, at: new Date().toISOString(), ...(note ? { note } : {}) })
+  traceLast = now
+}
+export function traceFlush(extra?: Record<string, unknown>) {
+  try {
+    localStorage.setItem('mkp-sync-trace', JSON.stringify({ at: new Date().toISOString(), stages: traceRows.slice(0, 20), ...(extra || {}) }))
+  } catch {
+    /* ignore */
+  }
+}
+
 export function saveLastSyncError(e: LastSyncError) {
   try {
     localStorage.setItem(LAST_ERROR_KEY, JSON.stringify(e))
@@ -2452,8 +2499,11 @@ export async function syncNow(
   const fixed = repairedRes.fixed
   const clean = fixed.length ? repairedRes.tables : data
   data = clean
+  traceStart()
   await ensureMembership(cloudKey)
+  traceMark('membership')
   await refreshClaimCode(cloudKey)
+  traceMark('claim-code')
   // the "already uploaded" snapshot is per account: after the platform owner
   // switches accounts it would otherwise send the previous shop's row ids as
   // deletions into the new account's key
@@ -2468,6 +2518,7 @@ export async function syncNow(
   // قيم قديمة (ويرجّع حقل اتمسح) لأن الطوابع على النسختين القديمتين متساوية.
   // التعديل المحلي اللي لسه ما اترفع محمي بـ`mkp-local-edits` + `__mt`، فمش بيتغطى.
   const q = await pullChanges(data, businessId, cloudKey, scope)
+  traceMark('pull', `applied=${q.applied || 0}`)
   // 410: سحب ناقص = **ممنوع رفع**. جهاز بنسخة ناقصة ممكن يمسح بيانات السيرفر.
   if (q.incomplete) throw Object.assign(new Error('pull-incomplete'), { status: 0, code: 'pull-incomplete' })
   // 496: الترقيم **قبل** الرفع — الدمج ثم إعادة الترقيم ثم الرفع ثم سحب تأكيدي
@@ -2718,9 +2769,15 @@ export async function findMyAccounts(): Promise<string[]> {
  * دور هذا المستخدم وصلاحياته على السيرفر (من sync_members).
  * الجلسة بتاخد الدور من هنا — مش من صف النشاط — عشان الكاشير يبقى كاشير.
  */
+let memberCache: Record<string, { role: string | null; perms: string[] | null } | null> = {}
+let memberRpcMissing = false
+
 export async function myMember(cloudKey: string): Promise<{ role: string | null; perms: string[] | null } | null> {
   const key = String(cloudKey || '').trim().toUpperCase()
   if (!key) return null
+  // 541: النتيجة بتتخزن للجلسة، والدالة `my_member` مش بتتنادى لو مش موجودة
+  if (key in memberCache) return memberCache[key]
+  if (memberRpcMissing) return await memberViaSelect(key)
   try {
     // الدالة على السيرفر بتطابق العضو بالـuid أو بالإيميل من الـJWT، فالجهاز
     // مش لازم يكون مربوط ولا صف العضوية لازم يكون بنفس uid
@@ -2728,21 +2785,31 @@ export async function myMember(cloudKey: string): Promise<{ role: string | null;
       method: 'POST',
       body: JSON.stringify({ p_cloud_key: key })
     })
-    return Array.isArray(rows) && rows.length ? rows[0] : null
+    const out = Array.isArray(rows) && rows.length ? rows[0] : null
+    memberCache[key] = out
+    return out
   } catch (e) {
-    // 539: الدالة `my_member` مش موجودة على السيرفر (404 · PGRST202). القراءة
-    // العادية من `sync_members` بتعمل نفس الغرض (RLS بتسمح للعضو يشوف صفه).
+    // 541: الدالة `my_member` مش موجودة على السيرفر (404 · PGRST202). بنقفل
+    // المسار ده للجلسة كلها ونقرا من `sync_members` (RLS بتسمح للعضو يشوف صفه)
+    // — مش بنعيد النداء الفاشل كل دورة.
     const st = (e as { status?: number }).status
     if (st === 404) {
-      try {
-        const rows = await rest<{ role: string | null; perms: string[] | null }[]>(
-          `sync_members?cloud_key=eq.${encodeURIComponent(key)}&select=role,perms&limit=1`
-        )
-        return Array.isArray(rows) && rows.length ? rows[0] : null
-      } catch {
-        return null
-      }
+      memberRpcMissing = true
+      return await memberViaSelect(key)
     }
+    return null
+  }
+}
+
+async function memberViaSelect(key: string): Promise<{ role: string | null; perms: string[] | null } | null> {
+  try {
+    const rows = await rest<{ role: string | null; perms: string[] | null }[]>(
+      `sync_members?cloud_key=eq.${encodeURIComponent(key)}&select=role,perms&limit=1`
+    )
+    const out = Array.isArray(rows) && rows.length ? rows[0] : null
+    memberCache[key] = out
+    return out
+  } catch {
     return null
   }
 }

@@ -22,7 +22,8 @@ import { migrateDeviceBranches, migrateProductBranchStock, migrateStockByBranch,
 import { PERMISSIONS } from '@/lib/types'
 import { buildSeed, emptySeed } from '@/lib/seed'
 import { expectedCashOf } from '@/lib/metrics'
-import { capAuditLog, markDeleted, markLocalEdit, pendingEditCount, purgeSecretFields } from '@/lib/sync'
+import { capAuditLog, getTombstones, markDeleted, markLocalEdit, pendingEditCount, purgeSecretFields } from '@/lib/sync'
+import { mergeDocs } from '@/lib/merge-docs'
 import { sellingBlocked } from '@/lib/trial'
 import { checkPassword } from '@/lib/password'
 import { buildReceipt, etaConfigured, etaDrain, etaEnqueue, etaNextNumber, etaPrevUuid } from '@/lib/eta'
@@ -576,6 +577,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return out as unknown as Tables
   }
 
+  /**
+   * 440: آخر نسخة من الوثيقة على القرص (IDB). بنقراها ونحدّثها باستمرار عشان أي
+   * كتابة تدمج مع اللي التبويبات التانية كتبته بدل ما تمسحه.
+   */
+  const storedRef = useRef<Tables | null>(null)
+  const docChannel = useRef<BroadcastChannel | null>(null)
+  const refreshStored = async () => {
+    try {
+      const disk = await kvGet<Tables>(isDemo() ? DEMO_DATA_KEY : DATA_KEY)
+      if (disk) storedRef.current = disk
+    } catch {
+      /* ignore */
+    }
+  }
+
   const persist = (next: Tables) => {
     // 349: أي persist بيتنادى بنسخة بيانات قديمة (منيو/فواتير) مايمسحش سجل
     // العمليات اللي اتكتب بعده — السجل بياخد أحدث نسخة دايمًا
@@ -588,6 +604,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       next = { ...next, auditLog: capAuditLog(next.auditLog as unknown as Record<string, unknown>[]) as unknown as Tables['auditLog'] }
     }
     next = stampChanges(dataRef.current, next)
+    // 440: الدمج على مستوى السجل — مفيش صف مدفوع يختفي بسبب تبويب تاني
+    next = mergeDocs(storedRef.current, next, getTombstones())
+    storedRef.current = next
     dataRef.current = next
     setData(next)
     // 401: مفيش أي أثر لكلمة السر على القرص — لا نص ولا هاش
@@ -595,7 +614,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ...next,
       users: next.users.map((u) => ({ ...u, passwordHash: undefined, password: undefined }))
     }
-    kvSet(isDemo() ? DEMO_DATA_KEY : DATA_KEY, onDisk)
+    kvSet(isDemo() ? DEMO_DATA_KEY : DATA_KEY, onDisk).then(() => {
+      try {
+        docChannel.current?.postMessage('changed')
+      } catch {
+        /* ignore */
+      }
+    })
     // أول تعديل في الديمو: تنبيه مرة واحدة إن اللي بيحصل للعرض بس
     if (isDemo() && typeof window !== 'undefined' && !sessionStorage.getItem('mkp-demo-notice')) {
       sessionStorage.setItem('mkp-demo-notice', '1')
@@ -2650,11 +2675,46 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       sales: live.sales.map((s) => (fixed.has(s.id) ? { ...s, number: fixed.get(s.id) as number } : s))
     })
     try {
-      localStorage.setItem(saleCounterKey(), String(max))
+      localStorage.setItem(saleCounterKey(branch?.id), String(max))
     } catch {
       /* ignore */
     }
   }, [data.sales.length, business?.id])
+
+  /**
+   * 440: تبويبين على نفس المتصفح. كل كتابة بتبعت إشارة، والتاني بيقرا القرص
+   * ويدمج — فالفواتير اللي اتعملت في تبويب بتظهر في التاني في نفس اللحظة.
+   */
+  useEffect(() => {
+    void refreshStored()
+    try {
+      docChannel.current = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('mkp-doc') : null
+    } catch {
+      docChannel.current = null
+    }
+    const pull = async () => {
+      try {
+        const disk = await kvGet<Tables>(isDemo() ? DEMO_DATA_KEY : DATA_KEY)
+        if (!disk) return
+        storedRef.current = disk
+        const merged = mergeDocs(dataRef.current, disk, getTombstones())
+        dataRef.current = merged
+        setData(merged)
+      } catch {
+        /* ignore */
+      }
+    }
+    const onMsg = () => {
+      void pull()
+    }
+    docChannel.current?.addEventListener('message', onMsg)
+    if (typeof window !== 'undefined') window.addEventListener('storage', onMsg)
+    return () => {
+      docChannel.current?.removeEventListener('message', onMsg)
+      if (typeof window !== 'undefined') window.removeEventListener('storage', onMsg)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const legacyFlagDone = useRef(false)
   useEffect(() => {
@@ -2744,22 +2804,25 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
    * فتبويبين (أو جهازين) بياخدوا نفس الرقم. دلوقتي فيه **عدّاد تصاعدي** في
    * التخزين (بيشاركه كل تبويبات المتصفح) + أقصى رقم موجود، واللي أكبر هو الأساس.
    */
-  const saleCounterKey = () => `mkp.lastSale.${business?.id || 'none'}`
+  // 442: العدّاد **لكل فرع** — كل فرع ليه سلسلته من `invoiceStart` بتاعه
+  const saleCounterKey = (branchId?: string) => `mkp.lastSale.${business?.id || 'none'}.${branchId || branch?.id || 'main'}`
   const nextSaleNumber = (branchId?: string) => {
     const live = dataRef.current
     const bid = branchId || branch?.id
     const start = Math.max(1, Number(live.branches.find((b) => b.id === bid)?.invoiceStart) || 1001)
-    const nums = live.sales.filter((s) => s.businessId === business?.id).map((s) => Number(s.number) || 0)
+    const nums = live.sales
+      .filter((s) => s.businessId === business?.id && (!bid || !s.branchId || s.branchId === bid))
+      .map((s) => Number(s.number) || 0)
     const maxLocal = nums.length ? Math.max(...nums, start - 1) : start - 1
     let counter = 0
     try {
-      counter = Number(localStorage.getItem(saleCounterKey())) || 0
+      counter = Number(localStorage.getItem(saleCounterKey(bid))) || 0
     } catch {
       counter = 0
     }
     const next = Math.max(maxLocal, counter) + 1
     try {
-      localStorage.setItem(saleCounterKey(), String(next))
+      localStorage.setItem(saleCounterKey(bid), String(next))
     } catch {
       /* تخزين مقفول: بيمشي على max المحلي */
     }
@@ -2859,7 +2922,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
         guard += 1
       }
       try {
-        localStorage.setItem(saleCounterKey(), String(n))
+        localStorage.setItem(saleCounterKey(branch?.id), String(n))
       } catch {
         /* ignore */
       }

@@ -1,5 +1,5 @@
 'use client'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useApp } from '@/state/store'
 import { useT } from '@/i18n/useT'
@@ -31,6 +31,34 @@ export default function AppointmentsPage() {
   const [reStart, setReStart] = useState('')
   const [reChair, setReChair] = useState(1)
   const [weekOpen, setWeekOpen] = useState(false)
+  // 428: مسودة الحجز بتتحفظ في sessionStorage — لو النافذة اتقفلت أو الصفحة
+  // اتعملها remount (تغيير فرع/إعادة تحميل) البيانات ترجع زي ما هي
+  const DRAFT_KEY = 'mkp-appt-draft'
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem(DRAFT_KEY)
+      if (!raw) return
+      const d = JSON.parse(raw) as { serviceIds?: string[]; staffId?: string; chairNo?: number; start?: string; name?: string; phone?: string; note?: string }
+      if (d.serviceIds?.length) setServiceIds(d.serviceIds)
+      if (d.staffId) setStaffId(d.staffId)
+      if (d.chairNo) setChairNo(d.chairNo)
+      if (d.start) setStart(d.start)
+      if (d.name) setName(d.name)
+      if (d.phone) setPhone(d.phone)
+      if (d.note) setNote(d.note)
+    } catch {
+      /* ignore */
+    }
+  }, [])
+  useEffect(() => {
+    try {
+      const empty = !serviceIds.length && !name && !phone && !start
+      if (empty) sessionStorage.removeItem(DRAFT_KEY)
+      else sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ serviceIds, staffId, chairNo, start, name, phone, note }))
+    } catch {
+      /* ignore */
+    }
+  }, [serviceIds, staffId, chairNo, start, name, phone, note])
 
   // 428: الخدمات بتتشال من الأصناف اللي نوعها «خدمة» — والصفوف القديمة اللي
   // مفيهاش `kind` أو `active` ماينفعش تختفي من غير ما حد يعرف
@@ -73,6 +101,11 @@ export default function AppointmentsPage() {
   // 428: تغيير الفرع جوّه النافذة بقى محلي (فوق) فمفيش reload ولا فقد بيانات
 
   const resetForm = () => {
+    try {
+      sessionStorage.removeItem('mkp-appt-draft')
+    } catch {
+      /* ignore */
+    }
     setServiceIds([])
     setStaffId('')
     setChairNo(1)
@@ -173,8 +206,8 @@ export default function AppointmentsPage() {
               // (اللي بيعمل reload ويقفل النافذة ويضيّع اللي المستخدم كتبه).
               // بنغيّره محليًا، وبعد ما النافذة تتقفل بنبدّل الفرع فعليًا.
               if (open) {
+                // 428: نغيّر الفرع بس — ممنوع نلمس أي حقل كتبه المستخدم
                 setFormBranchId(e.target.value)
-                setStart('')
                 return
               }
               switchBranch(e.target.value)

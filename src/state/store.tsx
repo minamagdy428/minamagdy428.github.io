@@ -3279,7 +3279,18 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       // المحجوزة, أعلى رقم محلي) + 1 — **مفيش أي ضرب في 100**، فالفجوة صفر.
       const cloudMax = await highestKnownNumber(key, biz).catch(() => 0)
       const localMax = (dataRef.current.sales || []).reduce((m, x) => Math.max(m, Number(x.number) || 0), 0)
-      const from = Math.max(cloudMax, localMax, 1000) + 1
+      // 497: النطاق لازم يبقى **نظيف** — لو فيه أي رقم معروف جوه [from, from+99]
+      // نرفع from بعده. أرخص بكتير من إصلاح رقم بعد الطباعة.
+      const known = new Set<number>()
+      for (const x of dataRef.current.sales || []) known.add(Number(x.number) || 0)
+      let from = Math.max(cloudMax, localMax, 1000) + 1
+      let guard = 0
+      while (guard < 200) {
+        const clash = [...known].filter((v) => v >= from && v <= from + 99)
+        if (!clash.length) break
+        from = Math.max(...clash) + 1
+        guard += 1
+      }
       const to = from + 99
       // eslint-disable-next-line no-await-in-loop
       const res = await reserveNumberBlock(key, biz, from, to, n).catch(() => ({ ok: false, conflict: false }))

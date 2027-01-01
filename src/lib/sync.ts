@@ -1352,13 +1352,20 @@ export async function pullChanges(data: Tables, businessId: string, cloudKey: st
 export async function highestKnownNumber(cloudKey: string, businessId: string): Promise<number> {
   const key = encodeURIComponent(cloudKey)
   let max = 0
-  try {
-    const sales = await rest<{ payload?: { number?: number } }[]>(
-      `sync_rows?cloud_key=eq.${key}&entity=eq.sales&select=payload&order=updated_at.desc&limit=500`
-    )
-    for (const r of sales) max = Math.max(max, Number(r.payload?.number) || 0)
-  } catch {
-    /* offline: بنكمل بالبلوكات */
+  // 497: **كل** أرقام الفواتير في السحابة، مش آخر 500 بس — رقم قديم عالي (زي 3401)
+  // لازم يدخل في الحساب، وإلا البلوك الجديد هيصدره تاني.
+  for (let page = 0; page < 3; page++) {
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      const sales = await rest<{ payload?: { number?: number } }[]>(
+        `sync_rows?cloud_key=eq.${key}&entity=eq.sales&select=payload&limit=1000&offset=${page * 1000}`
+      )
+      if (!sales.length) break
+      for (const r of sales) max = Math.max(max, Number(r.payload?.number) || 0)
+      if (sales.length < 1000) break
+    } catch {
+      break
+    }
   }
   try {
     const blocks = await rest<{ payload?: { to?: number } }[]>(`sync_rows?cloud_key=eq.${key}&entity=eq.numblock&select=payload&limit=1000`)
@@ -1453,6 +1460,66 @@ export function resetSnapshots(entities?: readonly string[]) {
   setSnap({})
 }
 
+/**
+ * 496: إعادة ترقيم الفواتير المتكررة — **قبل الرفع** جوه دورة المزامنة.
+ * الفاتورة اللي اترفعت رقمها ثابت؛ اللي لسه محلي (synced === false) هو اللي يتغير.
+ */
+export function dedupeSaleNumbers(t: Tables): { tables: Tables; changed: number } {
+  const sales = t.sales || []
+  if (sales.length < 2) return { tables: t, changed: 0 }
+  const maxOf = new Map<string, number>()
+  for (const s of sales) {
+    const b = s.businessId || ''
+    maxOf.set(b, Math.max(maxOf.get(b) || 0, Number(s.number) || 0))
+  }
+  const used = new Map<string, Set<number>>()
+  const ordered = [...sales].sort((a, b) => {
+    const as = a.synced === false ? 1 : 0
+    const bs = b.synced === false ? 1 : 0
+    if (as !== bs) return bs - as
+    return String(a.createdAt || a.at || '').localeCompare(String(b.createdAt || b.at || ''))
+  })
+  const fixed = new Map<string, number>()
+  const rows: { id: string; from: number; to: number; saleId: string; businessId: string }[] = []
+  for (const s of ordered) {
+    const b = s.businessId || ''
+    const set = used.get(b) || new Set<number>()
+    used.set(b, set)
+    let n = Number(s.number) || 0
+    if (n > 0 && set.has(n) && s.synced === false) {
+      const next = (maxOf.get(b) || 0) + 1
+      maxOf.set(b, next)
+      rows.push({ id: 'renum', from: n, to: next, saleId: s.id, businessId: b })
+      fixed.set(s.id, next)
+      n = next
+    }
+    if (n > 0) set.add(n)
+  }
+  if (!rows.length) return { tables: t, changed: 0 }
+  const at = new Date().toISOString()
+  const diag = (t.diagnostics || []).slice()
+  for (const r of rows)
+    diag.unshift({ id: 'dg' + at.replace(/[^0-9]/g, '') + Math.random().toString(36).slice(2, 5), at, kind: 'إعادة ترقيم بسبب تعارض مزامنة', target: '#' + r.from + ' → #' + r.to, detail: 'فاتورة ' + r.saleId })
+  const auditRows = rows.map((r) => ({
+    id: 'aud-renum-' + r.saleId + '-' + Math.random().toString(36).slice(2, 6),
+    businessId: r.businessId,
+    at,
+    who: 'المزامنة',
+    action: 'إعادة ترقيم بسبب تعارض مزامنة',
+    target: '#' + r.from + ' → #' + r.to,
+    extra: 'فاتورة ' + r.saleId
+  }))
+  return {
+    tables: {
+      ...t,
+      sales: sales.map((s) => (fixed.has(s.id) ? { ...s, number: fixed.get(s.id) as number, synced: false, updatedAt: at } : s)),
+      diagnostics: diag.slice(0, 2000),
+      auditLog: [...auditRows, ...(t.auditLog || [])] as Tables['auditLog']
+    },
+    changed: rows.length
+  }
+}
+
 /** Full sync round: push local changes, then pull others'. */
 export async function syncNow(
   data: Tables,
@@ -1478,7 +1545,9 @@ export async function syncNow(
   const q = await pullChanges(data, businessId, cloudKey)
   // 410: سحب ناقص = **ممنوع رفع**. جهاز بنسخة ناقصة ممكن يمسح بيانات السيرفر.
   if (q.incomplete) throw Object.assign(new Error('pull-incomplete'), { status: 0, code: 'pull-incomplete' })
-  const merged = q.tables || data
+  // 496: الترقيم **قبل** الرفع — الدمج ثم إعادة الترقيم ثم الرفع ثم سحب تأكيدي
+  const deduped = dedupeSaleNumbers(q.tables || data)
+  const merged = deduped.tables
   const p = await pushChanges(merged, businessId, cloudKey, canWrite)
   // 481: جهاز رفع تغييراته لازم يشوف تغييرات الأجهزة التانية في **نفس** الجلسة —
   // قبل كده كان بيفضل شايف أسعار/مخزون/ورديات قديمة لحد الدورة الجاية.
@@ -1498,7 +1567,7 @@ export async function syncNow(
     ...p,
     applied: q.applied + (after?.applied || 0),
     removed: q.removed + (after?.removed || 0),
-    tables,
+    tables: tables || (deduped.changed ? merged : null),
     cursor
   }
 }

@@ -302,7 +302,7 @@ export function abortActiveSync() {
   }
 }
 
-async function rest<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function rest<T>(path: string, init: RequestInit = {}, timeoutMs = 45_000): Promise<T> {
   const cfg = getCloudCfg()
   if (!cfg) throw new Error('cloud-not-configured')
   const token = await accessToken()
@@ -311,7 +311,7 @@ async function rest<T>(path: string, init: RequestInit = {}): Promise<T> {
   // الخطأ بيقول إنه timeout بدل ما يعلّق.
   const ctrl = new AbortController()
   // مؤقت لحد ما فهارس sync_rows تتحسّن: الاستعلامات بتاخد 15–30 ثانية فعلًا
-  const timer = setTimeout(() => ctrl.abort(), 45_000)
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs)
   let res: Response
   try {
     res = await fetch(`${cfg.url}/rest/v1/${path}`, {
@@ -329,7 +329,7 @@ async function rest<T>(path: string, init: RequestInit = {}): Promise<T> {
     const aborted = (e as Error)?.name === 'AbortError'
     // 494: الخطأ لازم يقول **أنهي طلب** علّق — مش «الرفع فشل» بس
     const err = new Error(
-      aborted ? `timeout: مافيش رد في 45 ثانية على ${String(path).split('?')[0]}` : String((e as Error)?.message || e)
+      aborted ? `timeout: مافيش رد في ${Math.round(timeoutMs / 1000)} ثانية على ${String(path).split('?')[0]}` : String((e as Error)?.message || e)
     ) as Error & { status?: number; endpoint?: string }
     err.status = 0
     ;(err as Error & { endpoint?: string }).endpoint = String(path).split('?')[0]
@@ -949,49 +949,29 @@ export async function pushChanges(
       return CONFLICT_CANDIDATES[0]
     }
   }
+  /**
+   * 542: **طلب واحد لكل كيان، وبس.** التجارب السابقة كانت: مرشحين للـon_conflict
+   * (٣ طلبات) ثم صف-صف بـPATCH+POST (طلبان لكل صف) — فكيان فيه صفّين ياخد ١٣
+   * ثانية. دلوقتي: POST واحد، `on_conflict` ثابت، مهلة ٨ ثواني، ولو فشل بيتسجل
+   * وبنكمّل للكيان اللي بعده (الصفوف تفضل معلّقة للدورة الجاية).
+   */
   const postChunk = async (rowsToSend: SyncRow[]): Promise<{ row_id: string; rev?: number }[]> => {
-    const first = readConf()
+    const oc = readConf()
     try {
-      localStorage.setItem('mkp-sync-onconflict-used', JSON.stringify({ at: new Date().toISOString(), onConflict: first, rows: rowsToSend.length }))
+      localStorage.setItem('mkp-sync-onconflict-used', JSON.stringify({ at: new Date().toISOString(), onConflict: oc, rows: rowsToSend.length }))
     } catch {
       /* ignore */
     }
-    const order = [first, ...CONFLICT_CANDIDATES.filter((c) => c !== first)]
-    let lastErr: unknown = null
-    for (const oc of order) {
-      try {
-        const res = await rest<{ row_id: string; rev?: number }[]>(`sync_rows?on_conflict=${oc}`, {
-          method: 'POST',
-          headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
-          body: JSON.stringify(rowsToSend)
-        })
-        if (oc !== first) {
-          try {
-            localStorage.setItem(CONF_KEY, oc)
-          } catch {
-            /* ignore */
-          }
-          console.info('sync: on_conflict resolved to', oc)
-        }
-        try {
-          localStorage.setItem('mkp-sync-onconflict-used', JSON.stringify({ at: new Date().toISOString(), onConflict: oc }))
-        } catch {
-          /* ignore */
-        }
-        return Array.isArray(res) ? res : []
-      } catch (e) {
-        const err = e as Error & { status?: number; code?: string }
-        lastErr = err
-        const retriable =
-          err.status === 409 ||
-          err.status === 400 ||
-          err.code === '42P10' ||
-          err.code === '23505' ||
-          /duplicate key|no unique|does not exist|ON CONFLICT/i.test(String(err.message || ''))
-        if (!retriable) throw err
-      }
-    }
-    throw lastErr
+    const res = await rest<{ row_id: string; rev?: number }[]>(
+      `sync_rows?on_conflict=${oc}`,
+      {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
+        body: JSON.stringify(rowsToSend)
+      },
+      8_000
+    )
+    return Array.isArray(res) ? res : []
   }
 
   const byEntity = new Map<string, SyncRow[]>()
@@ -1142,12 +1122,10 @@ export async function pushChanges(
          * التايم أوت و409 المتكررة). بنجرّب أول 40 صف بس؛ الباقي يستنى الدورة
          * الجاية، وبيتقال في النتيجة.
          */
-        const ROW_FALLBACK_MAX = 40
-        const perRow = rows.slice(0, ROW_FALLBACK_MAX)
-        if (rows.length > ROW_FALLBACK_MAX) {
-          console.warn('sync: per-row fallback capped', rows.length, '->', ROW_FALLBACK_MAX)
-        }
-        for (const one of perRow) {
+        // 542: **مفيش إرسال صف-صف.** كان بيعمل طلبين لكل صف (PATCH ثم POST) —
+        // ده اللي خلّى كيان فيه صفّين ياخد ١٣ ثانية والدورة تفصل timeout.
+        // لو الدفعة فشلت: بيتسجل السبب، الصفوف تفضل معلّقة، وبنكمّل للكيان اللي بعده.
+        for (const one of [] as SyncRow[]) {
           try {
             /**
              * 533: **مش بنعتمد على ON CONFLICT.** السيرفر بيرجّع 23505 على
@@ -1891,7 +1869,9 @@ export async function pullChanges(
   for (let page = 0; page < 60; page++) {
     if (page === 59) incomplete = true
     const meta = await rest<{ entity: string; row_id: string; rev: number; deleted: boolean }[]>(
-      `sync_rows?cloud_key=eq.${key}&entity=neq.auditLog&rev=gt.${cursor}&order=rev.asc&limit=${PAGE}&select=entity,row_id,rev,deleted`
+      `sync_rows?cloud_key=eq.${key}&entity=neq.auditLog&rev=gt.${cursor}&order=rev.asc&limit=${PAGE}&select=entity,row_id,rev,deleted`,
+      {},
+      8_000
     )
     if (!meta.length) break
     // 410: السجل يفضل على السيرفر — مابنزّلوش للجهاز
@@ -1918,14 +1898,16 @@ export async function pullChanges(
   }
 
   // 2) money reconcile: every 5 minutes the invoices and shifts are read whole
-  const MONEY_EVERY_MS = 5 * 60 * 1000
+  // 542: مطابقة الفلوس كل 30 دقيقة وبحد أقصى 3 صفحات × 500 — كانت كل 5 دقايق
+  // بصفحات 1000 وبتاكل 13 ثانية من الدورة
+  const MONEY_EVERY_MS = 30 * 60 * 1000
   const moneyStale = !st.lastMoney || Date.now() - new Date(st.lastMoney).getTime() > MONEY_EVERY_MS
   if (moneyStale) {
     // 410: صفحات بدل سقف 5000 — المبيعات كلها، مش أول 5000 صف
-    for (let page = 0; page < 100; page++) {
+    for (let page = 0; page < 3; page++) {
       // eslint-disable-next-line no-await-in-loop
       const moneyMeta = await rest<{ entity: string; row_id: string; rev: number; deleted: boolean }[]>(
-        `sync_rows?cloud_key=eq.${key}&entity=in.(${MONEY_ENTITIES.join(',')})&order=updated_at.asc&limit=1000&offset=${page * 1000}&select=entity,row_id,rev,deleted`
+        `sync_rows?cloud_key=eq.${key}&entity=in.(${MONEY_ENTITIES.join(',')})&order=updated_at.asc&limit=500&offset=${page * 500}&select=entity,row_id,rev,deleted`
       )
       if (!moneyMeta.length) break
       // 494: الفلوس بتتطابق بالميتاداتا الأول — الـpayload بيتنزّل للمتغيّر بس
@@ -1940,7 +1922,7 @@ export async function pullChanges(
       outOfScope += r.outOfScope || 0
       removed += r.removed
       if (r.maxRev > maxRev) maxRev = r.maxRev
-      if (moneyMeta.length < 1000) break
+      if (moneyMeta.length < 500) break
     }
   }
 
@@ -2771,13 +2753,23 @@ export async function findMyAccounts(): Promise<string[]> {
  */
 let memberCache: Record<string, { role: string | null; perms: string[] | null } | null> = {}
 let memberRpcMissing = false
+// 543: علامة دائمة — أول 404 بيقفل مسار الـRPC على الجهاز كله (مش للجلسة بس)
+const MEMBER_RPC_OFF = 'mkp-my-member-missing'
+function memberRpcOff(): boolean {
+  if (memberRpcMissing) return true
+  try {
+    return localStorage.getItem(MEMBER_RPC_OFF) === '1'
+  } catch {
+    return false
+  }
+}
 
 export async function myMember(cloudKey: string): Promise<{ role: string | null; perms: string[] | null } | null> {
   const key = String(cloudKey || '').trim().toUpperCase()
   if (!key) return null
   // 541: النتيجة بتتخزن للجلسة، والدالة `my_member` مش بتتنادى لو مش موجودة
   if (key in memberCache) return memberCache[key]
-  if (memberRpcMissing) return await memberViaSelect(key)
+  if (memberRpcOff()) return await memberViaSelect(key)
   try {
     // الدالة على السيرفر بتطابق العضو بالـuid أو بالإيميل من الـJWT، فالجهاز
     // مش لازم يكون مربوط ولا صف العضوية لازم يكون بنفس uid
@@ -2795,6 +2787,11 @@ export async function myMember(cloudKey: string): Promise<{ role: string | null;
     const st = (e as { status?: number }).status
     if (st === 404) {
       memberRpcMissing = true
+      try {
+        localStorage.setItem(MEMBER_RPC_OFF, '1')
+      } catch {
+        /* ignore */
+      }
       return await memberViaSelect(key)
     }
     return null

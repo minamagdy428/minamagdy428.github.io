@@ -629,6 +629,12 @@ export default function OrdersPage() {
                 </div>
               </Field>
             ) : null}
+            {selfApproves ? (
+              // 525: صاحب الصلاحية بيعتمد بنفسه — مفيش حقل باسورد يظهر له أصلًا
+              <div className="rounded-xl border border-mint/30 bg-mint/10 px-3 py-2 text-[11.5px] text-mint font-bold">
+                {tx('معاك صلاحية الاسترجاع — الاعتماد باسمك')} ({user?.name || '—'})
+              </div>
+            ) : (
             <div>
               <span className="label">
                 {hasStaffPin() ? tx('PIN المدير أو باسورده') : tx('باسورد المالك أو المدير')}
@@ -640,6 +646,7 @@ export default function OrdersPage() {
                   : tx('مفيش PIN متظبط على الجهاز — اكتب باسورد المالك أو المدير.')}
               </div>
             </div>
+            )}
             {askErr ? (
               <div className="rounded-xl border border-coral/40 bg-coral/10 px-3 py-2 text-[12px] font-bold text-coral">
                 {askErr}

@@ -43,6 +43,9 @@ import { defaultWeekHours, isSlotFree, servicesDuration, servicesPrice } from '@
 import { cartTotals, taxModeOf } from '@/lib/cart'
 import { loyaltyOf, maxRedeemAmount, pointsEarned, pointsForAmount, pointsValue } from '@/lib/loyalty'
 import {
+  abortActiveSync,
+  beginSyncAbort,
+  endSyncAbort,
   checkCloud,
   getClaimCode,
   getCloudCfg,
@@ -1428,19 +1431,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             // بإعادة المحاولة، فالرسالة بقت مطمنة وصادقة ومابتنكرش إن فيه تأخير.
             'فيه صفوف لسه بتتزامن — محفوظة على الجهاز وهتترفع لوحدها خلال ثواني.'
           : friendlyCloudError(raw, err?.status)
+      // 528: نص الخطأ الحقيقي بيتسجل زي ما السيرفر قاله (كود + رسالة) — عشان
+      // يبان في التشخيص بدل «فشل» مبهمة
+      diag('مزامنة', 'push-failed', String(raw).slice(0, 300))
       setCloudState((c) => ({ ...c, status: raw === 'signed-out' ? 'signed-out' : 'error', error: msg }))
-      // 388: إعادة محاولة لوحدها بـbackoff (5s → 10 → 20 → 40 → 60 بحد أقصى)
-      // عشان التعديل مايفضلش معلّق لحد ما المستخدم يعمل refresh
-      if (raw !== 'signed-out' && raw !== 'cloud-not-configured' && raw !== 'demo-mode' && raw !== 'account-deleted') {
-        const attempt = Math.min(syncRetry.current + 1, 5)
-        syncRetry.current = attempt
-        const wait = Math.min(5000 * Math.pow(2, attempt - 1), 60000)
-        if (syncRetryTimer.current) clearTimeout(syncRetryTimer.current)
-        syncRetryTimer.current = setTimeout(() => {
-          if (typeof navigator !== 'undefined' && !navigator.onLine) return
-          void runSync(true)
-        }, wait)
-      }
+      // 528: **مفيش إعادة محاولة تلقائية في حلقة.** محاولة واحدة، وبعدها الدورة
+      // الجاية (تعديل جديد أو الدورة الدورية كل 45 ثانية). قبل كده كان فيه
+      // backoff 5s→60s بيشتغل للأبد فوق فشل مستمر — ده اللي ضرب السيرفر.
       return { ok: false, error: msg }
     }
   }
@@ -1492,26 +1489,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
     lastAutoSyncAt.current = Date.now()
     const p = (async () => {
-      let timer: ReturnType<typeof setTimeout> | null = null
+      const ctrl = beginSyncAbort()
+      let timedOut = false
+      const timer = setTimeout(() => {
+        timedOut = true
+        // 526: بنلغي الطلب الحقيقي — مش بنسيب الدورة شغالة ونفتح واحدة تانية فوقها
+        abortActiveSync()
+      }, SYNC_TIMEOUT_MS)
       try {
-        // 522: الدورة **لازم** تتقفل بنتيجة. من غير مهلة كانت بتفضل معلّقة
-        // والواجهة تعيد المحاولة للأبد.
-        const timeout = new Promise<{ ok: boolean; error?: string }>((resolve) => {
-          timer = setTimeout(() => resolve({ ok: false, error: 'timeout' }), SYNC_TIMEOUT_MS)
-        })
-        const r = await Promise.race([runSyncUnlocked(silent), timeout])
+        const r = await runSyncUnlocked(silent)
         if (r.ok) {
           autoFailStreak.current = 0
         } else {
           autoFailStreak.current += 1
-          if (r.error === 'timeout') {
-            saveLastSync({ at: new Date().toISOString(), kind: 'push', ok: false, pushed: 0, error: 'timeout' })
-            diag('مزامنة', 'timeout', `${SYNC_TIMEOUT_MS}ms`)
-          }
+          // 526: السبب الحقيقي بيتكتب زي ما هو (كود + نص السيرفر)، مش «فشل»
+          const reason = timedOut ? `timeout ${SYNC_TIMEOUT_MS / 1000}s — ${r.error || ''}`.trim() : r.error || 'فشل'
+          saveLastSync({ at: new Date().toISOString(), kind: 'push', ok: false, pushed: 0, error: reason })
+          diag('مزامنة', timedOut ? 'timeout' : 'failed', String(reason).slice(0, 300))
         }
         return r
       } finally {
-        if (timer) clearTimeout(timer)
+        clearTimeout(timer)
+        endSyncAbort(ctrl)
         syncInFlight.current = null
       }
     })()

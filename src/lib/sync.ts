@@ -275,6 +275,27 @@ export function signOutCloud() {
 }
 
 // ---------------------------------------------------------------- rest
+/**
+ * 526: إلغاء الدورة الجارية — الحلقة كانت بتتولد من إن دورة «بتتقفل» بالمهلة
+ * وبتسيب الطلب شغال، فدورة تانية تبدأ فوقه على نفس الصفوف (409 وتكرار بلا نهاية).
+ * دلوقتي المهلة **بتلغي** الطلب فعلًا، والدورة تنتهي بخطأ حقيقي مكتوب.
+ */
+let activeSyncAbort: AbortController | null = null
+export function beginSyncAbort(): AbortController {
+  activeSyncAbort = new AbortController()
+  return activeSyncAbort
+}
+export function endSyncAbort(c: AbortController | null) {
+  if (activeSyncAbort === c) activeSyncAbort = null
+}
+export function abortActiveSync() {
+  try {
+    activeSyncAbort?.abort()
+  } catch {
+    /* ignore */
+  }
+}
+
 async function rest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const cfg = getCloudCfg()
   if (!cfg) throw new Error('cloud-not-configured')
@@ -289,7 +310,7 @@ async function rest<T>(path: string, init: RequestInit = {}): Promise<T> {
   try {
     res = await fetch(`${cfg.url}/rest/v1/${path}`, {
     ...init,
-    signal: init.signal || ctrl.signal,
+    signal: init.signal || activeSyncAbort?.signal || ctrl.signal,
     headers: {
       apikey: cfg.key,
       Authorization: `Bearer ${token}`,

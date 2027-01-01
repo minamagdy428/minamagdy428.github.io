@@ -51,6 +51,13 @@ export default function SettingsPage() {
   const [lastRes, setLastRes] = useState<ReturnType<typeof lastSyncResult>>(null)
   useEffect(() => {
     setLastRes(lastSyncResult())
+    // 527: النتيجة المحفوظة بتتقرا كل 5 ثواني — عشان السطر يقول **أحدث** دورة،
+    // مش نتيجة قديمة من ساعة والمراجع فاكرها الحالة الحالية
+    const t = setInterval(() => {
+      const next = lastSyncResult()
+      setLastRes((prev) => (prev?.at === next?.at ? prev : next))
+    }, 5000)
+    return () => clearInterval(t)
   }, [])
   const [aiKeyDraft, setAiKeyDraft] = useState<string>('')
   // 390: لو تعديل على الجهاز ده اتغطى بتعديل أحدث من جهاز تاني — لازم يعرف
@@ -1793,7 +1800,13 @@ export default function SettingsPage() {
                   {syncNote
                     ? syncNote
                     : lastRes
-                      ? `${tx('آخر دورة')}: ${new Date(lastRes.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} · ${lastRes.ok ? tx('نجحت') + ' · ' + (lastRes.pushed ?? 0) + ' ' + tx('صف') : tx('فشلت') + (lastRes.error ? ': ' + lastRes.error : '')}`
+                      ? (() => {
+                          // 527: الحالة بتتقال من آخر دورة فعلًا + عمرها بالدقايق
+                          const mins = Math.max(0, Math.round((Date.now() - new Date(lastRes.at).getTime()) / 60000))
+                          const age = mins < 1 ? tx('الآن') : `${mins} ${tx('دقيقة')}`
+                          const head = `${tx('آخر دورة')}: ${new Date(lastRes.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} (${age}) · `
+                          return head + (lastRes.ok ? tx('نجحت') + ' · ' + (lastRes.pushed ?? 0) + ' ' + tx('صف') : tx('فشلت') + (lastRes.error ? ': ' + lastRes.error : ''))
+                        })()
                       : tx('لسه مفيش دورة مزامنة من الزرار')}
                 </span>
                 <button className="btn-dark" onClick={async () => { if (!(await demoGuard())) return; cloudSignOut(); toast.push(tx('تم تسجيل الخروج من المزامنة')) }}>

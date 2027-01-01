@@ -1687,7 +1687,10 @@ export default function SettingsPage() {
                       ? tx('آخر مزامنة:') + ' ' + new Date(cloud.lastSync).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
                       : cloud.status === 'error'
                         ? tx('آخر محاولة فشلت — جرّب «زامن الآن»')
-                        : tx('متصل بالسحابة — لسه مفيش دورة مزامنة كاملة')}
+                        : lastRes && !lastRes.ok
+                          ? tx('آخر دورة فشلت') + ' · ' + (lastRes.error || tx('من غير سبب مسجل'))
+                          : // 540: قبل أول دورة مفيش ادعاء اتصال — «جارٍ الفحص…» بس
+                            tx('جارٍ الفحص…')}
                 </span>
               </div>
               {/* 328: خانة الربط ظاهرة دايمًا — من غيرها الجهاز بيفضل «مش مربوط» */}

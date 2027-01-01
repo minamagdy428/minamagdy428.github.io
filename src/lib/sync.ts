@@ -951,6 +951,11 @@ export async function pushChanges(
   }
   const postChunk = async (rowsToSend: SyncRow[]): Promise<{ row_id: string; rev?: number }[]> => {
     const first = readConf()
+    try {
+      localStorage.setItem('mkp-sync-onconflict-used', JSON.stringify({ at: new Date().toISOString(), onConflict: first, rows: rowsToSend.length }))
+    } catch {
+      /* ignore */
+    }
     const order = [first, ...CONFLICT_CANDIDATES.filter((c) => c !== first)]
     let lastErr: unknown = null
     for (const oc of order) {
@@ -1690,7 +1695,13 @@ function applyRows(
     // بين جهازين مبقاش يسيبهم مختلفين للأبد.
     const serverRev = Number(r.rev || 0)
     const localRev = idx >= 0 ? Number((list[idx] as { __rev?: number }).__rev || 0) : 0
-    const serverNewer = serverRev && localRev ? serverRev > localRev : !localRev || serverAt > localSat
+    /**
+     * 538: **صف محلي مالوش `__rev` معناه «لسه ما اترفعش»، مش «السيرفر أحدث».**
+     * قبل كده `!localRev` كان بيخلي السيرفر يكسب دايمًا، فنسخة الجهاز تترمي
+     * وتتسجل في `mkp-sync-overwritten` (18 حركة مخزون + 2 أصناف ضاعوا كده).
+     * كمان `serverAt` الفاضي (صف على السيرفر من غير updated_at) مش دليل أحدثية.
+     */
+    const serverNewer = serverRev && localRev ? serverRev > localRev : !localRev ? false : !!serverAt && serverAt > localSat
     const revTie = !!serverRev && !!localRev && serverRev === localRev
     const localNewer = !!localAt && !!serverAt && localAt > serverAt
     const pendingLocal = isDirty(entity, r.row_id)
@@ -1755,6 +1766,13 @@ function applyRows(
         serverValue: signature((r.payload || {}) as Record<string, unknown>),
         summary: 'نسختين بنفس رقم الإصدار وبقيم مختلفة — اتاخدت نسخة السيرفر'
       })
+    }
+    // 538: حركات المخزون والأصناف **ما تتسالش أبدًا** بسبب تعارض نسخ: النسخة
+    // المحلية تفضل وبتترفع، وبيتسجل تعارض للمراجعة بدل ما الحركة تختفي.
+    const keepLocalAlways = entity === 'stockMoves' || entity === 'stockItems'
+    if (keepLocalAlways && locallyChanged && idx >= 0) {
+      logConflict(next, entity, r.row_id, 'local', { summary: 'نسخة الجهاز محفوظة وبتترفع — السحابة فيها نسخة مختلفة' })
+      continue
     }
     if (locallyChanged && serverNewer && !pendingLocal) {
       // السيرفر أحدث فعلًا: بيتطبق، والتعديل المحلي الأقدم بيتسجل بالقيمتين
@@ -2029,6 +2047,11 @@ export async function reserveNumberBlock(
   index: number
 ): Promise<{ ok: boolean; conflict?: boolean }> {
   try {
+    /**
+     * 540: ده **الـPOST الوحيد** في المشروع اللي مش upsert — وده مقصود: حجز
+     * بلوك أرقام بيعتمد على قيد UNIQUE، والـ409 هنا معناه «البلوك ده محجوز
+     * لجهاز تاني» وبنكمّل على البلوك اللي بعده. مش خطأ، ومش جزء من رفع الصفوف.
+     */
     await rest<unknown>('sync_rows', {
       method: 'POST',
       headers: { Prefer: 'return=minimal' },
@@ -2706,7 +2729,20 @@ export async function myMember(cloudKey: string): Promise<{ role: string | null;
       body: JSON.stringify({ p_cloud_key: key })
     })
     return Array.isArray(rows) && rows.length ? rows[0] : null
-  } catch {
+  } catch (e) {
+    // 539: الدالة `my_member` مش موجودة على السيرفر (404 · PGRST202). القراءة
+    // العادية من `sync_members` بتعمل نفس الغرض (RLS بتسمح للعضو يشوف صفه).
+    const st = (e as { status?: number }).status
+    if (st === 404) {
+      try {
+        const rows = await rest<{ role: string | null; perms: string[] | null }[]>(
+          `sync_members?cloud_key=eq.${encodeURIComponent(key)}&select=role,perms&limit=1`
+        )
+        return Array.isArray(rows) && rows.length ? rows[0] : null
+      } catch {
+        return null
+      }
+    }
     return null
   }
 }

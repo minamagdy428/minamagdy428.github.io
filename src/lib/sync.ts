@@ -312,6 +312,17 @@ async function rest<T>(path: string, init: RequestInit = {}, timeoutMs = 45_000)
   const ctrl = new AbortController()
   // مؤقت لحد ما فهارس sync_rows تتحسّن: الاستعلامات بتاخد 15–30 ثانية فعلًا
   const timer = setTimeout(() => ctrl.abort(), timeoutMs)
+  const netStart = Date.now()
+  const netPath = String(path).split('?')[0]
+  const netMethod = String(init.method || 'GET').toUpperCase()
+  const recordNet = (status?: number) => {
+    try {
+      netLog.push({ method: netMethod, path: netPath, ms: Date.now() - netStart, stage: currentStage, ...(status ? { status } : {}) })
+      if (netLog.length > 60) netLog = netLog.slice(-40)
+    } catch {
+      /* ignore */
+    }
+  }
   let res: Response
   try {
     res = await fetch(`${cfg.url}/rest/v1/${path}`, {
@@ -326,6 +337,7 @@ async function rest<T>(path: string, init: RequestInit = {}, timeoutMs = 45_000)
   })
   } catch (e) {
     clearTimeout(timer)
+    recordNet(0)
     const aborted = (e as Error)?.name === 'AbortError'
     // 494: الخطأ لازم يقول **أنهي طلب** علّق — مش «الرفع فشل» بس
     const err = new Error(
@@ -336,6 +348,7 @@ async function rest<T>(path: string, init: RequestInit = {}, timeoutMs = 45_000)
     throw err
   }
   clearTimeout(timer)
+  recordNet(res.status)
   const text = await res.text()
   if (!res.ok) {
     // 531: الجسم الخام بيتسجل قبل أي تحويل — ده الدليل الحقيقي على سبب الرفض
@@ -2334,18 +2347,27 @@ export type LastSyncError = {
  */
 let traceRows: { stage: string; ms: number; at: string; note?: string }[] = []
 let traceLast = 0
+/** 544: كل نداء شبكة بيتسجل باسمه ومدته والمرحلة اللي كان فيها */
+let netLog: { method: string; path: string; ms: number; stage: string; status?: number }[] = []
+let currentStage = 'idle'
 export function traceStart() {
   traceRows = []
+  netLog = []
+  currentStage = 'start'
   traceLast = Date.now()
 }
 export function traceMark(stage: string, note?: string) {
   const now = Date.now()
   traceRows.push({ stage, ms: now - traceLast, at: new Date().toISOString(), ...(note ? { note } : {}) })
+  currentStage = stage
   traceLast = now
 }
 export function traceFlush(extra?: Record<string, unknown>) {
   try {
-    localStorage.setItem('mkp-sync-trace', JSON.stringify({ at: new Date().toISOString(), stages: traceRows.slice(0, 20), ...(extra || {}) }))
+    localStorage.setItem(
+      'mkp-sync-trace',
+      JSON.stringify({ at: new Date().toISOString(), stages: traceRows.slice(0, 20), net: netLog.slice(0, 40), ...(extra || {}) })
+    )
   } catch {
     /* ignore */
   }

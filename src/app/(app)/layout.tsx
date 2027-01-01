@@ -337,13 +337,18 @@ const NEED_LABEL: Record<string, string> = {
             open ? 'translate-x-0' : 'translate-x-full lg:translate-x-0'
           }`}
         >
-          <div className="p-4 flex items-center gap-3 border-b border-white/5">
+          {/* اللوجو + اسم المنصة = زرار للرئيسية (داخل الحساب ⇒ /dashboard) */}
+          <a
+            href="/dashboard"
+            className="p-4 flex items-center gap-3 border-b border-white/5 cursor-pointer hover:bg-white/5 transition-colors min-h-[56px]"
+            aria-label="Mina King POS — الرئيسية"
+          >
             <Logo size={40} />
             <div className="min-w-0">
               <div className="font-extrabold text-[14px] leading-tight truncate">{data.platform?.brandName || 'Mina King POS'}</div>
               <div className="text-[11px] text-slate-500">{business?.accountNumber}</div>
             </div>
-          </div>
+          </a>
 
           <div className="px-2 pt-2 pb-1 grid grid-cols-3 gap-1">
             {SECTIONS.filter((sec) => !sec.perm || can(sec.perm as never)).map((sec) => (

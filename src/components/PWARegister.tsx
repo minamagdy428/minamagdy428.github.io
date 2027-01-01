@@ -78,25 +78,42 @@ export function PWARegister() {
     }
     window.addEventListener('error', onChunkError)
     window.addEventListener('unhandledrejection', onChunkError)
-    // a successful load clears the guard for the next deploy
-    try {
-      sessionStorage.removeItem('mkp-chunk-reload')
-    } catch {
-      /* private mode */
-    }
-    // a tab that was open before a deploy keeps the old bundle until it reloads:
-    // when the new worker takes over, reload once so people see the fix
-    let reloading = false
-    const hadController = !!navigator.serviceWorker.controller
+    // 446: العلم يتمسح **بعد تحميل ناجح** (٣ ثواني من غير أخطاء) — مش عند
+    // التحميل. مسحه فورًا كان بيحوّل أي خطأ شانك مستمر إلى ريفريش لا نهائي.
+    const clearTimer = window.setTimeout(() => {
+      try {
+        sessionStorage.removeItem('mkp-chunk-reload')
+      } catch {
+        /* private mode */
+      }
+    }, 3000)
+    // 446: مفيش ريفريش تلقائي عند تغيير الـSW — بيضيّع شغل جاري (سلة/فورم).
+    // بنعرض توست والتحديث بيحصل لما الشخص يختار.
     const onControllerChange = () => {
-      if (!hadController || reloading) return
-      reloading = true
-      window.location.reload()
+      try {
+        if (sessionStorage.getItem('mkp-sw-updated')) return
+        sessionStorage.setItem('mkp-sw-updated', '1')
+      } catch {
+        /* ignore */
+      }
+      const bar = document.createElement('div')
+      bar.setAttribute('dir', 'rtl')
+      bar.setAttribute('data-sw-banner', '1')
+      bar.style.cssText =
+        'position:fixed;z-index:99999;inset-inline:0;bottom:0;background:#0f172a;color:#fff;font:600 13px/1.7 system-ui;padding:10px 14px;text-align:center;display:flex;gap:10px;justify-content:center;align-items:center'
+      bar.innerHTML = '<span>فيه نسخة أحدث من الموقع</span>'
+      const btn = document.createElement('button')
+      btn.textContent = 'حدّث دلوقتي'
+      btn.style.cssText = 'background:#f5c451;color:#111;border:0;border-radius:8px;padding:4px 12px;font:700 12px system-ui;cursor:pointer'
+      btn.onclick = () => window.location.reload()
+      bar.appendChild(btn)
+      if (!document.querySelector('[data-sw-banner]')) document.body.appendChild(bar)
     }
     navigator.serviceWorker.addEventListener('controllerchange', onControllerChange)
     if (document.readyState === 'complete') onLoad()
     else window.addEventListener('load', onLoad)
     return () => {
+      window.clearTimeout(clearTimer)
       window.removeEventListener('load', onLoad)
       window.removeEventListener('error', onChunkError)
       window.removeEventListener('unhandledrejection', onChunkError)

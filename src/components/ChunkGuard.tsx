@@ -28,6 +28,25 @@ export default function ChunkGuard() {
           }
           return
         }
+        // 446: محاولة واحدة كل ٣٠ ثانية وبحد أقصى ٣ — بعدها بنعرض الرسالة بس
+        const now = Date.now()
+        const tries = Number(sessionStorage.getItem(KEY + '-n') || '0')
+        const last = Number(sessionStorage.getItem(KEY + '-at') || '0')
+        if (tries >= 3 || now - last < 30000) {
+          document.documentElement.setAttribute('data-chunk-failed', '1')
+          if (!document.querySelector('[data-chunk-banner]')) {
+            const bar = document.createElement('div')
+            bar.setAttribute('dir', 'rtl')
+            bar.setAttribute('data-chunk-banner', '1')
+            bar.textContent = 'محتاج تحديث الصفحة — اضغط Ctrl+R (أو اسحب لتحت على الموبايل)'
+            bar.style.cssText =
+              'position:fixed;z-index:99999;inset-inline:0;top:0;background:#c0392b;color:#fff;font:600 13px/1.6 system-ui;padding:10px 14px;text-align:center'
+            document.body.appendChild(bar)
+          }
+          return
+        }
+        sessionStorage.setItem(KEY + '-n', String(tries + 1))
+        sessionStorage.setItem(KEY + '-at', String(now))
         sessionStorage.setItem(KEY, '1')
         window.location.reload()
       } catch {

@@ -119,13 +119,13 @@ function LoginScreen() {
   return (
     <main className="min-h-screen grid lg:grid-cols-2">
       <div className="hidden lg:flex flex-col justify-between bg-gradient-to-bl from-ink-950 via-ink-900 to-ink-800 p-10 border-s border-white/5">
-        <div className="flex items-center gap-3">
+        <a href="/" className="flex items-center gap-3 cursor-pointer hover:opacity-90 transition-opacity min-h-[48px]" aria-label="Mina King POS — الرئيسية">
           <Logo size={48} className="shadow-lg" />
           <div>
             <div className="font-extrabold text-[19px] leading-tight">Mina King POS</div>
             <div className="text-[12px] text-gold-200/80">{tx('نقطة بيع وإدارة أعمال — نسخة احترافية')}</div>
           </div>
-        </div>
+        </a>
         <div className="space-y-5 max-w-md">
           <div className="inline-flex items-center gap-2 rounded-full bg-gold-400/10 border border-gold-400/30 px-3 py-1 text-[11.5px] text-gold-200">
             <Icon name="spark" size={13} /> {tx('نظام واحد لكل نشاطك — بيع ومخزون ومحاسبة وفريق')}
@@ -157,10 +157,10 @@ function LoginScreen() {
 
       <div className="flex items-center justify-center p-6">
         <form onSubmit={submit} className="w-full max-w-sm">
-          <div className="lg:hidden flex items-center gap-3 mb-8">
+          <a href="/" className="lg:hidden flex items-center gap-3 mb-8 cursor-pointer min-h-[44px]" aria-label="Mina King POS — الرئيسية">
             <Logo size={44} />
             <div className="font-extrabold text-[17px]">Mina King POS</div>
-          </div>
+          </a>
           <div className="flex items-center justify-between gap-2">
             <a href="/" className="text-[11.5px] text-slate-400 hover:text-gold-200">{tx('الرئيسية')}</a>
             <h2 className="text-[22px] font-extrabold">{t('login.title')}</h2>

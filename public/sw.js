@@ -1,6 +1,6 @@
 /* Mina King POS service worker — app shell cache + offline navigation fallback */
 // the build stamp changes on every deploy, so the browser always installs the new worker
-const BUILD = '1798767826581'
+const BUILD = '1798768365083'
 const VERSION = 'mkp-' + BUILD
 const SHELL = ['/', '/dashboard', '/pos', '/orders', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png']
 
@@ -9,8 +9,14 @@ self.addEventListener('install', (event) => {
     caches
       .open(VERSION)
       .then((c) => c.addAll(SHELL).catch(() => undefined))
-      .then(() => self.skipWaiting())
+      .then(() => undefined)
   )
+})
+
+// 446: التفعيل بيحصل لما الصفحة تطلب (رسالة SKIP_WAITING) — مش تلقائي،
+// عشان أي نشر جديد مايعملش ريفريش لكل تاب مفتوح.
+self.addEventListener('message', (event) => {
+  if (event.data === 'SKIP_WAITING') self.skipWaiting()
 })
 
 self.addEventListener('activate', (event) => {

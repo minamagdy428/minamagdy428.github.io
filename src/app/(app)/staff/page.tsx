@@ -9,7 +9,7 @@ import { useT } from '@/i18n/useT'
 import { Badge, Card, Empty, Field, Modal, SectionTitle, Tabs, useToast } from '@/components/ui'
 import { Icon } from '@/components/icons'
 import { PERMISSIONS } from '@/lib/types'
-import type { Permission, Role, User } from '@/lib/types'
+import type { BranchGrant, Permission, Role, Terminal, TerminalKind, User } from '@/lib/types'
 import { csvDownload, dateKey, dateKeyIn, fmtDateTime, money, uid } from '@/lib/utils'
 import { printReport } from '@/lib/print'
 
@@ -44,7 +44,7 @@ export default function StaffPage() {
   const [q, setQ] = useState('')
   const [pinDraft, setPinDraft] = useState('')
   // أخطاء الحفظ بتظهر تحت كل خانة: رسالة مخفية معناها إن المستخدم مش فاهم ليه مش اتحفظ
-  const [err, setErr] = useState<{ name?: string; email?: string; password?: string; permissions?: string; presetId?: string }>({})
+  const [err, setErr] = useState<{ name?: string; email?: string; password?: string; permissions?: string; presetId?: string; branches?: string }>({})
   const [syncWarn, setSyncWarn] = useState('')
   const allStaff = data.users.filter((u) => u.businessIds.includes(business?.id || '') && !u.isPlatformOwner)
   const staff = allStaff
@@ -98,7 +98,7 @@ export default function StaffPage() {
 
   const save = () => {
     if (!edit) return
-    const next: { name?: string; email?: string; password?: string; permissions?: string; presetId?: string } = {}
+    const next: { name?: string; email?: string; password?: string; permissions?: string; presetId?: string; branches?: string } = {}
     if (!edit.name.trim()) next.name = tx('اكتب اسم الموظف')
     if (!edit.email.trim()) next.email = tx('اكتب البريد الإلكتروني')
     else if (!/^\S+@\S+\.\S+$/.test(edit.email.trim())) next.email = tx('الإيميل مش صحيح')
@@ -110,11 +110,20 @@ export default function StaffPage() {
     // من غير مجموعة مختارة مفيش حفظ خالص: مستخدم بصلاحية واحدة بيقعد يدور ليه مش شايف حاجة
     if (!edit.presetId) next.presetId = tx('اختار مجموعة صلاحيات — مفيش حفظ من غير مجموعة')
     else if (!edit.permissions.length) next.permissions = tx('المجموعة دي فاضية — علّم صلاحية واحدة على الأقل')
+    // مفيش مستخدم من غير فرع: الفرع هو نطاق الصلاحية نفسه
+    const chosen = branches.filter((b) => (edit.branchIds || []).includes(b.id))
+    if (!chosen.length) next.branches = tx('اختار فرع واحد على الأقل — مفيش مستخدم من غير فرع')
     setErr(next)
     if (Object.keys(next).length) return
+    // نطاقات الوصول: كل الفروع = نطاق واحد «all» (بيغطي أي فرع جديد)، وإلا نطاق لكل فرع
+    const grants: BranchGrant[] =
+      branches.length > 0 && chosen.length === branches.length
+        ? [{ branchId: 'all', role: edit.role, permissions: edit.permissions }]
+        : chosen.map((b) => ({ branchId: b.id, role: edit.role, permissions: edit.permissions }))
+    const record: User = { ...edit, branchIds: chosen.map((b) => b.id), branchGrants: grants }
     const exists = data.users.some((u) => u.id === edit.id)
-    if (exists) update('users', edit.id, edit)
-    else insert('users', edit)
+    if (exists) update('users', edit.id, record)
+    else insert('users', record)
     setOpen(false)
     setEdit(null)
     setErr({})
@@ -156,6 +165,61 @@ export default function StaffPage() {
     if (!edit) return
     const has = edit.permissions.includes(p)
     setEdit({ ...edit, permissions: has ? edit.permissions.filter((x) => x !== p) : [...edit.permissions, p] })
+  }
+
+  /* ---------- أجهزة الفرع: مين داخل عليه، آخر نشاط، وفصل فوري ---------- */
+  const [dev, setDev] = useState<{ branchId: string; name: string; kind: TerminalKind; userId?: string }>(() => ({
+    branchId: branches[0]?.id || '',
+    name: '',
+    kind: 'main-cashier'
+  }))
+  const TERMINAL_KINDS: { key: TerminalKind; label: string }[] = [
+    { key: 'main-cashier', label: 'كاشير رئيسي' },
+    { key: 'sub-cashier', label: 'كاشير فرعي' },
+    { key: 'waiter', label: 'ويتر' },
+    { key: 'customer-display', label: 'شاشة عميل' },
+    { key: 'kitchen-display', label: 'شاشة مطبخ' }
+  ]
+  const kindLabel = (k: TerminalKind) => TERMINAL_KINDS.find((x) => x.key === k)?.label || k
+  const terminals = branches.flatMap((b) => (b.terminals || []).map((t) => ({ ...t, branchId: b.id, branchName: b.name })))
+  const terminalsOf = (branchId: string) => branches.find((b) => b.id === branchId)?.terminals || []
+  const writeTerminals = (branchId: string, list: Terminal[]) => update('branches', branchId, { terminals: list } as never)
+  const addTerminal = () => {
+    if (!dev.branchId) return toast.push(tx('اختار الفرع الأول'), 'err')
+    if (!dev.name.trim()) return toast.push(tx('اكتب اسم الجهاز'), 'err')
+    const t: Terminal = {
+      id: uid('tm'),
+      name: dev.name.trim(),
+      kind: dev.kind,
+      userId: dev.userId || undefined,
+      signedInAt: dev.userId ? new Date().toISOString() : undefined,
+      lastSeenAt: new Date().toISOString(),
+      createdAt: new Date().toISOString()
+    }
+    writeTerminals(dev.branchId, [...terminalsOf(dev.branchId), t])
+    setDev({ branchId: dev.branchId, name: '', kind: dev.kind })
+    toast.push(tx('الجهاز اتضاف على الفرع ✓'))
+  }
+  const setTerminalUser = (branchId: string, t: Terminal, userId: string) => {
+    writeTerminals(
+      branchId,
+      terminalsOf(branchId).map((x) =>
+        x.id === t.id ? { ...x, userId: userId || undefined, signedInAt: userId ? new Date().toISOString() : undefined } : x
+      )
+    )
+  }
+  const revokeTerminal = async (branchId: string, t: Terminal) => {
+    const ok = await safeConfirm(tx('فصل الجهاز؟ الجهاز ده مابيرفعش ولا بينزّل أي بيانات بعد الفصل — وتقدر ترجّعه في أي وقت.'), {
+      ok: tx('افصل الجهاز'),
+      danger: true
+    })
+    if (!ok) return
+    writeTerminals(branchId, terminalsOf(branchId).map((x) => (x.id === t.id ? { ...x, revokedAt: new Date().toISOString() } : x)))
+    toast.push(tx('الجهاز اتفصل — مفيش كتابة منه ✓'))
+  }
+  const restoreTerminal = (branchId: string, t: Terminal) => {
+    writeTerminals(branchId, terminalsOf(branchId).map((x) => (x.id === t.id ? { ...x, revokedAt: undefined } : x)))
+    toast.push(tx('الجهاز رجع شغال'))
   }
 
   return (
@@ -250,12 +314,108 @@ export default function StaffPage() {
           { key: 'users', label: tx('المستخدمين') + '(' + (staff.length) + ')' },
           { key: 'tips', label: tx('التيبس') },
           { key: 'presets', label: tx('مجموعات الصلاحيات') + '(' + (data.rolePresets.length) + ')' },
-          { key: 'attendance', label: tx('الحضور') }
+          { key: 'attendance', label: tx('الحضور') },
+          { key: 'devices', label: tx('أجهزة الفرع') + '(' + terminals.length + ')' }
         ]}
         value={tab}
         onChange={setTab}
       />
 
+      {tab === 'devices' && (
+        <div className="space-y-3">
+          <Card>
+            <SectionTitle title={tx('جهاز جديد على الفرع')} hint={tx('كاشير رئيسي · كاشير فرعي · ويتر · شاشة عميل · شاشة مطبخ')} />
+            <div className="grid sm:grid-cols-4 gap-2 mt-2">
+              <Field label={tx('الفرع')}>
+                <select className="input" value={dev.branchId} onChange={(e) => setDev({ ...dev, branchId: e.target.value })}>
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id}>{b.name}</option>
+                  ))}
+                </select>
+              </Field>
+              <Field label={tx('النوع')}>
+                <select className="input" value={dev.kind} onChange={(e) => setDev({ ...dev, kind: e.target.value as TerminalKind })}>
+                  {TERMINAL_KINDS.map((k) => (
+                    <option key={k.key} value={k.key}>{tx(k.label)}</option>
+                  ))}
+                </select>
+              </Field>
+              <Field label={tx('اسم الجهاز')}>
+                <input className="input" value={dev.name} onChange={(e) => setDev({ ...dev, name: e.target.value })} />
+              </Field>
+              <Field label={tx('المستخدم المسجّل')}>
+                <select className="input" value={dev.userId || ''} onChange={(e) => setDev({ ...dev, userId: e.target.value })}>
+                  <option value="">{tx('من غير مستخدم')}</option>
+                  {allStaff.map((u) => (
+                    <option key={u.id} value={u.id}>{u.name}</option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+            <button className="btn-gold mt-2" onClick={addTerminal}>{tx('ضيف الجهاز')}</button>
+          </Card>
+          <Card>
+            <SectionTitle title={tx('أجهزة الفروع')} hint={tx('مين داخل على الجهاز، آخر نشاط، وفصل فوري لو الجهاز اتسرق أو اتباع')} />
+            {!terminals.length ? (
+              <Empty text={tx('مفيش أجهزة متسجلة لسه')} />
+            ) : (
+              <div className="overflow-x-auto mt-2">
+                <table className="w-full text-[12px]">
+                  <thead>
+                    <tr className="text-slate-400 text-right">
+                      <th className="p-2">{tx('الجهاز')}</th>
+                      <th className="p-2">{tx('النوع')}</th>
+                      <th className="p-2">{tx('الفرع')}</th>
+                      <th className="p-2">{tx('المستخدم')}</th>
+                      <th className="p-2">{tx('آخر نشاط')}</th>
+                      <th className="p-2">{tx('الحالة')}</th>
+                      <th className="p-2" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {terminals.map((t) => {
+                      const who = data.users.find((u) => u.id === t.userId)
+                      return (
+                        <tr key={t.id} className="border-t border-white/5">
+                          <td className="p-2 font-bold">{t.name}</td>
+                          <td className="p-2">{tx(kindLabel(t.kind))}</td>
+                          <td className="p-2">{t.branchName}</td>
+                          <td className="p-2">
+                            <select className="input py-1" value={t.userId || ''} onChange={(e) => setTerminalUser(t.branchId, t, e.target.value)}>
+                              <option value="">{tx('من غير مستخدم')}</option>
+                              {allStaff.map((u) => (
+                                <option key={u.id} value={u.id}>{u.name}</option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="p-2 text-slate-400" dir="ltr">
+                            {t.lastSeenAt ? fmtDateTime(t.lastSeenAt) : tx('لسه مادخلش')}
+                          </td>
+                          <td className="p-2">
+                            <Badge tone={t.revokedAt ? 'coral' : 'mint'}>{tx(t.revokedAt ? 'مفصول' : 'شغال')}</Badge>
+                          </td>
+                          <td className="p-2">
+                            {t.revokedAt ? (
+                              <button className="chip" onClick={() => restoreTerminal(t.branchId, t)}>{tx('رجّعه')}</button>
+                            ) : (
+                              <button className="chip" onClick={() => void revokeTerminal(t.branchId, t)}>{tx('افصل')}</button>
+                            )}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {terminals.some((t) => t.userId) && (
+              <div className="text-[11px] text-slate-500 mt-2">
+                {tx('آخر نشاط بيتحدث لما الجهاز يزامن. الفصل بيمنع الكتابة من الجهاز فورًا.')}
+              </div>
+            )}
+          </Card>
+        </div>
+      )}
       {tab === 'tips' && (() => {
         const cur = business?.currency || 'EGP'
         const tz = business?.timezone || 'Africa/Cairo'
@@ -671,17 +831,40 @@ export default function StaffPage() {
                   {tx('8 حروف على الأقل، فيهم حرف ورقم.')} {tx('التحقق النهائي بيحصل على السيرفر عند تسجيل الدخول.')}
                 </div>
               </Field>
-              <Field label={tx('الفرع')} hint={tx('الكاشير بيشوف فرعه بس — سيبها فاضية للمدير عشان يشوف كل الفروع')}>
-                <select
-                  className="input"
-                  value={edit.branchIds?.length === 1 ? edit.branchIds[0] : ''}
-                  onChange={(e) => setEdit({ ...edit, branchIds: e.target.value ? [e.target.value] : branches.map((b) => b.id) })}
-                >
-                  <option value="">{tx('كل الفروع')}</option>
-                  {branches.map((b) => (
-                    <option key={b.id} value={b.id}>{b.name}</option>
-                  ))}
-                </select>
+              <Field label={tx('الفروع')} hint={err.branches || tx('المستخدم بيتحدد له فرع واحد على الأقل — والصلاحيات بتتحدد على الفروع دي')}>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    className={`chip ${branches.length > 0 && branches.every((b) => (edit.branchIds || []).includes(b.id)) ? 'chip-on' : ''}`}
+                    onClick={() =>
+                      setEdit({
+                        ...edit,
+                        branchIds:
+                          branches.length > 0 && branches.every((b) => (edit.branchIds || []).includes(b.id)) ? [] : branches.map((b) => b.id)
+                      })
+                    }
+                  >
+                    {tx('كل الفروع')}
+                  </button>
+                  {branches.map((b) => {
+                    const on = (edit.branchIds || []).includes(b.id)
+                    return (
+                      <button
+                        key={b.id}
+                        type="button"
+                        className={`chip ${on ? 'chip-on' : ''}`}
+                        onClick={() =>
+                          setEdit({
+                            ...edit,
+                            branchIds: on ? (edit.branchIds || []).filter((x) => x !== b.id) : [...(edit.branchIds || []), b.id]
+                          })
+                        }
+                      >
+                        {b.name}
+                      </button>
+                    )
+                  })}
+                </div>
               </Field>
               <Field label={tx('الدور')}>
                 <select

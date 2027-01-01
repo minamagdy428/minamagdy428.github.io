@@ -1560,7 +1560,11 @@ export default function SettingsPage() {
                   <p className="text-[11.5px] text-slate-400 mt-1">
                     {blk
                       ? tx('البلوك الحالي') + ': ' + blk.from + '..' + blk.to + ' · ' + tx('آخر رقم مستخدم') + ': ' + (blk.next - 1)
-                      : tx('مفيش بلوك محجوز على الجهاز ده لسه — أول بيعة هتحجز واحد.')}
+                      : tx('الترقيم: متسلسل من آخر رقم') +
+                        ' — ' +
+                        tx('آخر رقم مستخدم') +
+                        ': ' +
+                        String((data.sales || []).reduce((m, x) => Math.max(m, Number(x.number) || 0), 0))}
                   </p>
                 </div>
               )

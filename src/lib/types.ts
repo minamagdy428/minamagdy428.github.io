@@ -2,6 +2,37 @@ export type ID = string
 
 export type Role = 'owner' | 'manager' | 'cashier' | 'staff'
 
+/**
+ * نطاق وصول: فرع واحد (أو كل الفروع) + الدور + الصلاحيات.
+ * المستخدم ممكن يبقى ليه أكتر من نطاق — كاشير في فرع ومدير في فرع تاني.
+ * `branchId: 'all'` = كل فروع البيزنس، الحالية واللي تتضاف بعدين.
+ */
+export interface BranchGrant {
+  branchId: ID | 'all'
+  role: Role
+  permissions: Permission[]
+}
+
+/** نوع جهاز الفرع — كل جهاز بيعمل حاجة واحدة واضحة */
+export type TerminalKind = 'main-cashier' | 'sub-cashier' | 'waiter' | 'customer-display' | 'kitchen-display'
+
+/**
+ * جهاز مربوط بفرع: مين سجل عليه، آخر نشاط، وإمكانية فصله فورًا من الإعدادات
+ * (جهاز اتسرق أو اتباع). الجهاز المفصول مابيرفعش ولا بينزّل حاجة.
+ */
+export interface Terminal {
+  id: ID
+  name: string
+  kind: TerminalKind
+  /** المستخدم المسجّل على الجهاز دلوقتي */
+  userId?: ID
+  signedInAt?: string
+  lastSeenAt?: string
+  /** اتقفل من الإعدادات — مفيش كتابة منه بعد كده */
+  revokedAt?: string
+  createdAt: string
+}
+
 import type { ZatcaConfig, ZatcaSigned } from './zatca'
 
 export type Permission =
@@ -189,6 +220,8 @@ export interface Branch {
   chairs: number
   hours: WeekHours
   active: boolean
+  /** أجهزة الفرع: كاشير رئيسي/فرعي · ويتر · شاشة عميل · شاشة مطبخ */
+  terminals?: Terminal[]
 }
 
 /** إعدادات الولاء: كسب النقاط وصرفها — من غيرها مفيش قيمة معروفة للنقطة */
@@ -414,8 +447,17 @@ export interface User {
   mustChangePassword?: boolean
   role: Role
   businessIds: ID[]
+  /** الفروع المسموحة — بتتولد من `branchGrants` وبنسيبها عشان الفلترة القديمة */
   branchIds: ID[]
   permissions: Permission[]
+  /**
+   * نطاقات الوصول: فرع (أو كل الفروع) + دور + صلاحيات.
+   * موجودة = هي المصدر. مش موجودة = بنشتقها من role/permissions/branchIds.
+   * فاضية = المستخدم مالوش أي وصول (مابيتحفظش ومابيدخلش).
+   */
+  branchGrants?: BranchGrant[]
+  /** مين بيرفعله تقريره في التسلسل الإداري (مدير فرع → مدير أعلى → محاسب → مالك) */
+  reportsTo?: ID
   phone?: string
   avatar?: string
   active: boolean

@@ -26,6 +26,7 @@ import { buildSeed, emptySeed } from '@/lib/seed'
 import { expectedCashOf } from '@/lib/metrics'
 import { highestKnownNumber, reserveNumberBlock, bootstrapPull, commitPullCursor, capAuditLog, getTombstones, isRowPending, markDeleted, markLocalEdit, pendingEditCount, purgeSecretFields } from '@/lib/sync'
 import { mergeDocs } from '@/lib/merge-docs'
+import { branchScopeIds, can as canAccess, missingBranch } from '@/lib/access'
 import { sellingBlocked } from '@/lib/trial'
 import { checkPassword } from '@/lib/password'
 import { buildReceipt, etaConfigured, etaDrain, etaEnqueue, etaNextNumber, etaPrevUuid } from '@/lib/eta'
@@ -262,7 +263,10 @@ interface Ctx {
   setBusinessFlags: (id: string, flags: { menuEnabled?: boolean; onlineOrdering?: boolean }) => void
   setPlatformLocales: (locales: string[]) => void
   switchBranch: (id: string) => void
-  can: (perm: Permission) => boolean
+  /** الصلاحية على فرع: من غير فرع = في أي فرع، وبالفرع = في الفرع ده تحديدًا */
+  can: (perm: Permission, branchId?: string | null) => boolean
+  /** الفروع اللي المستخدم شايفها — 'all' أو قائمة IDs (من نطاقات الوصول) */
+  myBranchIds: string[] | 'all'
   rows: <T extends { businessId?: string; id: string }>(table: TableName) => T[]
   insert: <T extends { id: string }>(table: TableName, row: T) => void
   /** 467: تحديث جماعي في كتابة واحدة — بيرجع عدد الصفوف اللي اتغيرت فعلًا */
@@ -1797,6 +1801,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       found.password = undefined
     }
     if (typeof window !== 'undefined') localStorage.removeItem(LOCK_KEY)
+    // مستخدم من غير فرع = حساب ناقص: مابيدخلش، والرسالة تقول السبب
+    if (!found.isPlatformOwner && missingBranch(found)) {
+      return { ok: false, error: 'مفيش فرع متسجل للحساب ده — لازم يتحدد فرع واحد على الأقل قبل الدخول' }
+    }
     if (!found.locale || !found.localeExplicit) {
       // the account's language comes from the account itself: what was chosen at
       // signup, else the business language, else Arabic — never the browser
@@ -2687,11 +2695,9 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     saveBranchId(id)
   }
 
-  const can: Ctx['can'] = (perm) => {
-    if (!user) return false
-    if (user.isPlatformOwner || user.role === 'owner') return true
-    return user.permissions.includes(perm)
-  }
+  const can: Ctx['can'] = (perm, branchId) => canAccess(user, perm, branchId)
+  /** نطاق الفروع: من `branchGrants` لو موجودة، وإلا من الحقول القديمة */
+  const myBranchIds = branchScopeIds(user, data.branches.filter((b) => !business || b.businessId === business.id))
 
   const rows: Ctx['rows'] = <T extends { businessId?: string; id: string }>(table: TableName) => {
     const all = (data[table] as unknown as T[]) || []
@@ -3248,6 +3254,8 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
    * (قيد UNIQUE على sync_rows: أول واحد يكتب blk-<biz>-<n> بيكسب، والتاني 409).
    * بيرقّم جوه البلوك بالترتيب، ومبيحجزش بلوك جديد قبل ما يفضل 20 رقم.
    */
+  /** 506: مفتاح تشغيل البلوكات — مقفول لحد ما يتختبر صح على أجهزة حقيقية */
+  const BLOCKS_ENABLED = false
   const blockKey = () => `mkp.numblock.${business?.id || 'biz'}.${deviceId()}`
   const readBlock = (): { from: number; to: number; next: number } | null => {
     try {
@@ -3399,8 +3407,10 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     const rows = dataRef.current.sales.filter((x) => x.businessId === business?.id)
     const start = rows.length ? 0 : Math.max(1000, nextSaleNumber(b) - 1)
     const counterKey = `mkp.salenum.${business?.id || 'biz'}`
-    // 488: البلوك الأول — رقم متسلسل جوه البلوك، والحجز بيحصل لما يفضل 20 رقم
-    {
+    // 506: البلوكات **مقفولة دلوقتي** — الترقيم متسلسل من آخر رقم مستخدم فقط.
+    // الحجز عمره ما نجح على أجهزة حقيقية وكان بيولّد فجوات بدون أي حماية.
+    // الكود باقي زي ما هو؛ نرجّعه لما يتختبر صح.
+    if (BLOCKS_ENABLED) {
       const blk = await hydrateBlock()
       if (!blk) void ensureBlock()
       if (blk && blk.next <= blk.to) {
@@ -4836,6 +4846,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     approveAllPending,
     switchBranch,
     can,
+    myBranchIds,
     rows,
     insert,
     bulkUpdate,

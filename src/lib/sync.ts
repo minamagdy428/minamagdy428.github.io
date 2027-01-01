@@ -279,7 +279,8 @@ async function rest<T>(path: string, init: RequestInit = {}): Promise<T> {
   // المزامنة شغالة للأبد والزرار على «بيرفع…» من غير رسالة. 15 ثانية وبعدها
   // الخطأ بيقول إنه timeout بدل ما يعلّق.
   const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), 15_000)
+  // مؤقت لحد ما فهارس sync_rows تتحسّن: الاستعلامات بتاخد 15–30 ثانية فعلًا
+  const timer = setTimeout(() => ctrl.abort(), 45_000)
   let res: Response
   try {
     res = await fetch(`${cfg.url}/rest/v1/${path}`, {
@@ -297,7 +298,7 @@ async function rest<T>(path: string, init: RequestInit = {}): Promise<T> {
     const aborted = (e as Error)?.name === 'AbortError'
     // 494: الخطأ لازم يقول **أنهي طلب** علّق — مش «الرفع فشل» بس
     const err = new Error(
-      aborted ? `timeout: مافيش رد في 15 ثانية على ${String(path).split('?')[0]}` : String((e as Error)?.message || e)
+      aborted ? `timeout: مافيش رد في 45 ثانية على ${String(path).split('?')[0]}` : String((e as Error)?.message || e)
     ) as Error & { status?: number; endpoint?: string }
     err.status = 0
     ;(err as Error & { endpoint?: string }).endpoint = String(path).split('?')[0]
@@ -1665,7 +1666,21 @@ export async function pullChanges(
  * 492: أعلى رقم معروف للنشاط = أعلى رقم فاتورة في السحابة أو أعلى `to` في
  * البلوكات المحجوزة — عشان البلوك الجديد يبدأ بعده بالظبط (فجوة صفر).
  */
+let hkMemo: { key: string; at: number; max: number } | null = null
+
+/**
+ * 494: أعلى رقم معروف بيتحسب **مرة واحدة** في الجلسة (TTL 10 دقايق) بدل كل
+ * بيعة. الحساب بيسحب آلاف صفوف الفواتير من السيرفر، وكان بيتكرر مع كل فاتورة
+ * ويزوّد الضغط على استعلامات بطيئة أصلًا.
+ */
+export function bumpHighestKnownNumber(cloudKey: string, n: number) {
+  if (!hkMemo || hkMemo.key !== cloudKey) return
+  if (Number(n) > hkMemo.max) hkMemo = { ...hkMemo, max: Number(n) }
+}
+
 export async function highestKnownNumber(cloudKey: string, businessId: string): Promise<number> {
+  const memo = hkMemo
+  if (memo && memo.key === cloudKey && Date.now() - memo.at < 10 * 60 * 1000) return memo.max
   const key = encodeURIComponent(cloudKey)
   let max = 0
   // 497: **كل** أرقام الفواتير في السحابة، مش آخر 500 بس — رقم قديم عالي (زي 3401)
@@ -1684,11 +1699,20 @@ export async function highestKnownNumber(cloudKey: string, businessId: string): 
     }
   }
   try {
-    const blocks = await rest<{ payload?: { to?: number } }[]>(`sync_rows?cloud_key=eq.${key}&entity=eq.numblock&select=payload&limit=1000`)
-    for (const b of blocks) max = Math.max(max, Number(b.payload?.to) || 0)
+    // 494: بلوكات الأرقام بحمولة كبيرة — بنسحبها صفحات صغيرة (200) بدل 1000 مرة واحدة
+    for (let page = 0; page < 5; page++) {
+      // eslint-disable-next-line no-await-in-loop
+      const blocks = await rest<{ payload?: { to?: number } }[]>(
+        `sync_rows?cloud_key=eq.${key}&entity=eq.numblock&select=payload&limit=200&offset=${page * 200}`
+      )
+      if (!blocks.length) break
+      for (const b of blocks) max = Math.max(max, Number(b.payload?.to) || 0)
+      if (blocks.length < 200) break
+    }
   } catch {
     /* ignore */
   }
+  hkMemo = { key: cloudKey, at: Date.now(), max }
   return max
 }
 

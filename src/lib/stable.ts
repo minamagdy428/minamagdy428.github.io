@@ -48,6 +48,16 @@ export function sameValue(a: unknown, b: unknown): boolean {
   return stableStr(a) === stableStr(b)
 }
 
+/** SEC6: أي حقل اسمه بيدل على سرّ — قيمته ماتخرجش في أي log أو سجل */
+const SECRET_FIELD = /password|passcode|pin|token|secret|key|hash|otp|totp|credential|salt/i
+
+/** القيمة الآمنة للعرض: الأسرار بتتحول لنص ثابت، الاسم بس هو اللي يظهر */
+export function safeValue(field: string, value: unknown): unknown {
+  if (SECRET_FIELD.test(field)) return '[حقل حساس]'
+  if (typeof value === 'string' && /\$2[aby]\$|pbkdf2\$|^[A-Za-z0-9_-]{32,}$/.test(value)) return '[حقل حساس]'
+  return value
+}
+
 /** أول حقل مختلف بين صفين — للتشخيص (تتبّع التعارض) */
 export function firstDiff(
   local: Record<string, unknown> | undefined,
@@ -59,7 +69,7 @@ export function firstDiff(
   const keys = Array.from(new Set([...Object.keys(a), ...Object.keys(b)])).sort()
   for (const k of keys) {
     if (skip.has(k)) continue
-    if (!sameValue(a[k], b[k])) return { field: k, local: a[k], remote: b[k] }
+    if (!sameValue(a[k], b[k])) return { field: k, local: safeValue(k, a[k]), remote: safeValue(k, b[k]) }
   }
   return null
 }

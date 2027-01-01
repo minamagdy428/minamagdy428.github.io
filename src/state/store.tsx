@@ -521,6 +521,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setData(seed)
         await kvSet(KEY, seed)
       }
+      // SEC6: تنضيف أي أثر لهاش باسورد اتكتب في السجل قبل الإصلاح (مرة واحدة)
+      if (stored && !localStorage.getItem('mkp-audit-scrub-v1')) {
+        const SECRET = /\$2[aby]\$[^\s"']+|pbkdf2\$[^\s"']+/g
+        const scrub = (v: unknown) =>
+          typeof v === 'string' ? v.replace(SECRET, '[حقل حساس]').replace(/passwordHash[^,·]*/gi, 'passwordHash [حقل حساس]') : v
+        stored.auditLog = (stored.auditLog || []).map((r) => ({
+          ...r,
+          target: scrub(r.target) as string,
+          extra: scrub(r.extra) as string
+        })) as never
+        await kvSet(KEY, stored)
+        localStorage.setItem('mkp-audit-scrub-v1', '1')
+      }
       const s = localStorage.getItem(SESSION_KEY)
       if (s) setUserId(s)
       const b = localStorage.getItem(BIZ_KEY)
@@ -641,6 +654,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const out = { ...fromRound } as unknown as Record<string, unknown[]>
     const mine = local as unknown as Record<string, unknown[]>
     const tombs = getTombstones()
+    // 466: سجل العمليات مش «صف معلّق» — بيتاخد **اتحاد** النسختين (الأحدث 300).
+    // قبل كده كان بيتستبدل بنسخة الدورة، فسجل 829 صف بقى صف واحد.
+    {
+      const a = (Array.isArray(out.auditLog) ? out.auditLog : []) as { id?: string; at?: string }[]
+      const b = (Array.isArray(mine.auditLog) ? mine.auditLog : []) as { id?: string; at?: string }[]
+      const byId = new Map<string, unknown>()
+      for (const r of [...b, ...a]) {
+        const id = String((r as { id?: string })?.id || '')
+        if (!id) continue
+        const prev = byId.get(id) as { at?: string } | undefined
+        if (!prev || String((r as { at?: string }).at || '') >= String(prev.at || '')) byId.set(id, r)
+      }
+      out.auditLog = [...byId.values()].sort((x, y) =>
+        String((y as { at?: string }).at || '').localeCompare(String((x as { at?: string }).at || ''))
+      ).slice(0, 300)
+    }
     for (const table of Object.keys(mine)) {
       if (!Array.isArray(mine[table])) continue
       const round = (Array.isArray(out[table]) ? out[table] : []) as { id?: string }[]
@@ -653,6 +682,39 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (extra.length) out[table] = [...round, ...extra]
     }
     return out as unknown as Tables
+  }
+
+  /**
+   * 464: تطبيق مستند جاي من السحابة **من غير أي ختم**. `persist` بيمر على
+   * `stampChanges` اللي بيقارن كل صف بالحالة السابقة — وقت الدخول/الدورة الحالة
+   * السابقة ممكن تكون فاضية أو أقدم، فكل صف بيتحسب «اتغيّر» ويتختم `updatedAt`
+   * جديد. النتيجة كانت: كل دخول = ختم جماعي + تعارض مزامنة في كل دورة.
+   * الدالة دي بتحدّث الحالة والقرص بدمج، بدون أي كتابة على الصفوف نفسها.
+   */
+  const applyRemote = (next: Tables) => {
+    dataRef.current = next
+    storedRef.current = next
+    setData(next)
+    kvMergeSet(
+      isDemo() ? DEMO_DATA_KEY : DATA_KEY,
+      {
+        ...next,
+        users: next.users.map((u) => ({ ...u, passwordHash: undefined, password: undefined }))
+      },
+      (stored, incoming) => mergeDocs(stored as Tables | null, incoming as Tables, getTombstones())
+    )
+  }
+
+  /** 466: تطبيق نتيجة دورة مزامنة — كل مسار جاي من السحابة يمر من هنا */
+  const applySyncResult = (round: Tables) => {
+    const keep = dataRef.current
+    const merged = keepUnsynced(round, keep)
+    if (merged.sales.length < keep.sales.length) {
+      audit('مزامنة حاولت تقلل عدد الفواتير', `${keep.sales.length} ← ${merged.sales.length}`, 'اتمنع — الفواتير المحلية اتسابت')
+      merged.sales = keep.sales
+    }
+    // سجل العمليات: صفوف التعارض اللي اتولدت في الدورة دي بتتحفظ مع المستند
+    applyRemote(merged)
   }
 
   const persist = (next: Tables) => {
@@ -893,24 +955,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         // والصف الجديد مش موجود فيها. وكان بيرجّع النشاط والفرع بس.
         // دلوقتي: دمج **كل** الجداول (صف موجود محليًا وماوصلش للسحابة يفضل)،
         // وكتابة دمجية بدون ختم `updatedAt` (الصفوف الراجعة من السيرفر مش تعديل محلي).
-        const keep = dataRef.current
-        const merged = keepUnsynced(res.tables, keep)
-        if (merged.sales.length < keep.sales.length) {
-          // شبكة أمان: عدد الفواتير ماينزلش بسبب مزامنة — لو حصل بنسجّله بصوت عالي
-          audit('مزامنة حاولت تقلل عدد الفواتير', `${keep.sales.length} ← ${merged.sales.length}`, 'اتمنع — الفواتير المحلية اتسابت')
-          merged.sales = keep.sales
-        }
-        dataRef.current = merged
-        storedRef.current = merged
-        setData(merged)
-        kvMergeSet(
-          isDemo() ? DEMO_DATA_KEY : DATA_KEY,
-          {
-            ...merged,
-            users: merged.users.map((u) => ({ ...u, passwordHash: undefined, password: undefined }))
-          },
-          (stored, incoming) => mergeDocs(stored as Tables | null, incoming as Tables, getTombstones())
-        )
+        applySyncResult(res.tables)
       }
       const n = res.pushed + res.applied
       setCloudState((c) => ({
@@ -1129,18 +1174,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     // الصفحة ترجع /login من غير أي سبب — دلوقتي بنقولها صريح
     const restored = (tables.users || []).some((u) => (u.email || '').toLowerCase() === clean)
     if (!restored) return { ok: false, error: 'الحساب ده لسه مظبوطش على السيرفر — كلّم مالك المنصة يفعّله ويرفع بياناته تاني' }
-    // 456: الدخول بيدمج مع اللي على القرص (مش استبدال) — بيعة اتعملت قبل الدخول
-    // بثانية مايضيعش، والصفوف القديمة مايتغيّرش `updatedAt` بتاعها لمجرد الدخول.
-    const mergedLogin = mergeDocs(tables, dataRef.current, getTombstones()) as Tables
-    persist(mergedLogin)
-    await kvMergeSet(
-      isDemo() ? DEMO_DATA_KEY : DATA_KEY,
-      {
-        ...mergedLogin,
-        users: mergedLogin.users.map((u) => ({ ...u, passwordHash: undefined, password: undefined }))
-      },
-      (stored, incoming) => mergeDocs(stored as Tables | null, incoming as Tables, getTombstones())
-    )
+    // 456/464: الدخول بيدمج مع اللي على القرص (مش استبدال) — بيعة اتعملت قبل
+    // الدخول بثانية مايضيعش، والصفوف القديمة **مايتغيّرش `updatedAt` بتاعها**
+    // لمجرد الدخول (applyRemote مابتمشيش على stampChanges).
+    applyRemote(mergeDocs(tables, dataRef.current, getTombstones()) as Tables)
     // 401: السيرفر تحقق من الباسورد في المحاولة دي — الدخول التالي على نفس
     // المحاولة مايعيدش التحقق محليًا (ومفيش هاش على الجهاز أصلًا)
     serverVerifiedEmail = clean
@@ -1618,7 +1655,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (sameAccount) {
           try {
             const res = await syncNow(dataRef.current, own.id, own.accountNumber)
-            if (res.tables) persist(res.tables)
+            if (res.tables) applySyncResult(res.tables)
             ok(keep!.email, res.pushed)
             return
           } catch {
@@ -1652,7 +1689,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setCloudState((c) => ({ ...c, configured: true, email: ses?.email || found.email, status: 'syncing', error: '' }))
         try {
           const res = await syncNow(dataRef.current, own.id, own.accountNumber)
-          if (res.tables) persist(res.tables)
+          if (res.tables) applySyncResult(res.tables)
           ok(ses?.email || found.email, res.pushed)
         } catch (err) {
           const raw = String((err as Error)?.message || err).slice(0, 200)

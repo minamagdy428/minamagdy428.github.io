@@ -30,6 +30,10 @@ function LoginScreen() {
   const [error, setError] = useState('')
   const [show, setShow] = useState(false)
   const [busy, setBusy] = useState(false)
+  // 465: قبل ما React يشتغل (hydration) الزرار مش مربوط بأي معالج — أول كليك
+  // كان بيروح على الأرض والناس تضغط تاني. بنعرض «جاري التحميل» لحد ما يبقى جاهز.
+  const [mounted, setMounted] = useState(false)
+  useEffect(() => setMounted(true), [])
   const [resetSent, setResetSent] = useState(false)
   const [help, setHelp] = useState(false)
   const [choices, setChoices] = useState<{ key: string; name: string }[] | null>(null)
@@ -96,13 +100,36 @@ function LoginScreen() {
     // أي رسالة (وده اللي خلّى حساب جديد «مش بيدخل»). بنمسك الغلط ونقوله.
     let res: Awaited<ReturnType<typeof login>>
     try {
-      res = await login(email, password)
+      // 467: نداء السحابة كان ممكن يعلّق من غير مهلة، فالزرار يفضل معطّل للأبد
+      // (وده «الزرار disabled» اللي المستخدم بيشوفه). مهلة صريحة + reset دايماً.
+      res = await Promise.race([
+        login(email, password),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 25000))
+      ])
     } catch (e) {
       setBusy(false)
-      setError('الدخول وقف في النص: ' + String((e as Error)?.message || e).slice(0, 140) + ' — جرّب تاني')
+      const msg = String((e as Error)?.message || e)
+      setError(
+        msg === 'timeout'
+          ? 'الدخول واخد وقت أطول من المعتاد — النت بطيء. جرّب تاني.'
+          : 'الدخول وقف في النص: ' + msg.slice(0, 140) + ' — جرّب تاني'
+      )
       return
     }
     if (res.ok) {
+      // 465: لو الجهاز منع تخزين الجلسة، التحويل بيرجع لـ/login من غير أي رسالة.
+      // بنتأكد إن الجلسة اتكتبت فعلًا قبل ما نسيب الشاشة.
+      let saved = ''
+      try {
+        saved = localStorage.getItem('mkp.session') || ''
+      } catch {
+        saved = ''
+      }
+      if (!saved) {
+        setBusy(false)
+        setError('الجهاز منع تخزين الجلسة (وضع خاص/تخزين مقفول) — افتح الموقع في نافذة عادية وجرّب تاني')
+        return
+      }
       window.location.href = '/dashboard'
       return
     }
@@ -248,8 +275,8 @@ function LoginScreen() {
             </div>
           )}
           {error && <p className="text-[12.5px] text-coral mt-2">{error}</p>}
-          <button className="btn-gold w-full mt-5" type="submit" disabled={busy}>
-            {t('login.signIn')}
+          <button className="btn-gold w-full mt-5" type="submit" disabled={busy || !mounted}>
+            {!mounted ? '…' : busy ? '…' : t('login.signIn')}
           </button>
 
           <button

@@ -1,4 +1,5 @@
 'use client'
+import { safeConfirm } from '@/lib/confirm'
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useApp } from '@/state/store'
@@ -233,7 +234,7 @@ export default function SettingsPage() {
               <button
                 type="button"
                 className="underline text-slate-400"
-                onClick={() => {
+                onClick={async () => {
                   clearOverwritten()
                   setOverwritten([])
                 }}
@@ -522,9 +523,9 @@ export default function SettingsPage() {
                     </button>
                     <button
                       className="p-1.5 rounded-lg hover:bg-white/10 text-coral"
-                      onClick={() => {
+                      onClick={async () => {
                         if (used) return toast.push(tx('البراند مربوط بفرع — غيّر براند الفرع الأول'), 'err')
-                        if (!window.confirm(tx('حذف براند') + '«' + (b.name) + '»' + tx('؟'))) return
+                        if (!await safeConfirm(tx('حذف براند') + '«' + (b.name) + '»' + tx('؟'))) return
                         remove('brands', b.id)
                         toast.push(tx('تم حذف البراند'))
                       }}
@@ -582,7 +583,7 @@ export default function SettingsPage() {
                 <button
                   key={m.k}
                   className={`flex items-center justify-between px-3 py-2 rounded-xl border text-[12.5px] ${on ? 'border-gold-400/50 bg-gold-400/10 text-gold-100' : 'border-white/10 bg-ink-800/60 text-slate-300'}`}
-                  onClick={() => {
+                  onClick={async () => {
                     const next = on ? (business.modules || []).filter((x) => x !== m.k) : [...(business.modules || []), m.k]
                     update('businesses', business.id, { modules: next })
                     toast.push(tx('تم التحديث'))
@@ -604,7 +605,7 @@ export default function SettingsPage() {
               className={branchAtLimit ? 'btn-gold opacity-40 cursor-not-allowed' : 'btn-gold'}
               disabled={branchAtLimit}
               title={branchAtLimit ? tx('وصلت لحد الباقة — رقّي الباقة عشان تفتح فروع أكتر') : ''}
-              onClick={() => {
+              onClick={async () => {
                 setBranchEdit({ id: uid('br'), businessId: business.id, name: '', chairs: business.type === 'salon' ? 3 : 0, hours: defaultWeekHours(), active: true })
               }}
             >
@@ -655,7 +656,7 @@ export default function SettingsPage() {
                       <Icon name="edit" size={15} />
                     </button>
                     {branches.length > 1 && (
-                      <button className="p-1.5 rounded-lg hover:bg-white/10 text-coral" onClick={() => { if (!window.confirm(tx('حذف') + ' «' + b.name + '» ' + tx('؟'))) return; remove('branches', b.id) }}>
+                      <button className="p-1.5 rounded-lg hover:bg-white/10 text-coral" onClick={async () => { if (!await safeConfirm(tx('حذف') + ' «' + b.name + '» ' + tx('؟'))) return; remove('branches', b.id) }}>
                         <Icon name="trash" size={15} />
                       </button>
                     )}
@@ -758,7 +759,7 @@ export default function SettingsPage() {
               )}
               <button
                 className="btn-ghost text-[12px]"
-                onClick={() => {
+                onClick={async () => {
                   setCustomHex('#22c55e')
                   setTheme({ mode: mode as never, accent: 'gold' })
                 }}
@@ -867,7 +868,7 @@ export default function SettingsPage() {
                 <span className="text-[11px] text-slate-400">{tx('مفتاح محفوظ — مش بيتعرض')}</span>
                 <button
                   className="btn-dark py-1 px-2.5 text-[11.5px]"
-                  onClick={() => {
+                  onClick={async () => {
                     setAiKeyDraft(' ')
                     setAiKeyMsg('')
                   }}
@@ -891,7 +892,7 @@ export default function SettingsPage() {
             <div className="flex flex-wrap items-center gap-2">
               <button
                 className="btn-gold py-1 px-2.5 text-[11.5px]"
-                onClick={() => {
+                onClick={async () => {
                   update('businesses', business.id, { aiKey: aiKeyDraft.trim() })
                   setAiKeyDraft('')
                   setAiKeyMsg(tx('تم حفظ المفتاح على الحساب'))
@@ -929,7 +930,7 @@ export default function SettingsPage() {
               {business.aiKey ? (
                 <button
                   className="btn-dark py-1 px-2.5 text-[11.5px] text-coral-300"
-                  onClick={() => {
+                  onClick={async () => {
                     update('businesses', business.id, { aiKey: undefined })
                     setAiKeyDraft('')
                     setAiKeyMsg(tx('اتمسح — المساعد رجع للبحث المحلي'))
@@ -984,7 +985,7 @@ export default function SettingsPage() {
                 {business.logo && (
                   <button
                     className="btn-dark"
-                    onClick={() => {
+                    onClick={async () => {
                       update('businesses', business.id, { logo: undefined })
                       setForm((f) => (f ? { ...f, logo: undefined } : f))
                       toast.push(tx('رجعنا اللوجو الافتراضي'))
@@ -1187,9 +1188,9 @@ export default function SettingsPage() {
                     </button>
                     <button
                       className="chip text-coral-300"
-                      onClick={() => {
+                      onClick={async () => {
                         if (!business) return
-                        if (!window.confirm(tx('مسح المفتاح والشهادة من الجهاز ده؟ التوقيع هيقف لحد ما تلزقهم تاني.'))) return
+                        if (!await safeConfirm(tx('مسح المفتاح والشهادة من الجهاز ده؟ التوقيع هيقف لحد ما تلزقهم تاني.'))) return
                         clearZatcaKeys(business.id)
                         setLocalKeys(null)
                         setZcMsg(tx('اتمسحوا من الجهاز'))
@@ -1463,13 +1464,13 @@ export default function SettingsPage() {
                 >
                   <Icon name="refresh" size={15} /> {tx('زامن الآن')}
                 </button>
-                <button className="btn-dark" onClick={() => { cloudSignOut(); toast.push(tx('تم تسجيل الخروج من المزامنة')) }}>
+                <button className="btn-dark" onClick={async () => { cloudSignOut(); toast.push(tx('تم تسجيل الخروج من المزامنة')) }}>
                   <Icon name="logout" size={15} /> {tx('خروج')}
                 </button>
                 <button
                   className="btn-dark"
                   onClick={async () => {
-                    if (!window.confirm(tx('فصل مشروع المزامنة من الجهاز ده؟ البيانات المحلية مش هتتمسح.'))) return
+                    if (!await safeConfirm(tx('فصل مشروع المزامنة من الجهاز ده؟ البيانات المحلية مش هتتمسح.'))) return
                     await setCloud(null)
                     toast.push(tx('تم فصل المشروع'))
                   }}
@@ -1529,8 +1530,8 @@ export default function SettingsPage() {
           <div className="flex flex-wrap gap-2">
             <button
               className="btn-soft"
-              onClick={() => {
-                if (!window.confirm(tx('تسجيل الخروج من كل الأجهزة؟ هتحتاج تسجل دخول تاني على كل جهاز.'))) return
+              onClick={async () => {
+                if (!await safeConfirm(tx('تسجيل الخروج من كل الأجهزة؟ هتحتاج تسجل دخول تاني على كل جهاز.'))) return
                 try {
                   Object.keys(localStorage)
                     .filter((k) => k.includes('session') || k.includes('mkp-session'))
@@ -1543,7 +1544,7 @@ export default function SettingsPage() {
             </button>
             <button
               className="btn-danger"
-              onClick={() => {
+              onClick={async () => {
                 if (confirm('هل تريد إعادة بيانات الديمو؟ كل التعديلات الحالية ستُفقد.')) {
                   resetDemo()
                   toast.push(tx('تمت إعادة بيانات الديمو'))

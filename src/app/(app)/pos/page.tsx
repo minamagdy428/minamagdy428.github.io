@@ -1,4 +1,5 @@
 'use client'
+import { safeConfirm, safePrompt } from '@/lib/confirm'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useApp } from '@/state/store'
@@ -592,7 +593,11 @@ export default function POSPage() {
     } catch (e) {
       paying.current = false
       // رسالة صريحة تحت الكاشير بدل شاشة بيضاء — السلة تفضل زي ما هي
-      toast.push((e as Error)?.message || tx('مش قادر أكمّل البيع'), 'err')
+      const msg = (e as Error)?.message || tx('مش قادر أكمّل البيع')
+      toast.push(msg, 'err')
+      // 469: البيعة اتوقفت عشان مفيش وردية — نفتح نافذة الوردية على طول،
+      // والسلة بتفضل زي ما هي فالكاشير مايخسرش الأوردر.
+      if (msg.includes('وردية')) setShiftModal('open')
       return
     }
     // 451: الإيصال مش بيتطبع غير لما الفاتورة تتأكد على القرص — رقم من غير صف
@@ -716,7 +721,7 @@ export default function POSPage() {
 
   // Keyboard shortcuts: F2 pay, F4 hold, Esc close, / search
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
+    const onKey = async (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName
       const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
       // خانة بحث الكاشير مش "كتابة": السكانر بيكتب فيها وبيبعت Enter، فلازم
@@ -784,7 +789,7 @@ export default function POSPage() {
         if (payOpen) {
           setPayOpen(false)
         } else if (lines.length && !typing) {
-          if (window.confirm(tx('تفريغ السلة؟'))) {
+          if (await safeConfirm(tx('تفريغ السلة؟'))) {
             setLines([])
           }
         }
@@ -825,7 +830,7 @@ export default function POSPage() {
             <button
               className="btn-soft py-1.5 px-2.5 text-[11.5px]"
               aria-label={tx('وضع العرض')} title={tx('وضع العرض')}
-              onClick={() => {
+              onClick={async () => {
                 if (typeof document === 'undefined') return
                 if (document.fullscreenElement) document.exitFullscreen?.()
                 else document.documentElement.requestFullscreen?.().catch(() => undefined)
@@ -878,7 +883,7 @@ export default function POSPage() {
               <button
                 className="btn-dark"
                 title={tx('إعادة طباعة آخر فاتورة')}
-                onClick={() => {
+                onClick={async () => {
                   setReceipt(last)
                   setTimeout(() => window.print(), 450)
                 }}
@@ -908,7 +913,7 @@ export default function POSPage() {
                 <button className="btn-dark" onClick={() => setShiftReport(true)}>
                   <Icon name="file" size={15} /> {tx('تقرير الوردية')}
                 </button>
-                <button className="btn-dark" onClick={() => { setShiftCash(''); setShiftModal('close') }}>
+                <button className="btn-dark" onClick={async () => { setShiftCash(''); setShiftModal('close') }}>
                   <Icon name="cash" size={16} /> {tx('تقفيل الوردية')}
                 </button>
               </div>
@@ -917,7 +922,7 @@ export default function POSPage() {
             <>
               <Badge tone="gold">{tx('مفيش وردية مفتوحة')}</Badge>
               <span className="text-[12px] text-slate-400">{tx('افتح وردية عشان تتسجل مبيعاتك في تقفيل الصندوق')}</span>
-              <button className="btn-gold ms-auto" onClick={() => { setShiftCash(''); setShiftModal('open') }}>
+              <button className="btn-gold ms-auto" onClick={async () => { setShiftCash(''); setShiftModal('open') }}>
                 <Icon name="plus" size={16} /> {tx('فتح وردية')}
               </button>
             </>
@@ -1027,10 +1032,10 @@ export default function POSPage() {
             <button
               className="btn-soft px-2 py-1.5 text-[11.5px] shrink-0"
               title={tx('عميل جديد')}
-              onClick={() => {
-                const name = window.prompt(tx('اسم العميل الجديد'))
+              onClick={async () => {
+                const name = await safePrompt(tx('اسم العميل الجديد'))
                 if (!name || !name.trim() || !business) return
-                const phone = window.prompt(tx('رقم التليفون (اختياري)')) || ''
+                const phone = (await safePrompt(tx('رقم التليفون (اختياري)'))) || ''
                 const id = uid('c')
                 insert('customers', {
                   id, businessId: business.id, name: name.trim(), phone: phone.trim() || undefined,
@@ -1075,7 +1080,7 @@ export default function POSPage() {
                   {can('discounts') && (
                     <button
                       className="ms-auto text-[11px] text-slate-400 hover:text-amber-300"
-                      onClick={() => {
+                      onClick={async () => {
                         setPriceFor(l.id)
                         setPriceText(String(l.price))
                       }}
@@ -1085,7 +1090,7 @@ export default function POSPage() {
                   )}
                   <button
                     className={`${can('discounts') ? '' : 'ms-auto '}text-[11px] text-slate-400 hover:text-gold-200`}
-                    onClick={() => {
+                    onClick={async () => {
                       setNoteFor(l.id)
                       setNoteText(l.note || '')
                     }}
@@ -1123,7 +1128,7 @@ export default function POSPage() {
                     ? 'bg-gold-400/20 border-gold-400/50 text-gold-100'
                     : 'bg-ink-800/70 border-white/10'
                 }`}
-                onClick={() => {
+                onClick={async () => {
                   const on = discountType === 'percent' && discountValue === 10
                   setDiscountType(on ? 'none' : 'percent')
                   setDiscountValue(on ? 0 : 10)
@@ -1147,7 +1152,7 @@ export default function POSPage() {
                 {tx('خصم')}
                 <button
                   className="chip"
-                  onClick={() => {
+                  onClick={async () => {
                     setDiscountType('none')
                     setDiscountValue(0)
                   }}
@@ -1177,7 +1182,7 @@ export default function POSPage() {
               className="btn-dark flex-1"
               disabled={!lines.length}
               title={tx('تراجع عن آخر صنف')}
-              onClick={() => {
+              onClick={async () => {
                 const last = lines[lines.length - 1]
                 if (!last) return
                 changeQty(last.id, -1)
@@ -1197,7 +1202,7 @@ export default function POSPage() {
             <button
               className="btn-gold flex-[2]"
               disabled={!lines.length}
-              onClick={() => {
+              onClick={async () => {
                 setPayments([])
                 setCashInput(String(Math.max(0, Math.round((total - tip) * 100) / 100)))
                 paying.current = false
@@ -1226,7 +1231,7 @@ export default function POSPage() {
             <button
               className="btn-gold"
               disabled={Number(weightKg) <= 0}
-              onClick={() => {
+              onClick={async () => {
                 const p = weightFor
                 const kg = Math.round((Number(weightKg) || 0) * 1000) / 1000
                 if (!p || kg <= 0) return toast.push(tx('اكتب وزن أكبر من صفر'), 'err')
@@ -1287,7 +1292,7 @@ export default function POSPage() {
               <button
                 key={v.id}
                 className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl border border-white/10 bg-ink-800/60 hover:border-gold-400/40 text-[13px]"
-                onClick={() => {
+                onClick={async () => {
                   const p = variantFor
                   setVariantFor(null)
                   setVariantPick(v)
@@ -1337,7 +1342,7 @@ export default function POSPage() {
                           className={`w-full flex items-center justify-between px-3 py-2 rounded-xl border text-[13px] ${
                             picked ? 'bg-gold-400/15 border-gold-400/40 text-gold-100' : 'bg-ink-800/60 border-white/10'
                           }`}
-                          onClick={() => {
+                          onClick={async () => {
                             setModSel((s) => {
                               const cur = s[g.id] || []
                               if (g.multiple) {
@@ -1391,7 +1396,7 @@ export default function POSPage() {
                     {tx('الخصم')}
                     <button
                       className="chip"
-                      onClick={() => {
+                      onClick={async () => {
                         setDiscountType('none')
                         setDiscountValue(0)
                       }}
@@ -1620,7 +1625,7 @@ export default function POSPage() {
             <button className="btn-dark" onClick={() => setQuickOpen(false)}>{tx('إلغاء')}</button>
             <button
               className="btn-gold"
-              onClick={() => {
+              onClick={async () => {
                 if (!business) return
                 if (!quick.name.trim()) return toast.push(tx('اكتب اسم الصنف'), 'err')
                 const price = Number(quick.price)
@@ -1711,7 +1716,7 @@ export default function POSPage() {
             </button>
             <button
               className="btn-gold"
-              onClick={() => {
+              onClick={async () => {
                 setLines((ls) => ls.map((l) => (l.id === noteFor ? { ...l, note: noteText } : l)))
                 setNoteFor(null)
               }}
@@ -1736,7 +1741,7 @@ export default function POSPage() {
             </button>
             <button
               className="btn-gold"
-              onClick={() => {
+              onClick={async () => {
                 const v = Number(priceText)
                 if (!v || v <= 0) {
                   toast.push(tx('السعر لازم يكون رقم أكبر من صفر'), 'err')
@@ -1780,7 +1785,7 @@ export default function POSPage() {
               {line.manual && (
                 <button
                   className="text-[11.5px] text-amber-300 hover:underline"
-                  onClick={() => {
+                  onClick={async () => {
                     const prod = products.find((x) => x.id === line.productId)
                     if (!prod) return
                     const base = line.variantId ? prod.variants?.find((v) => v.id === line.variantId)?.price ?? prod.price : prod.price
@@ -1917,10 +1922,10 @@ export default function POSPage() {
           <>
             <button className="btn-dark" onClick={() => setShiftModal(null)}>{tx('إلغاء')}</button>
             <button
-              className={shiftModal === 'close' && String(shiftCash).trim() === '' ? 'btn-gold opacity-40 cursor-not-allowed' : 'btn-gold'}
-              disabled={shiftModal === 'close' && String(shiftCash).trim() === ''}
-              title={shiftModal === 'close' && String(shiftCash).trim() === '' ? tx('اكتب النقدية المعدودة الأول — من غير العد مفيش تقفيل') : ''}
-              onClick={() => {
+              className={String(shiftCash).trim() === '' ? 'btn-gold opacity-40 cursor-not-allowed' : 'btn-gold'}
+              disabled={String(shiftCash).trim() === ''}
+              title={String(shiftCash).trim() === '' ? tx('اكتب المبلغ الأول — من غيره مفيش عهدة') : ''}
+              onClick={async () => {
                 const v = Number(shiftCash) || 0
                 if (shiftModal === 'open') {
                   openShift(v)

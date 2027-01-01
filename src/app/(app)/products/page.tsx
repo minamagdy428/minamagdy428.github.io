@@ -1,4 +1,5 @@
 'use client'
+import { safeConfirm, safePrompt } from '@/lib/confirm'
 import { useMemo, useState } from 'react'
 import { useApp } from '@/state/store'
 import { flatTree, productCount, subtreeIds, wouldLoop, pathOf } from '@/lib/categories'
@@ -19,7 +20,7 @@ const COLORS = ['#f59e0b', '#ef4444', '#10b981', '#3b82f6', '#8b5cf6', '#ec4899'
 
 export default function ProductsPage() {
   const { tx } = useT()
-  const { data, business, branches, rows, insert, update, remove, can, persistMany } = useApp()
+  const { data, business, branches, rows, insert, update, remove, can, persistMany, bulkUpdate } = useApp()
   const toast = useToast()
   const confirm = useConfirm()
   const cur = business?.currency || 'EGP'
@@ -384,10 +385,9 @@ export default function ProductsPage() {
                             <button
                               className="p-1.5 rounded-lg hover:bg-white/10"
                               aria-label={tx('نسخ الصنف')} title={tx('نسخ الصنف')}
-                              onClick={() => {
-                                const target = window.prompt(
-                                  tx('اسم التصنيف الجديد (سيبه فاضي يفضل في نفس التصنيف)') + '\n' + flatTree(categories).map(({ cat }) => cat.name).join(' · '),
-                                  ''
+                              onClick={async () => {
+                                const target = await safePrompt(
+                                  tx('اسم التصنيف الجديد (سيبه فاضي يفضل في نفس التصنيف)') + ' — ' + flatTree(categories).map(({ cat }) => cat.name).join(' · ')
                                 )
                                 const cat = target ? categories.find((c) => c.name.trim() === target.trim()) : undefined
                                 insert('products', {
@@ -841,9 +841,9 @@ export default function ProductsPage() {
                   </button>
                   <button
                     className="p-1.5 rounded-lg hover:bg-white/10 text-coral"
-                    onClick={() => {
+                    onClick={async () => {
                       const used = products.filter((p) => p.modifierGroupIds.includes(g.id)).length
-                      if (used > 0 && !window.confirm(tx('المجموعة مربوطة بـ') + (used) + ' ' + tx('صنف') + '— ' + tx('هيتشال الربط') + '. ' + tx('تكمل؟'))) return
+                      if (used > 0 && !(await confirm({ title: tx('حذف مجموعة'), body: tx('المجموعة مربوطة بـ') + ' ' + used + ' ' + tx('صنف') + ' — ' + tx('هيتشال الربط'), danger: true, ok: tx('كمّل') }))) return
                       products.forEach((p) => {
                         if (p.modifierGroupIds.includes(g.id))
                           update('products', p.id, { modifierGroupIds: p.modifierGroupIds.filter((id) => id !== g.id) })
@@ -891,7 +891,7 @@ export default function ProductsPage() {
                   >
                     <Icon name={c.active ? 'x' : 'check'} size={15} />
                   </button>
-                  <button className="p-1.5 rounded-lg hover:bg-white/10 text-coral" onClick={() => { if (!window.confirm(tx('حذف') + ' «' + c.name + '» ' + tx('؟'))) return; remove('combos', c.id) }}>
+                  <button className="p-1.5 rounded-lg hover:bg-white/10 text-coral" onClick={async () => { if (!(await confirm({ title: tx('حذف'), body: c.name, danger: true, ok: tx('احذف') }))) return; remove('combos', c.id) }}>
                     <Icon name="trash" size={15} />
                   </button>
                 </div>
@@ -1193,7 +1193,7 @@ export default function ProductsPage() {
                         <span className="text-[11px] text-slate-500 w-10">
                           {stockItems.find((si) => si.id === line.stockItemId)?.unit}
                         </span>
-                        <button className="p-1.5 rounded-lg hover:bg-white/10 text-coral" onClick={() => { if (!window.confirm(tx('حذف') + ' ' + tx('مكوّن') + ' ' + tx('؟'))) return; remove('recipes', line.id) }}>
+                        <button className="p-1.5 rounded-lg hover:bg-white/10 text-coral" onClick={async () => { if (!(await confirm({ title: tx('حذف'), body: tx('مكوّن'), danger: true, ok: tx('احذف') }))) return; remove('recipes', line.id) }}>
                           <Icon name="trash" size={14} />
                         </button>
                       </div>
@@ -1535,35 +1535,40 @@ export default function ProductsPage() {
             </button>
             <button
               className="btn-gold"
-              onClick={() => {
+              onClick={async () => {
                 if (!business) return
                 const ids = bulkCat === 'all' ? products.map((p) => p.id) : products.filter((p) => p.categoryId && subtreeIds(categories, bulkCat).includes(p.categoryId)).map((p) => p.id)
                 if (!ids.length) return toast.push(tx('مفيش أصناف في التصنيف ده'), 'err')
                 if (!bulkPct) return toast.push(tx('اكتب نسبة مش صفر'), 'err')
-                if (!window.confirm(tx('تغيير سعر') + ids.length + ' ' + tx('صنف بنسبة') + ' ' + bulkPct + '%؟')) return
-                ids.forEach((id) => {
+                // 467: كانت `window.confirm` — بتترجع false في المتصفحات المؤتمتة وبعض
+                // المتصفحات الداخلية، فالعملية كانت تخرج من غير أي رسالة (نجاح صامت).
+                const okGo = await confirm({
+                  title: tx('تعديل أسعار جماعي'),
+                  body: tx('تغيير سعر') + ' ' + ids.length + ' ' + tx('صنف بنسبة') + ' ' + bulkPct + '%؟',
+                  ok: tx('طبّق')
+                })
+                if (!okGo) return
+                // تحديث واحد لكل الصفوف — مش update() في لوب (كل نداء بيقرا نسخة)
+                const patches: { id: string; patch: Record<string, unknown> }[] = []
+                for (const id of ids) {
                   const p = products.find((x) => x.id === id)
-                  if (!p) return
+                  if (!p) continue
                   let next = p.price
                   if (bulkMode === 'markup') {
                     next = p.price * (1 + bulkPct / 100)
                   } else {
                     const cost = productCost(p, recipes, stockItems).cost
-                    if (!cost) return
+                    if (!cost) continue
                     next = cost / (1 - bulkPct / 100)
                   }
                   next = Math.max(0, Math.round(next * 100) / 100)
-                  update('products', id, { price: next })
-                })
-                setBulk(false)
-                // 467: تعديل الأسعار الجماعي لازم يبان في سجل العمليات
-                try {
-                  const b = (window as unknown as { __mkpAudit?: (a: string, b: string, c?: string) => void }).__mkpAudit
-                  b?.('تعديل أسعار جماعي', ids.length + ' ' + tx('صنف'), (bulkMode === 'markup' ? '+' : 'هامش ') + bulkPct + '%')
-                } catch {
-                  /* ignore */
+                  if (next === p.price) continue
+                  patches.push({ id, patch: { price: next } })
                 }
-                toast.push(tx('تم تعديل') + ids.length + ' ' + tx('صنف'))
+                if (!patches.length) return toast.push(tx('مفيش صنف اتغير سعره — كلهم بنفس القيمة'), 'err')
+                const done = bulkUpdate('products', patches)
+                setBulk(false)
+                toast.push(tx('اتعدّل') + ' ' + done + ' ' + tx('صنف'))
               }}
             >
               {tx('تطبيق')}

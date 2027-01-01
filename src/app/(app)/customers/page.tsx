@@ -1,4 +1,5 @@
 'use client'
+import { safeConfirm } from '@/lib/confirm'
 import { useMemo, useState } from 'react'
 import { useApp } from '@/state/store'
 import { useT } from '@/i18n/useT'
@@ -113,7 +114,7 @@ export default function CustomersPage() {
         />
         <button
           className="btn-dark px-2.5 py-1 text-[11.5px] ms-auto"
-          onClick={() => {
+          onClick={async () => {
             const withBd = customers.filter((c) => c.birthday)
             if (!withBd.length) return toast.push(tx('مفيش تواريخ ميلاد مسجلة'), 'err')
             csvDownload('birthdays.csv', [
@@ -142,7 +143,7 @@ export default function CustomersPage() {
         <div className="flex flex-wrap gap-2 min-w-0">
           <button
             className="btn-dark"
-            onClick={() => {
+            onClick={async () => {
               const byPhone: Record<string, Customer[]> = {}
               customers.forEach((c) => {
                 const key = (c.phone || '').replace(/\D/g, '')
@@ -153,7 +154,7 @@ export default function CustomersPage() {
               const dups = Object.values(byPhone).filter((list) => list.length > 1)
               if (!dups.length) return toast.push(tx('مفيش عملاء مكررين'), 'ok')
               const total = dups.reduce((a, l) => a + l.length - 1, 0)
-              if (!window.confirm(tx('دمج') + ' ' + total + ' ' + tx('عميل مكرر بنفس التليفون؟'))) return
+              if (!await safeConfirm(tx('دمج') + ' ' + total + ' ' + tx('عميل مكرر بنفس التليفون؟'))) return
               dups.forEach((list) => {
                 const sorted = list.slice().sort((a, b) => +new Date(a.createdAt) - +new Date(b.createdAt))
                 const keep = sorted[0]
@@ -269,7 +270,7 @@ export default function CustomersPage() {
             </button>
             <button
               className="btn-gold"
-              onClick={() => {
+              onClick={async () => {
                 if (!edit) return
                 if (!edit.name.trim()) {
                   toast.push(tx('اكتب اسم العميل'), 'err')
@@ -431,7 +432,7 @@ export default function CustomersPage() {
                 </div>
                 <button
                   className="btn-gold"
-                  onClick={() => {
+                  onClick={async () => {
                     const v = Number(balAmt)
                     if (!v) return toast.push(tx('اكتب مبلغ'), 'err')
                     update('customers', view.id, { balance: Math.round(((view.balance || 0) + v) * 100) / 100 })
@@ -459,7 +460,7 @@ export default function CustomersPage() {
                 </div>
                 <button
                   className="btn-soft"
-                  onClick={() => {
+                  onClick={async () => {
                     const v = Number(creditDraft ?? view.creditLimit ?? 0)
                     if (!Number.isFinite(v) || v < 0) return toast.push(tx('اكتب رقم صحيح'), 'err')
                     update('customers', view.id, { creditLimit: v } as never)
@@ -475,7 +476,7 @@ export default function CustomersPage() {
               {(view.balance || 0) > 0 && !!view.phone && (
                 <button
                   className="btn-soft w-full justify-center"
-                  onClick={() => {
+                  onClick={async () => {
                     const digits = (view.phone || '').replace(/\D/g, '')
                     if (!digits) return toast.push(tx('مفيش رقم تليفون للعميل'), 'err')
                     const msg =
@@ -492,7 +493,7 @@ export default function CustomersPage() {
             <div className="flex justify-end">
               <button
                 className="btn-dark"
-                onClick={() => {
+                onClick={async () => {
                   setStmt(view)
                   setTimeout(() => window.print(), 400)
                 }}
@@ -517,7 +518,7 @@ export default function CustomersPage() {
                           className="p-1 rounded-lg hover:bg-white/10 text-gold-200"
                           title={tx('إعادة طباعة')}
                           aria-label={tx('إعادة طباعة')}
-                          onClick={() => {
+                          onClick={async () => {
                             setPrintSale(s)
                             setTimeout(() => window.print(), 400)
                           }}

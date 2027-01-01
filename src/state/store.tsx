@@ -262,6 +262,10 @@ interface Ctx {
   can: (perm: Permission) => boolean
   rows: <T extends { businessId?: string; id: string }>(table: TableName) => T[]
   insert: <T extends { id: string }>(table: TableName, row: T) => void
+  /** 467: تحديث جماعي في كتابة واحدة — بيرجع عدد الصفوف اللي اتغيرت فعلًا */
+  bulkUpdate: (table: TableName, patches: { id: string; patch: Record<string, unknown> }[]) => number
+  /** 460: تحصيل المتبقي على فاتورة مدفوعة جزئيًا — دفعة جديدة، مش تعديل القديمة */
+  collectRemaining: (saleId: string, method: string, amount?: number) => number
   update: <T extends { id: string }>(table: TableName, id: string, patch: Partial<T>) => void
   remove: (table: TableName, id: string) => void
   checkout: (input: CheckoutInput) => Sale
@@ -1193,7 +1197,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     // 401: السيرفر تحقق من الباسورد في المحاولة دي — الدخول التالي على نفس
     // المحاولة مايعيدش التحقق محليًا (ومفيش هاش على الجهاز أصلًا)
     serverVerifiedEmail = clean
-    audit('تسجيل دخول', clean)
+    audit('تسجيل دخول', clean, undefined, dataRef.current.users.find((u) => (u.email || '').toLowerCase() === clean)?.businessIds?.[0])
     return { ok: true }
   }
 
@@ -1535,7 +1539,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           r = { ok: false, error: 'مش قادر أوصل للسحابة — جرّب تاني: ' + String((e as Error)?.message || e).slice(0, 60) }
         }
         if (r.ok) {
-          audit('تسجيل دخول', email)
+          const u = dataRef.current.users.find((x) => (x.email || '').toLowerCase() === String(email || '').toLowerCase())
+          audit('تسجيل دخول', String(email || ''), undefined, u?.businessIds?.[0])
           return { ok: true }
         }
         if (r.choices) return { ok: false, error: 'choose-business', choices: r.choices } as never
@@ -2575,6 +2580,40 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     persist({ ...live, [table]: [stamped, ...all] } as Tables)
   }
 
+  const bulkUpdate: Ctx['bulkUpdate'] = (table, patches) => {
+    const live = dataRef.current
+    const all = ((live[table] as unknown as { id: string }[]) || []).slice()
+    if (!patches.length) return 0
+    const at = new Date().toISOString()
+    const byId = new Map(patches.map((p) => [p.id, p.patch]))
+    let changed = 0
+    const rows = all.map((row) => {
+      const patch = byId.get(row.id)
+      if (!patch) return row
+      const before = row as unknown as Record<string, unknown>
+      const mt: Record<string, string> = { ...((before.__mt as Record<string, string>) || {}) }
+      let touched = false
+      for (const k of Object.keys(patch)) {
+        if (sameValue(before[k], patch[k])) continue
+        mt[k] = at
+        touched = true
+      }
+      if (!touched) return row
+      changed += 1
+      markLocalEdit(table, row.id)
+      // سطر سجل لكل صف متأثر بالسعر القديم والجديد
+      const oldPrice = Number(before.price)
+      const newPrice = Number((patch as { price?: number }).price)
+      if (Number.isFinite(oldPrice) && Number.isFinite(newPrice))
+        audit('تعديل سعر', String((before as { name?: string }).name || row.id), `${oldPrice.toFixed(2)} → ${newPrice.toFixed(2)}`)
+      return { ...before, ...patch, updatedAt: at, __mt: mt }
+    }) as unknown as typeof all
+    if (!changed) return 0
+    if (SETTINGS_TABLES.includes(table)) urgentSync.current = true
+    persist({ ...live, [table]: rows } as Tables)
+    return changed
+  }
+
   const update: Ctx['update'] = (table, id, patch) => {
     if (table === 'users') {
       const target = dataRef.current.users.find((u) => u.id === id)
@@ -2920,7 +2959,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     void migratePasswords()
   }, [data.users.length])
 
-  const audit = (action: string, target: string, extra?: string) => {
+  const audit = (action: string, target: string, extra?: string, bizOverride?: string) => {
     if (typeof window === 'undefined') return
     const live = dataRef.current
     const me = live.users.find((u) => u.id === userId)
@@ -2929,7 +2968,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     try {
       // 349: السجل بيتزامن مع السحابة — مش localStorage بس، عشان أي مدير
       // يفتح من جهاز تاني يشوف مين عمل إيه
-      const bizId = business?.id || me?.businessIds?.[0]
+      const bizId = bizOverride || business?.id || me?.businessIds?.[0]
       if (bizId) {
         const row = {
           id: 'aud-' + at.replace(/[^0-9]/g, '') + '-' + Math.random().toString(36).slice(2, 7),
@@ -3135,6 +3174,11 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
         )
         if (already) throw new Error('العميل ده استخدم الكوبون قبل كده — مرة واحدة لكل عميل')
       }
+    }
+    // 469: مفيش بيعة من غير وردية مفتوحة — فاتورة بـ`shiftId` فاضي = فلوس مش
+    // تابعة لعهدة، ومش هتظهر في «المتوقع في الدرج». الإعداد الصريح للمالك بيلغي الشرط.
+    if (sale.status !== 'held' && !currentShift() && (business as { allowSaleWithoutShift?: boolean })?.allowSaleWithoutShift !== true) {
+      throw new Error('مفيش وردية مفتوحة — افتح وردية الأول عشان العهدة النقدية تتسجل')
     }
     // T8: الفاتورة المعلّقة بتحتفظ برقمها — الاستئناف والدفع مابيعملوش رقم جديد
     const held = input.resumeId ? data.sales.find((x) => x.id === input.resumeId && (x.status === 'held' || x.status === 'partial')) : undefined
@@ -3574,6 +3618,38 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     })
   }
 
+  const collectRemaining: Ctx['collectRemaining'] = (saleId, method, amount) => {
+    const sale = dataRef.current.sales.find((s) => s.id === saleId)
+    if (!sale) throw new Error('الفاتورة مش موجودة')
+    if (sale.status === 'void') throw new Error('الفاتورة ملغية — مفيش مبلغ للتحصيل')
+    const paid = (sale.payments || []).reduce((a, p) => a + (Number(p.amount) || 0), 0)
+    const remaining = Math.round((Number(sale.total) - paid) * 100) / 100
+    if (remaining <= 0.005) throw new Error('الفاتورة محصّلة بالكامل — مفيش متبقي')
+    const asked = amount === undefined ? remaining : Number(amount)
+    if (!Number.isFinite(asked) || asked <= 0) throw new Error('اكتب مبلغ أكبر من صفر')
+    if (asked > remaining + 0.005) throw new Error(`أقصى مبلغ يمكن تحصيله ${remaining.toFixed(2)}`)
+    const got = Math.round(asked * 100) / 100
+    const after = Math.round((paid + got) * 100) / 100
+    const full = after >= Number(sale.total) - 0.005
+    const live = dataRef.current
+    audit('تحصيل متبقي', '#' + sale.number, `${got.toFixed(2)} · ${method} · متبقي بعدها ${Math.max(0, Math.round((Number(sale.total) - after) * 100) / 100).toFixed(2)}`)
+    persist({
+      ...live,
+      sales: live.sales.map((s) =>
+        s.id === saleId
+          ? {
+              ...s,
+              // 460: دفعة **جديدة** — الدفعات القديمة ماتتلمسش
+              payments: [...(s.payments || []), { method: method as Sale['payments'][number]['method'], amount: got }],
+              status: full ? 'paid' : s.status,
+              refundStatus: s.refundStatus
+            }
+          : s
+      )
+    })
+    return got
+  }
+
   const voidSale: Ctx['voidSale'] = (saleId, reason, approvedBy) => {
     if (!can('refunds') && !approvedBy) return
     const sale = data.sales.find((s) => s.id === saleId)
@@ -3647,6 +3723,8 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
 
   const openShift: Ctx['openShift'] = (openingCash, note) => {
     if (!business || !user) return
+    // 468: نقدية البداية جزء من العهدة — قيمة مش صالحة = مفيش فتح وردية
+    if (!Number.isFinite(Number(openingCash)) || Number(openingCash) < 0) return
     const shift: Tables['shifts'][number] = {
       id: uid('shift'),
       businessId: business.id,
@@ -4253,6 +4331,8 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     can,
     rows,
     insert,
+    bulkUpdate,
+    collectRemaining,
     update,
     remove,
     checkout,

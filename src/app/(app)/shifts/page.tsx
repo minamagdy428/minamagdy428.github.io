@@ -130,7 +130,7 @@ export default function ShiftsPage() {
               <Field label={tx('ملاحظة (اختياري)')}>
                 <input className="input" value={note} onChange={(e) => setNote(e.target.value)} />
               </Field>
-              <button className="btn-gold" onClick={open} disabled={busy}>
+              <button className="btn-gold" onClick={open} disabled={busy || openCash.trim() === ''}>
                 {tx('فتح وردية')}
               </button>
             </div>

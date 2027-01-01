@@ -1,4 +1,5 @@
 'use client'
+import { safeConfirm } from '@/lib/confirm'
 import { clearUnsyncedLabel, markUnsynced } from '@/lib/unsynced'
 import { useState } from 'react'
 import { useApp } from '@/state/store'
@@ -167,7 +168,7 @@ export default function StaffPage() {
           </span>
           <button
             className="btn-dark py-1 px-2.5 text-[11.5px]"
-            onClick={() => {
+            onClick={async () => {
               setSyncWarn('')
               void cloudSync().then((r) => {
                 if (r.ok) toast.push(tx('اتزامن ✓'))
@@ -198,7 +199,7 @@ export default function StaffPage() {
           </select>
           <button
             className="btn-gold"
-            onClick={() => {
+            onClick={async () => {
               setEdit(blank())
               setOpen(true)
             }}
@@ -364,7 +365,7 @@ export default function StaffPage() {
                 </button>
                 <button
                   className="btn-dark"
-                  onClick={() => {
+                  onClick={async () => {
                     if (!people.length) return
                     csvDownload(`attendance-${attMonth}.csv`, [
                       [tx('الموظف'), tx('أيام الحضور'), tx('دقايق التأخير'), tx('دقايق إضافي')],
@@ -472,7 +473,7 @@ export default function StaffPage() {
               <code dir="ltr" className="px-2 py-1 rounded-lg bg-black/40 text-[13px] font-bold tracking-wide">{tempPass.pass}</code>
               <button
                 className="px-2 py-1 rounded-lg bg-white/10 text-[11.5px]"
-                onClick={() => {
+                onClick={async () => {
                   navigator.clipboard?.writeText(tempPass.pass)
                   toast.push(tx('اتنسخ'))
                 }}
@@ -537,7 +538,7 @@ export default function StaffPage() {
                 ) : null}
                 <button
                   className="px-2 py-1 rounded-lg bg-white/5 text-[11.5px]"
-                  onClick={() => {
+                  onClick={async () => {
                     update('users', u.id, { active: !u.active })
                     toast.push(u.active ? tx('تم إيقاف المستخدم') : tx('تم تفعيل المستخدم'))
                   }}
@@ -546,7 +547,7 @@ export default function StaffPage() {
                 </button>
                 <button
                   className="p-1.5 rounded-lg hover:bg-white/10"
-                  onClick={() => {
+                  onClick={async () => {
                     setEdit({ ...u })
                     setOpen(true)
                   }}
@@ -554,7 +555,7 @@ export default function StaffPage() {
                   <Icon name="edit" size={15} />
                 </button>
                 {!u.isPlatformOwner && (
-                  <button className="p-1.5 rounded-lg hover:bg-white/10 text-coral" onClick={() => { if (!window.confirm(tx('حذف المستخدم') + ' «' + u.name + '» ' + tx('؟'))) return; remove('users', u.id) }}>
+                  <button className="p-1.5 rounded-lg hover:bg-white/10 text-coral" onClick={async () => { if (!await safeConfirm(tx('حذف المستخدم') + ' «' + u.name + '» ' + tx('؟'))) return; remove('users', u.id) }}>
                     <Icon name="trash" size={15} />
                   </button>
                 )}
@@ -575,7 +576,7 @@ export default function StaffPage() {
             <button className="btn-dark" onClick={() => setPresetEdit(null)}>{tx('إلغاء')}</button>
             <button
               className="btn-gold"
-              onClick={() => {
+              onClick={async () => {
                 if (!presetEdit || !presetEdit.name.trim()) return toast.push(tx('اكتب اسم المجموعة'), 'err')
                 savePreset(presetEdit)
                 setPresetEdit(null)

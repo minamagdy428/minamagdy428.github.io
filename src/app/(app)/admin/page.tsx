@@ -1,4 +1,5 @@
 'use client'
+import { safeConfirm } from '@/lib/confirm'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useApp } from '@/state/store'
@@ -459,7 +460,7 @@ export default function AdminPage() {
         <div className="flex flex-wrap gap-1.5">
           <button
             className="btn-dark"
-            onClick={() => {
+            onClick={async () => {
               const list = data.businesses
               if (!list.length) return toast.push(tx('مفيش حسابات'), 'err')
               csvDownload('accounts.csv', [
@@ -487,7 +488,7 @@ export default function AdminPage() {
           </Link>
           <button
             className="btn-gold"
-            onClick={() => {
+            onClick={async () => {
               // الرقم بيتقترح فورًا: خانة فاضية في نص الفورم بتتلخبط
               if (!form.accountNumber) setForm((f) => ({ ...f, accountNumber: nextAccountNumber() }))
               setOpen(true)
@@ -541,7 +542,7 @@ export default function AdminPage() {
                     </button>
                     <button
                       className="btn-dark px-2 py-1 text-[11.5px]"
-                      onClick={() => {
+                      onClick={async () => {
                         update('businesses', b.id, { approval: 'rejected', active: false } as never)
                         toast.push(tx('تم الرفض') + ' ' + b.name, 'err')
                       }}
@@ -727,7 +728,7 @@ export default function AdminPage() {
                   <button
                     className="px-2 py-1 text-[11.5px] rounded-lg border border-coral/40 text-coral hover:bg-coral/15"
                     disabled={cloudBusy === a.cloud_key}
-                    onClick={() => {
+                    onClick={async () => {
                       setDelTarget(a)
                       setDelTyped('')
                       setDelForce(false)
@@ -888,7 +889,7 @@ export default function AdminPage() {
                         <button
                           className="btn-dark px-2 py-1 text-[11.5px]"
                           title={tx('افتح شاشات الحساب ده كمالك المنصة')}
-                          onClick={() => {
+                          onClick={async () => {
                             switchBusiness(b.id)
                             toast.push(tx('فتحت حساب') + ' ' + b.name)
                             window.location.href = '/dashboard'
@@ -898,19 +899,19 @@ export default function AdminPage() {
                         </button>
                         <button
                           className={`px-2 py-1 rounded-lg text-[11.5px] ${b.menuEnabled ? 'bg-mint/15 text-mint' : 'bg-coral/15 text-coral'}`}
-                          onClick={() => { setBusinessFlags(b.id, { menuEnabled: !b.menuEnabled }); toast.push(tx('المنيو') + (!b.menuEnabled ? 'مفتوح' : 'مقفول') + ' — ' + (b.name)) }}
+                          onClick={async () => { setBusinessFlags(b.id, { menuEnabled: !b.menuEnabled }); toast.push(tx('المنيو') + (!b.menuEnabled ? 'مفتوح' : 'مقفول') + ' — ' + (b.name)) }}
                         >
                           {tx('منيو:')} {tx(b.menuEnabled ? 'مفتوح' : 'مقفول')}
                         </button>
                         <button
                           className={`px-2 py-1 rounded-lg text-[11.5px] ${b.onlineOrdering ? 'bg-mint/15 text-mint' : 'bg-coral/15 text-coral'}`}
-                          onClick={() => { setBusinessFlags(b.id, { onlineOrdering: !b.onlineOrdering }); toast.push(tx('الطلب أونلاين') + (!b.onlineOrdering ? 'مفتوح' : 'مقفول') + ' — ' + (b.name)) }}
+                          onClick={async () => { setBusinessFlags(b.id, { onlineOrdering: !b.onlineOrdering }); toast.push(tx('الطلب أونلاين') + (!b.onlineOrdering ? 'مفتوح' : 'مقفول') + ' — ' + (b.name)) }}
                         >
                           {tx('أونلاين:')} {tx(b.onlineOrdering ? 'مفتوح' : 'مقفول')}
                         </button>
                         <button
                           className={`px-2 py-1 rounded-lg text-[11.5px] ${b.active === false ? 'bg-mint/15 text-mint' : 'bg-coral/15 text-coral'}`}
-                          onClick={() => { setBusinessActive(b.id, b.active === false); toast.push(b.active === false ? 'تم الفتح' : 'تم الإيقاف') }}
+                          onClick={async () => { setBusinessActive(b.id, b.active === false); toast.push(b.active === false ? 'تم الفتح' : 'تم الإيقاف') }}
                         >
                           {tx(b.active === false ? 'إعادة تفعيل' : 'إيقاف')}
                         </button>
@@ -937,7 +938,7 @@ export default function AdminPage() {
           <>
             <button
               className="btn-dark"
-              onClick={() => {
+              onClick={async () => {
                 setDelTarget(null)
                 setDelTyped('')
                 setDelForce(false)
@@ -1032,19 +1033,19 @@ export default function AdminPage() {
                     <td className="td"><Badge tone={u.active ? 'mint' : 'coral'}>{tx(u.active ? 'نشط' : 'موقوف')}</Badge></td>
                     <td className="td">
                       <div className="flex gap-1 justify-end flex-wrap">
-                        <button className="btn-soft px-2 py-1 text-[11.5px]" onClick={() => { setUserEdit({ ...u }); setNewPw('') }}>
+                        <button className="btn-soft px-2 py-1 text-[11.5px]" onClick={async () => { setUserEdit({ ...u }); setNewPw('') }}>
                           {tx('تعديل البيانات')}
                         </button>
                         <button
                           className="px-2 py-1 rounded-lg text-[11.5px] font-bold bg-sky2/15 text-sky2 border border-sky2/30"
-                          onClick={() => { setResetUser(u); setResetPw('') }}
+                          onClick={async () => { setResetUser(u); setResetPw('') }}
                         >
                           {tx('إعادة تعيين الباسورد')}
                         </button>
                         {!u.isPlatformOwner && (
                           <button
                             className={`px-2 py-1 rounded-lg text-[11.5px] ${u.active ? 'bg-coral/15 text-coral' : 'bg-mint/15 text-mint'}`}
-                            onClick={() => { update('users', u.id, { active: !u.active }); toast.push(tx(u.active ? 'تم الإيقاف' : 'تم التفعيل')) }}
+                            onClick={async () => { update('users', u.id, { active: !u.active }); toast.push(tx(u.active ? 'تم الإيقاف' : 'تم التفعيل')) }}
                           >
                             {tx(u.active ? 'إيقاف' : 'تفعيل')}
                           </button>
@@ -1086,7 +1087,7 @@ export default function AdminPage() {
                       <button
                         key={p.key}
                         className={`chip ${on ? 'chip-on' : ''}`}
-                        onClick={() => {
+                        onClick={async () => {
                           const next = on ? modules.filter((m) => m !== p.key) : [...modules, p.key]
                           setBusinessModules(b.id, next)
                         }}
@@ -1105,7 +1106,7 @@ export default function AdminPage() {
                         <button
                           key={l.code}
                           className={`chip ${on ? 'chip-on' : ''}`}
-                          onClick={() => {
+                          onClick={async () => {
                             const cur = b.enabledLocales || []
                             if (!on && cur.length >= 4) return toast.push(tx('الحد الأقصى 4 لغات لكل بيزنس'), 'err')
                             setBusinessLocales(b.id, on ? cur.filter((c) => c !== l.code) : [...cur, l.code])
@@ -1194,7 +1195,7 @@ export default function AdminPage() {
                   <button
                     key={l.code}
                     className={`chip ${on ? 'chip-on' : ''}`}
-                    onClick={() => {
+                    onClick={async () => {
                       const cur = data.platform?.availableLocales || []
                       if (on && cur.length <= 1) return toast.push(tx('لازم لغة واحدة على الأقل'), 'err')
                       setPlatformLocales(on ? cur.filter((c) => c !== l.code) : [...cur, l.code])
@@ -1216,7 +1217,7 @@ export default function AdminPage() {
                 action={
                   <button
                     className="btn-dark px-2.5 py-1 text-[11.5px]"
-                    onClick={() => {
+                    onClick={async () => {
                       const plans = data.platform?.plans || []
                       if (!plans.length) return toast.push(tx('مفيش باقات'), 'err')
                       csvDownload('plans.csv', [
@@ -1263,9 +1264,9 @@ export default function AdminPage() {
                       </button>
                       <button
                         className="p-1 rounded hover:bg-white/10 text-coral"
-                        onClick={() => {
+                        onClick={async () => {
                           const used = data.businesses.filter((b) => b.plan === p.id).length
-                          if (used > 0 && !window.confirm(tx('الباقة مستخدمة في') + (used) + ' ' + tx('حساب') + '— ' + tx('هيتشال منها الحد ويتبقى الحساب') + '«' + tx('بدون باقة') + '». ' + tx('تكمل؟'))) return
+                          if (used > 0 && !await safeConfirm(tx('الباقة مستخدمة في') + (used) + ' ' + tx('حساب') + '— ' + tx('هيتشال منها الحد ويتبقى الحساب') + '«' + tx('بدون باقة') + '». ' + tx('تكمل؟'))) return
                           const next = (data.platform?.plans || []).filter((x) => x.id !== p.id)
                           updatePlatform({ plans: next })
                           data.businesses.filter((b) => b.plan === p.id).forEach((b) => update('businesses', b.id, { plan: '' }))
@@ -1293,7 +1294,7 @@ export default function AdminPage() {
             <input className="input w-auto" placeholder={tx('بحث في السجل')} value={aq} onChange={(e) => setAq(e.target.value)} />
             <button
               className="btn-dark px-2.5 py-1 text-[11.5px]"
-              onClick={() => {
+              onClick={async () => {
                 if (!activity.length) return toast.push(tx('مفيش عمليات'), 'err')
                 csvDownload('platform-activity.csv', [
                   [tx('الوقت'), tx('العملية'), tx('المستخدم')],
@@ -1332,7 +1333,7 @@ export default function AdminPage() {
             <button className="btn-dark" onClick={() => setPlanEdit(null)}>{tx('إلغاء')}</button>
             <button
               className="btn-gold"
-              onClick={() => {
+              onClick={async () => {
                 if (!planEdit) return
                 if (!planEdit.name.trim()) return toast.push(tx('اسم الباقة مطلوب'), 'err')
                 const exists = (data.platform?.plans || []).some((p) => p.id === planEdit.id)
@@ -1425,7 +1426,7 @@ export default function AdminPage() {
                 addMonths(subEdit.start, subEdit.customYears ? Number(subEdit.customYears) * 12 : subEdit.months) < subEdit.end &&
                 !subEdit.force
               }
-              onClick={() => {
+              onClick={async () => {
                 if (!subEdit) return
                 const months = subEdit.customYears ? Number(subEdit.customYears) * 12 : subEdit.months
                 if (!months || months <= 0) return toast.push(tx('اختار مدة صحيحة'), 'err')
@@ -1562,7 +1563,7 @@ export default function AdminPage() {
             <button className="btn-dark" onClick={() => setResetUser(null)}>{tx('إلغاء')}</button>
             <button
               className="btn-gold"
-              onClick={() => {
+              onClick={async () => {
                 if (!resetUser) return
                 if (resetPw.trim().length < 6) return toast.push(tx('الباسورد 6 حروف على الأقل'))
                 update('users', resetUser.id, { password: resetPw.trim() })

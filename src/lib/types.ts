@@ -383,6 +383,8 @@ export interface Business {
   onboardingDone?: boolean
   onboardingSkipped?: boolean
   createdAt: string
+  /** 469: إعداد صريح من المالك — السماح بالبيع من غير وردية مفتوحة (افتراضي: ممنوع) */
+  allowSaleWithoutShift?: boolean
 }
 
 export interface Brand {

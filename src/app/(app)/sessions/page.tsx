@@ -1,4 +1,5 @@
 'use client'
+import { safeConfirm } from '@/lib/confirm'
 import { useEffect, useMemo, useState } from 'react'
 import { useApp } from '@/state/store'
 import { inBranch } from '@/lib/sales-scope'
@@ -72,8 +73,8 @@ export default function SessionsPage() {
           {running.length > 0 && (
             <button
               className="btn-dark"
-              onClick={() => {
-                if (!window.confirm(tx('تقفيل') + ' ' + running.length + ' ' + tx('جلسة شغالة وإصدار فواتيرها؟'))) return
+              onClick={async () => {
+                if (!await safeConfirm(tx('تقفيل') + ' ' + running.length + ' ' + tx('جلسة شغالة وإصدار فواتيرها؟'))) return
                 running.forEach((x) => endSession(x.id))
                 toast.push(tx('تم تقفيل') + ' ' + running.length + ' ' + tx('جلسة'))
               }}
@@ -86,7 +87,7 @@ export default function SessionsPage() {
           </button>
           <button
             className="btn-dark"
-            onClick={() => {
+            onClick={async () => {
               if (!devices.length) return toast.push(tx('مفيش أجهزة'), 'err')
               csvDownload('devices.csv', [
                 [tx('الجهاز'), tx('المنطقة'), tx('سعر الساعة')],
@@ -172,7 +173,7 @@ export default function SessionsPage() {
                   </div>
                   <button
                     className="btn-gold w-full mt-3"
-                    onClick={() => {
+                    onClick={async () => {
                       const sale = endSession(session.id)
                       toast.push(sale ? tx('تم إنهاء الجلسة') + '— ' + tx('فاتورة') + '#' + (sale.number) + ' ' + tx('بمبلغ') + (money(sale.total, cur)) : 'تعذر')
                     }}
@@ -183,7 +184,7 @@ export default function SessionsPage() {
               ) : (
                 <button
                   className="btn-soft w-full mt-4"
-                  onClick={() => {
+                  onClick={async () => {
                     setStartFor(d)
                     setCustomerName('')
                   }}
@@ -214,7 +215,7 @@ export default function SessionsPage() {
           />
           <button
             className="btn-dark px-2.5 py-1 text-[11.5px]"
-            onClick={() => {
+            onClick={async () => {
               const closed = sessions.filter((s) => s.status === 'closed')
               if (!closed.length) return toast.push(tx('مفيش جلسات مغلقة'), 'err')
               csvDownload('sessions.csv', [
@@ -268,7 +269,7 @@ export default function SessionsPage() {
             </button>
             <button
               className="btn-gold"
-              onClick={() => {
+              onClick={async () => {
                 if (!startFor) return
                 startSession(startFor.id, customerName)
                 setStartFor(null)
@@ -296,7 +297,7 @@ export default function SessionsPage() {
             </button>
             <button
               className="btn-gold"
-              onClick={() => {
+              onClick={async () => {
                 const dev = devices.find((d) => d.id === quickDev) || devices.find((d) => !sessions.some((s) => s.deviceId === d.id && s.status === 'running'))
                 if (!dev) return toast.push(tx('مفيش جهاز فاضي'), 'err')
                 startSession(dev.id, quickName)
@@ -341,7 +342,7 @@ export default function SessionsPage() {
             </button>
             <button
               className="btn-gold"
-              onClick={() => {
+              onClick={async () => {
                 if (!business || !devName.trim()) return toast.push(tx('اكتب اسم الجهاز'), 'err')
                 insert('devices', { id: uid('d'), businessId: business.id, branchId: branch?.id, name: devName, zone: 'الصالة', hourlyRate: devRate, status: 'free' })
                 setDevOpen(false)

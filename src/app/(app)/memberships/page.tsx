@@ -1,4 +1,5 @@
 'use client'
+import { safeConfirm } from '@/lib/confirm'
 import { useMemo, useState } from 'react'
 import { useApp } from '@/state/store'
 import { inBranch } from '@/lib/sales-scope'
@@ -101,7 +102,7 @@ export default function MembershipsPage() {
                     {m.name} <b className="text-gold-300">{tx('فاضل')} {daysBetween(dateKey(), m.endDate)} {tx('يوم')}</b>
                     <button
                       className="px-1.5 py-0.5 rounded bg-white/10 text-[10.5px]"
-                      onClick={() => {
+                      onClick={async () => {
                         const plan = plans.find((p) => p.id === m.planId)
                         update('members', m.id, { endDate: dateKey(addMonths(m.endDate, plan?.months || 1)), status: 'active' })
                         toast.push(tx('تم التجديد'))
@@ -120,9 +121,9 @@ export default function MembershipsPage() {
               {members.filter((m) => m.status === 'active').length > 0 && (
                 <button
                   className="btn-dark mt-2 ms-2"
-                  onClick={() => {
+                  onClick={async () => {
                     const actives = members.filter((m) => m.status === 'active')
-                    if (!window.confirm(tx('تجميد') + ' ' + actives.length + ' ' + tx('عضوية نشطة؟'))) return
+                    if (!await safeConfirm(tx('تجميد') + ' ' + actives.length + ' ' + tx('عضوية نشطة؟'))) return
                     actives.forEach((m) => update('members', m.id, { status: 'frozen', frozenAt: dateKey() }))
                     toast.push(tx('تم تجميد') + ' ' + actives.length)
                   }}
@@ -133,8 +134,8 @@ export default function MembershipsPage() {
               {expired.length > 0 && (
                 <button
                   className="btn-gold mt-2"
-                  onClick={() => {
-                    if (!window.confirm(tx('تجديد') + ' ' + expired.length + ' ' + tx('عضوية منتهية بنفس الباقة؟'))) return
+                  onClick={async () => {
+                    if (!await safeConfirm(tx('تجديد') + ' ' + expired.length + ' ' + tx('عضوية منتهية بنفس الباقة؟'))) return
                     expired.forEach((m) => {
                       const plan = plans.find((p) => p.id === m.planId)
                       update('members', m.id, { endDate: dateKey(addMonths(dateKey(), plan?.months || 1)), status: 'active' })
@@ -150,7 +151,7 @@ export default function MembershipsPage() {
           <div className="flex justify-end">
             <button
               className="btn-dark"
-              onClick={() => {
+              onClick={async () => {
                 if (!members.length) return toast.push(tx('مفيش أعضاء'), 'err')
                 csvDownload('members.csv', [
                   [tx('الاسم'), tx('التليفون'), tx('الباقة'), tx('البداية'), tx('النهاية'), tx('الحالة'), tx('حضور اليوم')],
@@ -234,7 +235,7 @@ export default function MembershipsPage() {
                             <div className="flex gap-1 justify-end">
                               <button
                                 className="px-2 py-1 rounded-lg bg-mint/15 text-mint text-[11.5px] font-bold"
-                                onClick={() => {
+                                onClick={async () => {
                                   const r = checkInMember(m.id)
                                   toast.push(r.ok ? tx('تم تسجيل حضور') + (m.name) : r.error || 'تعذر', r.ok ? 'ok' : 'err')
                                 }}
@@ -249,7 +250,7 @@ export default function MembershipsPage() {
                               </button>
                               <button
                                 className="px-2 py-1 rounded-lg bg-white/5 text-[11.5px]"
-                                onClick={() => {
+                                onClick={async () => {
                                   const plan = plans.find((p) => p.id === m.planId)
                                   update('members', m.id, { endDate: dateKey(addMonths(m.endDate, plan?.months || 1)), status: 'active' })
                                   toast.push(tx('تم التجديد'))
@@ -361,12 +362,12 @@ export default function MembershipsPage() {
         title={tx('باقة')}
         footer={
           <>
-            <button className="btn-dark" onClick={() => { setPlanOpen(false); setEditPlan(null) }}>
+            <button className="btn-dark" onClick={async () => { setPlanOpen(false); setEditPlan(null) }}>
               {tx('إلغاء')}
             </button>
             <button
               className="btn-gold"
-              onClick={() => {
+              onClick={async () => {
                 if (editPlan) {
                   if (plans.some((p) => p.id === editPlan.id)) update('plans', editPlan.id, editPlan)
                   else insert('plans', editPlan)
@@ -404,7 +405,7 @@ export default function MembershipsPage() {
         ) : (
           <button
             className="btn-gold w-full"
-            onClick={() => {
+            onClick={async () => {
               if (!business) return
               setEditPlan({ id: uid('pl'), businessId: business.id, name: '', price: 0, months: 1, active: true })
             }}

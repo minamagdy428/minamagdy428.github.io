@@ -1,4 +1,5 @@
 'use client'
+import { safeConfirm } from '@/lib/confirm'
 import { useEffect, useMemo, useState } from 'react'
 import { useApp } from '@/state/store'
 import { useT } from '@/i18n/useT'
@@ -418,7 +419,7 @@ export default function TablesPage() {
                   </select>
                   <button
                     className="btn-soft px-3 py-1.5"
-                    onClick={() => {
+                    onClick={async () => {
                       if (r.tableId) update('tables', r.tableId, { status: 'occupied', seatedAt: new Date().toISOString() })
                       update('reservations', r.id, { status: 'seated' })
                       toast.push(tx('تم جلوس العميل'))
@@ -461,9 +462,9 @@ export default function TablesPage() {
                   </button>
                   <button
                     className="p-1 rounded hover:bg-white/10 text-coral"
-                    onClick={() => {
+                    onClick={async () => {
                       if (tables.some((t) => t.sectionId === sec.id)) return toast.push(tx('القسم فيه طاولات — انقلها الأول'), 'err')
-                      if (!window.confirm(tx('حذف') + ' «' + sec.name + '» ' + tx('؟'))) return
+                      if (!await safeConfirm(tx('حذف') + ' «' + sec.name + '» ' + tx('؟'))) return
                       remove('tableSections', sec.id)
                       toast.push(tx('تم حذف القسم'))
                     }}
@@ -526,9 +527,9 @@ export default function TablesPage() {
                       </button>
                       <button
                         className="btn-dark px-2.5 py-1 text-coral"
-                        onClick={() => {
+                        onClick={async () => {
                           if (t.status === 'occupied') return toast.push(tx('الطاولة مشغولة — اقفل الفاتورة الأول'), 'err')
-                          if (!window.confirm(tx('حذف') + (t.name) + tx('؟'))) return
+                          if (!await safeConfirm(tx('حذف') + (t.name) + tx('؟'))) return
                           remove('tables', t.id)
                           toast.push(tx('تم حذف الطاولة'))
                         }}
@@ -576,9 +577,9 @@ export default function TablesPage() {
                           </button>
                           <button
                             className="p-1.5 rounded-lg hover:bg-white/10 text-coral"
-                            onClick={() => {
+                            onClick={async () => {
                               if (t.status === 'occupied') return toast.push(tx('الطاولة مشغولة — اقفل الفاتورة الأول'), 'err')
-                              if (!window.confirm(tx('حذف') + (t.name) + tx('؟'))) return
+                              if (!await safeConfirm(tx('حذف') + (t.name) + tx('؟'))) return
                               remove('tables', t.id)
                               toast.push(tx('تم حذف الطاولة'))
                             }}
@@ -619,7 +620,7 @@ export default function TablesPage() {
                 </div>
                 <button
                   className="btn-gold"
-                  onClick={() => {
+                  onClick={async () => {
                     if (!waitName.trim() || !business) return toast.push(tx('اكتب اسم العميل'), 'err')
                     insert('waitlist', { id: uid('w'), businessId: business.id, name: waitName.trim(), phone: waitPhone.trim() || undefined, partySize: Math.max(1, waitSize), at: new Date().toISOString(), status: 'waiting' })
                     setWaitName(''); setWaitPhone(''); setWaitSize(2); setWaitOpen(false)
@@ -668,7 +669,7 @@ export default function TablesPage() {
               return run ? (
                 <button
                   className="btn-gold"
-                  onClick={() => {
+                  onClick={async () => {
                     closeTableSession(sel, run)
                     setSel(null)
                   }}
@@ -678,7 +679,7 @@ export default function TablesPage() {
               ) : (
                 <button
                   className="btn-gold"
-                  onClick={() => {
+                  onClick={async () => {
                     openTableSession(sel)
                     setSel(null)
                   }}
@@ -743,7 +744,7 @@ export default function TablesPage() {
             </button>
             <button
               className="btn-gold"
-              onClick={() => {
+              onClick={async () => {
                 if (resConflict) {
                   // الضغطة التانية = تأكيد صريح على الحجز برغم التعارض
                   setResAck(true)
@@ -815,7 +816,7 @@ export default function TablesPage() {
             <button className="btn-dark" onClick={() => setSecEdit(null)}>{tx('إلغاء')}</button>
             <button
               className="btn-gold"
-              onClick={() => {
+              onClick={async () => {
                 if (!secEdit) return
                 if (!secEdit.name.trim()) return toast.push(tx('اسم القسم مطلوب'), 'err')
                 const exists = sections.some((x) => x.id === secEdit.id)
@@ -856,7 +857,7 @@ export default function TablesPage() {
             <button className="btn-dark" onClick={() => setTableEdit(null)}>{tx('إلغاء')}</button>
             <button
               className="btn-gold"
-              onClick={() => {
+              onClick={async () => {
                 if (!tableEdit) return
                 if (!tableEdit.name.trim()) return toast.push(tx('اسم/رقم الطاولة مطلوب'), 'err')
                 const sec = sections.find((x) => x.id === tableEdit.sectionId)

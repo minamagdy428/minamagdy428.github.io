@@ -1,4 +1,5 @@
 'use client'
+import { safeConfirm } from '@/lib/confirm'
 import { refundedOf, remainingOf } from '@/lib/refunds'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
@@ -21,7 +22,7 @@ function useAppPayments() {
 
 export default function OrdersPage() {
   const { tx } = useT()
-  const { data, business, branch, refundSale, voidSale, can, update, reload, checkManager, checkManagerWho, hasStaffPin } = useApp()
+  const { data, business, branch, refundSale, voidSale, can, update, reload, checkManager, checkManagerWho, hasStaffPin, collectRemaining } = useApp()
   const toast = useToast()
   const cur = business?.currency || 'EGP'
   const kingPay = useAppPayments()
@@ -43,6 +44,9 @@ export default function OrdersPage() {
     setView(hit)
   }, [data.sales, business?.id])
   const [ask, setAsk] = useState<{ kind: 'refund' | 'void'; sale: Sale } | null>(null)
+  // 460: تحصيل المتبقي على فاتورة مدفوعة جزئيًا
+  const [collect, setCollect] = useState<{ sale: Sale; amount: string; method: string } | null>(null)
+  const [collectErr, setCollectErr] = useState('')
   const [askReason, setAskReason] = useState('')
   const [reasonChip, setReasonChip] = useState('')
   const [askSecret, setAskSecret] = useState('')
@@ -194,7 +198,7 @@ export default function OrdersPage() {
           <button
             key={o.k}
             className={`chip ${src === o.k ? 'chip-on' : ''}`}
-            onClick={() => { setSrc(o.k as never); resetPage() }}
+            onClick={async () => { setSrc(o.k as never); resetPage() }}
           >
             {o.l}
           </button>
@@ -255,7 +259,7 @@ export default function OrdersPage() {
           </select>
         </div>
         {(from || to || pay !== 'all') && (
-          <button className="btn-dark self-end" onClick={() => { setFrom(''); setTo(''); setPay('all'); resetPage() }}>
+          <button className="btn-dark self-end" onClick={async () => { setFrom(''); setTo(''); setPay('all'); resetPage() }}>
             <Icon name="x" size={14} /> {tx('مسح الفلتر')}
           </button>
         )}
@@ -277,7 +281,7 @@ export default function OrdersPage() {
         </button>
         <button
           className="btn-dark self-end"
-          onClick={() => {
+          onClick={async () => {
             if (!sales.length) return toast.push(tx('مفيش فواتير هنا'), 'err')
             csvDownload('orders.csv', [
               [tx('#'), tx('التاريخ'), tx('العميل'), tx('الكاشير'), tx('النوع'), tx('المصدر'), tx('المجموع'), tx('الخصم'), tx('الضريبة'), tx('الإجمالي'), tx('الحالة')],
@@ -405,8 +409,8 @@ export default function OrdersPage() {
                             className="p-1.5 rounded-lg hover:bg-mint/20 text-mint"
                             aria-label={tx('تحصيل')}
                             title={tx('تحصيل الطلب')}
-                            onClick={() => {
-                              if (!window.confirm(tx('تحصيل الطلب') + ' #' + s.number + ' ' + tx('كاش؟'))) return
+                            onClick={async () => {
+                              if (!await safeConfirm(tx('تحصيل الطلب') + ' #' + s.number + ' ' + tx('كاش؟'))) return
                               update('sales', s.id, { status: 'paid', payments: [{ method: 'cash', amount: s.total }] } as never)
                               toast.push(tx('تم تحصيل الطلب') + ' #' + s.number)
                             }}
@@ -418,18 +422,36 @@ export default function OrdersPage() {
                           className="p-1.5 rounded-lg hover:bg-white/10 text-gold-200"
                           aria-label={tx('إعادة طباعة')}
                           title={tx('إعادة طباعة')}
-                          onClick={() => {
+                          onClick={async () => {
                             setView(s)
                             setTimeout(() => window.print(), 450)
                           }}
                         >
                           <Icon name="printer" size={15} />
                         </button>
+                        {/* 460: فاتورة مدفوعة جزئيًا — لازم زرار لتحصيل المتبقي */}
+                        {(s.status === 'partial' ||
+                          (s.status === 'paid' &&
+                            (s.payments || []).reduce((a, p) => a + (Number(p.amount) || 0), 0) <
+                              Number(s.total) - 0.005)) && (
+                          <button
+                            className="p-1.5 rounded-lg hover:bg-white/10 text-emerald-300"
+                            aria-label={tx('تحصيل المتبقي')}
+                            title={tx('تحصيل المتبقي')}
+                            onClick={async () => {
+                              const paid = (s.payments || []).reduce((a, p) => a + (Number(p.amount) || 0), 0)
+                              setCollect({ sale: s, amount: String(Math.round((Number(s.total) - paid) * 100) / 100), method: 'cash' })
+                              setCollectErr('')
+                            }}
+                          >
+                            <Icon name="card" size={15} />
+                          </button>
+                        )}
                         {s.status === 'paid' && (
                           <button
                             className="p-1.5 rounded-lg hover:bg-white/10 text-coral"
                             aria-label={tx('استرجاع')} title={tx('استرجاع — باعتماد مدير')}
-                            onClick={() => {
+                            onClick={async () => {
                               setAsk({ kind: 'refund', sale: s })
                               setAskErr('')
                               // 459: الدايلوج بيفتح بالمتبقي (الإجمالي − المرتجع قبل كده)
@@ -445,7 +467,7 @@ export default function OrdersPage() {
                           <button
                             className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400"
                             aria-label={tx('إلغاء')} title={tx('إلغاء — باعتماد مدير')}
-                            onClick={() => {
+                            onClick={async () => {
                               setAsk({ kind: 'void', sale: s })
                               setAskErr('')
                               setAskReason('')
@@ -484,6 +506,74 @@ export default function OrdersPage() {
           </div>
         )}
       </Card>
+
+      {/* 460: تحصيل المتبقي على فاتورة مدفوعة جزئيًا — دفعة جديدة في payments[] */}
+      <Modal open={!!collect} onClose={() => setCollect(null)} title={tx('تحصيل المتبقي')}>
+        {collect ? (
+          <div className="space-y-3">
+            <div className="text-[12.5px] text-slate-300">
+              {tx('فاتورة')} <b>#{collect.sale.number}</b> · {tx('الإجمالي')} {money(collect.sale.total, cur)} ·{' '}
+              {tx('مدفوع')}{' '}
+              {money(
+                (collect.sale.payments || []).reduce((a, p) => a + (Number(p.amount) || 0), 0),
+                cur
+              )}{' '}
+              ·{' '}
+              <b className="text-gold-200">
+                {tx('المتبقي')}{' '}
+                {money(
+                  Math.round(
+                    (Number(collect.sale.total) -
+                      (collect.sale.payments || []).reduce((a, p) => a + (Number(p.amount) || 0), 0)) *
+                      100
+                  ) / 100,
+                  cur
+                )}
+              </b>
+            </div>
+            <Field label={tx('المبلغ المحصّل')}>
+              <input
+                className="input tabular-nums"
+                dir="ltr"
+                inputMode="decimal"
+                value={collect.amount}
+                onChange={(e) => setCollect({ ...collect, amount: e.target.value.replace(/[^0-9.-]/g, '') })}
+              />
+            </Field>
+            <Field label={tx('طريقة الدفع')}>
+              <select className="input" value={collect.method} onChange={(e) => setCollect({ ...collect, method: e.target.value })}>
+                <option value="cash">{tx('كاش')}</option>
+                <option value="card">{tx('شبكة')}</option>
+                <option value="wallet">{tx('محفظة')}</option>
+                <option value="instapay">{tx('إنستا بي')}</option>
+                <option value="bank">{tx('تحويل بنكي')}</option>
+              </select>
+            </Field>
+            {collectErr ? <div className="text-[12px] text-coral font-bold">{collectErr}</div> : null}
+            <div className="flex gap-2">
+              <button
+                className="btn-gold"
+                disabled={!(Number(collect.amount) > 0)}
+                onClick={() => {
+                  try {
+                    const got = collectRemaining(collect.sale.id, collect.method, Math.round(Number(collect.amount) * 100) / 100)
+                    toast.push(tx('تم تحصيل') + ' ' + money(got, cur))
+                    setCollect(null)
+                    setCollectErr('')
+                  } catch (e) {
+                    setCollectErr((e as Error)?.message || tx('مش قادر أسجل التحصيل'))
+                  }
+                }}
+              >
+                {tx('تحصيل')}
+              </button>
+              <button className="btn-dark" onClick={() => setCollect(null)}>
+                {tx('إلغاء')}
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
 
       <Modal open={!!ask} onClose={() => setAsk(null)} title={ask?.kind === 'void' ? tx('إلغاء فاتورة') : tx('استرجاع فاتورة')}>
         {ask && (
@@ -660,7 +750,7 @@ export default function OrdersPage() {
             </button>
             <button
               className="btn-soft"
-              onClick={() => {
+              onClick={async () => {
                 if (!view) return
                 const cust = data.customers.find((c) => c.id === view.customerId)
                 const phone = ((cust?.phone || '') + '').replace(/\D/g, '')

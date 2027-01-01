@@ -160,6 +160,37 @@ function mergeStored(stored: Partial<Tables>, base?: Tables): Tables {
     const key = String(u.email || '').toLowerCase()
     return !key || byEmail.get(key)?.id === u.id
   })
+  // 518: تواريخ ناقصة في صفوف قديمة (فواتير/ورديات/جلسات) كانت بتوقّع الشاشات
+  // لأن التنسيق بيقرا `getTime` على undefined. بنملأ الغايب من أقرب حقل تاريخ
+  // موجود (أو وقت التحميل) — من غير ما نغيّر أي رقم أو مبلغ حقيقي.
+  const nowIso = new Date().toISOString()
+  const repaired: Record<string, number> = {}
+  const bump = (k: string) => {
+    repaired[k] = (repaired[k] || 0) + 1
+  }
+  merged.sales = (merged.sales || []).map((x) => {
+    const at = String(x.at || (x as { createdAt?: string }).createdAt || '') || nowIso
+    if (!x.at) bump('sales.at')
+    const refunds = (x.refunds || []).map((r) => (r.at ? r : { ...r, at }))
+    return { ...x, at, ...(refunds.length ? { refunds } : {}) }
+  })
+  merged.shifts = (merged.shifts || []).map((x) => {
+    const openedAt = String((x as { openedAt?: string }).openedAt || (x as { at?: string }).at || (x as { createdAt?: string }).createdAt || '') || nowIso
+    if (!(x as { openedAt?: string }).openedAt) bump('shifts.openedAt')
+    return { ...x, openedAt }
+  })
+  merged.sessions = (merged.sessions || []).map((x) => {
+    const startedAt = String((x as { startedAt?: string }).startedAt || (x as { createdAt?: string }).createdAt || '') || nowIso
+    if (!(x as { startedAt?: string }).startedAt) bump('sessions.startedAt')
+    return { ...x, startedAt }
+  })
+  if (Object.keys(repaired).length) {
+    try {
+      localStorage.setItem('mkp-dates-repair', JSON.stringify({ at: nowIso, fixed: repaired }))
+    } catch {
+      /* ignore */
+    }
+  }
   // أمان: علامة «لازم يغيّر الباسورد» بتتحط في مسار التحميل (قبل الهاش) —
   // شوف markLegacyDefaultPasswords تحت.
   return merged
@@ -4218,6 +4249,9 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       // - التكلفة بتتحسب من `cost` المكوّن × الكمية، وبتتحط على السطر وعلى الفاتورة.
       const soldBranch = input.branchId || branchId || branch?.id
       const already = data.stockMoves.some((m) => m.refId === sale.id && m.type === 'sale')
+      // 519: الأصناف اللي ليها وصفة بتتخصم من مكوّناتها — ممنوع تتخصم كمان
+      // كصنف كامل، وإلا الفاتورة تكتب حركتين لنفس البيعة
+      const recipeCovered = new Set<string>()
       let cogs = 0
       if (!already) {
         for (const line of input.lines) {
@@ -4226,6 +4260,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
             line.noRecipe = true
             continue
           }
+          recipeCovered.add(line.productId)
           let lineCost = 0
           for (const rl of recipe) {
             const i = nextStockItems.findIndex((x) => x.id === rl.stockItemId)
@@ -4265,6 +4300,8 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
         if (cogs > 0) sale.cogs = Math.round(cogs * 100) / 100
       }
       for (const line of input.lines) {
+        // 519: الصنف اللي ليه وصفة خلص خصمه من مكوّناته فوق — مفيش حركة تانية
+        if (recipeCovered.has(line.productId)) continue
         const idx = nextProducts.findIndex((p) => p.id === line.productId)
         if (idx >= 0 && nextProducts[idx].trackStock) {
           const soldFrom = input.branchId || branchId || branch?.id
@@ -4276,13 +4313,17 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
               ? { ...(bs || {}), [soldFrom]: Math.max(0, (bs?.[soldFrom] ?? nextProducts[idx].stock) - line.qty) }
               : bs
           }
+          // 519: حركة الصنف من غير وصفة لازم تبقى كاملة البيانات: فرع + تكلفة،
+          // وإلا تطلع في التقارير من غير فرع وتلوّث سجل الحركات
           moves.push({
             id: uid('mv'),
             businessId: business.id,
+            branchId: soldFrom,
             productId: line.productId,
             productName: line.name,
             type: 'sale',
             qty: -line.qty,
+            cost: Math.round(line.qty * (Number(nextProducts[idx].cost) || 0) * 100) / 100,
             at: sale.at,
             staffName: user.name,
             refId: sale.id

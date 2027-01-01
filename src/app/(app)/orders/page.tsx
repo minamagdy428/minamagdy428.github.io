@@ -335,7 +335,10 @@ export default function OrdersPage() {
                 {sales.slice(page * PAGE, page * PAGE + PAGE).map((s) => (
                   <tr key={s.id} className="border-b border-white/5 row-hover">
                     <td className="td font-bold text-gold-300">{s.number}</td>
-                    <td className="td text-slate-400 whitespace-nowrap">{fmtDateTime(s.at)}</td>
+                    <td className="td text-slate-400 whitespace-nowrap">
+                      {/* 518: صف ناقص تاريخ مابيوقّعش الشاشة — بيتعرض بصراحة */}
+                      {s.at ? fmtDateTime(s.at) : <span className="text-coral">{tx('تاريخ غير مسجل')}</span>}
+                    </td>
                     <td className="td">{s.customerName || tx('نقدي')}</td>
                     <td className="td text-slate-400">{s.staffName}</td>
                     <td className="td">

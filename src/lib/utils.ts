@@ -33,8 +33,8 @@ export function num(n: number): string {
   return (Number.isFinite(n) ? n : 0).toLocaleString('en-US')
 }
 
-export function dateKey(d: Date | string = new Date()): string {
-  const date = typeof d === 'string' ? new Date(d) : d
+export function dateKey(d?: Date | string | null): string {
+  const date = asDate(d) || new Date()
   const y = date.getFullYear()
   const m = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
@@ -42,8 +42,8 @@ export function dateKey(d: Date | string = new Date()): string {
 }
 
 /** مفتاح اليوم بتوقيت النشاط — الجهاز ممكن يكون UTC، والحساب لازم يتبع توقيت المحل */
-export function dateKeyIn(d: Date | string, timeZone?: string): string {
-  const date = typeof d === 'string' ? new Date(d) : d
+export function dateKeyIn(d?: Date | string | null, timeZone?: string): string {
+  const date = asDate(d) || new Date()
   if (!timeZone) return dateKey(date)
   try {
     return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date)
@@ -52,8 +52,8 @@ export function dateKeyIn(d: Date | string, timeZone?: string): string {
   }
 }
 
-export function timeKey(d: Date | string = new Date()): string {
-  const date = typeof d === 'string' ? new Date(d) : d
+export function timeKey(d?: Date | string | null): string {
+  const date = asDate(d) || new Date()
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
 }
 
@@ -85,9 +85,21 @@ export function dateLocale(): string {
   return DATE_LOCALE
 }
 
-export function fmtDate(d: Date | string): string {
+/**
+ * 518: قراءة تاريخ من أي قيمة — الفاتورة/الجلسة/الوردية اللي جاية من صف قديم
+ * ممكن يكون حقل تاريخها ناقص. الشاشة كلها كانت بتقع على صف واحد ناقص
+ * (`undefined.getTime`)، فالتنسيق بقى يرجّع null ويتعامل معاه بدل ما يرمي.
+ */
+export function asDate(d?: Date | string | null): Date | null {
+  if (d === undefined || d === null || d === '') return null
   const date = typeof d === 'string' ? new Date(d) : d
-  if (isNaN(date.getTime())) return '—'
+  if (!(date instanceof Date) || isNaN(date.getTime())) return null
+  return date
+}
+
+export function fmtDate(d?: Date | string | null): string {
+  const date = asDate(d)
+  if (!date) return '—'
   if (DATE_LOCALE !== 'ar') {
     try {
       return new Intl.DateTimeFormat(DATE_LOCALE, { day: 'numeric', month: 'long', year: 'numeric' }).format(date)
@@ -118,8 +130,9 @@ export function dayName(d: Date | string): string {
 
 /** Short weekday for the day chips: Arabic keeps its own forms, other
  *  languages use Intl so an English agenda does not print «الأ 30». */
-export function shortDayName(d: Date | string): string {
-  const date = typeof d === 'string' ? new Date(d) : d
+export function shortDayName(d?: Date | string | null): string {
+  const date = asDate(d)
+  if (!date) return ''
   if (DATE_LOCALE !== 'ar') {
     try {
       return new Intl.DateTimeFormat(DATE_LOCALE, { weekday: 'short' }).format(date)
@@ -133,9 +146,9 @@ export function shortDayName(d: Date | string): string {
   return AR_DAYS[date.getDay()] || ''
 }
 
-export function fmtTime(d: Date | string): string {
-  const date = typeof d === 'string' ? new Date(d) : d
-  if (isNaN(date.getTime())) return '—'
+export function fmtTime(d?: Date | string | null): string {
+  const date = asDate(d)
+  if (!date) return '—'
   if (DATE_LOCALE !== 'ar') {
     try {
       return new Intl.DateTimeFormat(DATE_LOCALE, { hour: 'numeric', minute: '2-digit', hour12: true }).format(date)
@@ -149,7 +162,7 @@ export function fmtTime(d: Date | string): string {
   return `${h}:${String(date.getMinutes()).padStart(2, '0')} ${suffix}`
 }
 
-export function fmtDateTime(d: Date | string): string {
+export function fmtDateTime(d?: Date | string | null): string {
   return `${fmtDate(d)} · ${fmtTime(d)}`
 }
 
@@ -180,9 +193,11 @@ export function elapsedLabel(ms: number): string {
   return [h, m, s].map((x) => String(x).padStart(2, '0')).join(':')
 }
 
-export function daysBetween(a: Date | string, b: Date | string): number {
-  const d1 = new Date(a)
-  const d2 = new Date(b)
+export function daysBetween(a?: Date | string | null, b?: Date | string | null): number {
+  // 518: تاريخ ناقص = مش معروف، مش كراش
+  const d1 = asDate(a)
+  const d2 = asDate(b)
+  if (!d1 || !d2) return 0
   return Math.round((d2.getTime() - d1.getTime()) / 86400000)
 }
 

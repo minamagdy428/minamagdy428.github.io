@@ -3283,6 +3283,9 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       // نرفع from بعده. أرخص بكتير من إصلاح رقم بعد الطباعة.
       const known = new Set<number>()
       for (const x of dataRef.current.sales || []) known.add(Number(x.number) || 0)
+      // 498: البلوك الشغال الحالي جزء من الحساب — بلوك جديد يبدأ بعده
+      const cur = readBlock()
+      if (cur) known.add(cur.to)
       let from = Math.max(cloudMax, localMax, 1000) + 1
       let guard = 0
       while (guard < 200) {
@@ -3303,7 +3306,10 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
         const blk = { from, to, next: from }
         writeBlock(blk)
         console.info('[block] reserved', `blk-${biz}-${n}`, `${from}..${to}`)
+        // 499: الحجز عملية حقيقية ونادرة (مرة كل 100 بيعة) — مكانها سجل العمليات
+        // عشان تبان للمدير والمراجع، مش سجل تشخيص مخفي.
         diag('حجز بلوك أرقام', `blk-${biz}-${n}`, `${from}..${to}`)
+        audit('حجز بلوك أرقام', `blk-${biz}-${n}`, `${from}..${to}`)
         return blk
       }
       if (!res.conflict) break
@@ -3327,6 +3333,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       if (blk && blk.next <= blk.to) {
         const n = blk.next
         writeBlock({ ...blk, next: n + 1 })
+        // 498: الحجز **بس** لما يفضل 20 رقم أو أقل — البلوك بيتستهلك لآخره
         if (blk.to - n <= 20) void reserveBlock()
         return n
       }

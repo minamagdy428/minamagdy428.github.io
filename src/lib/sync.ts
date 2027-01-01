@@ -1473,12 +1473,12 @@ export function dedupeSaleNumbers(t: Tables): { tables: Tables; changed: number 
     maxOf.set(b, Math.max(maxOf.get(b) || 0, Number(s.number) || 0))
   }
   const used = new Map<string, Set<number>>()
-  const ordered = [...sales].sort((a, b) => {
-    const as = a.synced === false ? 1 : 0
-    const bs = b.synced === false ? 1 : 0
-    if (as !== bs) return bs - as
-    return String(a.createdAt || a.at || '').localeCompare(String(b.createdAt || b.at || ''))
-  })
+  // 498: **الأقدم يفوز** — مش «السحابة تكسب». السحابة نفسها ممكن يكون فيها تكرار،
+  // فاللي `createdAt` بتاعه أقدم بيحتفظ برقمه، والباقي بياخد max+1 بالترتيب
+  // ويتعلّم «محتاج رفع» فيتصاعد. القاعدة دي بتصلّح نفسها على أي جهاز.
+  const ordered = [...sales].sort((a, b) =>
+    String(a.createdAt || a.at || '').localeCompare(String(b.createdAt || b.at || ''))
+  )
   const fixed = new Map<string, number>()
   const rows: { id: string; from: number; to: number; saleId: string; businessId: string }[] = []
   for (const s of ordered) {
@@ -1486,7 +1486,7 @@ export function dedupeSaleNumbers(t: Tables): { tables: Tables; changed: number 
     const set = used.get(b) || new Set<number>()
     used.set(b, set)
     let n = Number(s.number) || 0
-    if (n > 0 && set.has(n) && s.synced === false) {
+    if (n > 0 && set.has(n)) {
       const next = (maxOf.get(b) || 0) + 1
       maxOf.set(b, next)
       rows.push({ id: 'renum', from: n, to: next, saleId: s.id, businessId: b })

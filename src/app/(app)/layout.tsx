@@ -647,7 +647,7 @@ const NEED_LABEL: Record<string, string> = {
                 </div>
                 <div className="hidden sm:block leading-tight">
                   <div className="text-[12px] font-bold">{user.name}</div>
-                  <div className="text-[10.5px] text-slate-500">{tx(user.isPlatformOwner ? 'مالك المنصة' : user.role === 'owner' ? 'صاحب النشاط' : user.role === 'manager' ? 'مدير' : user.role === 'cashier' ? 'كاشير' : 'موظف')}</div>
+                  <div className="text-[10.5px] text-slate-500">{tx(user.isPlatformOwner ? 'مالك المنصة' : user.role === 'owner' ? 'صاحب النشاط' : user.role === 'manager' ? 'مدير' : user.role === 'accountant' ? 'محاسب' : user.role === 'cashier' ? 'كاشير' : 'موظف')}</div>
                 </div>
               </Link>
             </div>

@@ -32,7 +32,7 @@ const rememberConverted = (id: string) => {
 
 export default function OnlinePage() {
   const { tx } = useT()
-  const { business, data, update, can, onlineToSale, cloud, forceUpload } = useApp()
+  const { business, branch, data, update, can, myBranchIds, onlineToSale, cloud, forceUpload } = useApp()
   const toast = useToast()
   const accountNumber = business?.accountNumber || ''
   // hooks must run before the early return
@@ -87,10 +87,13 @@ export default function OnlinePage() {
     typeof window !== 'undefined'
       ? `${window.location.origin}/site?b=${business.accountNumber}`
       : `/site?b=${business.accountNumber}`
-  const onlineOrders = data.sales.filter((s) => s.businessId === business.id && s.source === 'online')
+  // الأونلاين بيتبع نفس قاعدة الفرع: اللي برّه النطاق مايظهرش
+  const onlineOrders = data.sales.filter(
+    (s) => s.businessId === business.id && s.source === 'online' && (myBranchIds === 'all' || !s.branchId || myBranchIds.includes(s.branchId))
+  )
 
   // الشاشة دي مش من صلاحيات المستخدم: الناف بار بيخفيها، والحارس ده بيمنع الوصول بالرابط
-  if (!can('products')) {
+  if (!can('products', branch?.id)) {
     return <NoAccess what={'الشاشة دي محتاجة صلاحية المنتجات.'} />
   }
   return (

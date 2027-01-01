@@ -90,8 +90,8 @@ export default function StaffPage() {
   }
 
   // مين يقدر يدي إيه: صلاحيات المنشئ هي السقف، ورتبة الدور كمان
-  const ROLE_RANK: Record<string, number> = { owner: 3, manager: 2, cashier: 1, staff: 0 }
-  const ROLE_LABEL_UI: Record<string, string> = { owner: 'مالك', manager: 'مدير', cashier: 'كاشير', staff: 'موظف' }
+  const ROLE_RANK: Record<string, number> = { owner: 3, manager: 2, accountant: 2, cashier: 1, staff: 0 }
+  const ROLE_LABEL_UI: Record<string, string> = { owner: 'مالك', manager: 'مدير', accountant: 'محاسب', cashier: 'كاشير', staff: 'موظف' }
   const iAmOwner = !!user && (user.isPlatformOwner || user.role === 'owner')
   const myRank = ROLE_RANK[user?.role || 'staff'] ?? 0
   const grantable = (key: string) => iAmOwner || !!user?.permissions.includes(key as never)
@@ -611,7 +611,7 @@ export default function StaffPage() {
                     {people.map((p) => (
                       <tr key={p.u.id} className="border-b border-white/5 row-hover">
                         <td className="td font-bold">{p.u.name}</td>
-                        <td className="td text-slate-400">{tx(p.u.role === 'owner' ? 'مالك' : p.u.role === 'manager' ? 'مدير' : p.u.role === 'cashier' ? 'كاشير' : 'موظف')}</td>
+                        <td className="td text-slate-400">{tx(ROLE_LABEL_UI[p.u.role] || p.u.role)}</td>
                         <td className="td text-slate-300 text-[11.5px]">
                           {(() => {
                             const ids = p.u.branchIds || []
@@ -720,7 +720,7 @@ export default function StaffPage() {
                   </div>
                 </div>
                 <Badge tone={u.role === 'owner' ? 'gold' : u.role === 'manager' ? 'sky' : 'slate'}>
-                  {tx(u.role === 'owner' ? 'مالك' : u.role === 'manager' ? 'مدير' : u.role === 'cashier' ? 'كاشير' : 'موظف')}
+                  {tx(ROLE_LABEL_UI[u.role] || u.role)}
                 </Badge>
                 <div className="text-[11.5px] text-slate-500">{u.permissions.length} {tx('صلاحية')}</div>
                 <Badge tone="slate">
@@ -962,9 +962,9 @@ export default function StaffPage() {
                     )
                   }}
                 >
-                  {(['owner', 'manager', 'cashier', 'staff'] as Role[]).filter((r) => roleAllowed(r) && (r !== 'owner' || edit.isPlatformOwner)).map((r) => (
+                  {(['owner', 'manager', 'accountant', 'cashier', 'staff'] as Role[]).filter((r) => roleAllowed(r) && (r !== 'owner' || edit.isPlatformOwner)).map((r) => (
                     <option key={r} value={r}>
-                      {tx(r === 'owner' ? 'مالك' : r === 'manager' ? 'مدير' : r === 'cashier' ? 'كاشير' : 'موظف')}
+                      {tx(ROLE_LABEL_UI[r] || r)}
                     </option>
                   ))}
                 </select>

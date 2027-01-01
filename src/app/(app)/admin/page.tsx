@@ -1026,7 +1026,7 @@ export default function AdminPage() {
                     </td>
                     <td className="td">
                       <Badge tone={u.isPlatformOwner ? 'gold' : u.role === 'owner' ? 'mint' : u.role === 'manager' ? 'sky' : 'gold'}>
-                        {tx(u.isPlatformOwner ? 'مالك المنصة' : u.role === 'owner' ? 'صاحب البيزنس' : u.role === 'manager' ? 'مدير' : 'كاشير')}
+                        {tx(u.isPlatformOwner ? 'مالك المنصة' : u.role === 'owner' ? 'صاحب البيزنس' : u.role === 'manager' ? 'مدير' : u.role === 'accountant' ? 'محاسب' : u.role === 'cashier' ? 'كاشير' : 'موظف')}
                       </Badge>
                     </td>
                     <td className="td text-slate-300 tabular-nums">{u.isPlatformOwner ? tx('الكل') : u.permissions.length}</td>
@@ -1661,7 +1661,9 @@ export default function AdminPage() {
                 >
                   <option value="owner">{tx('صاحب البيزنس')}</option>
                   <option value="manager">{tx('مدير')}</option>
+                  <option value="accountant">{tx('محاسب')}</option>
                   <option value="cashier">{tx('كاشير')}</option>
+                  <option value="staff">{tx('موظف')}</option>
                 </select>
               </Field>
             </div>

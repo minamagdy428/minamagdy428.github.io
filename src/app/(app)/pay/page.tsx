@@ -79,7 +79,7 @@ const emptyDraft = (methodId = ''): Draft => ({
 
 export default function PayPage() {
   const { tx } = useT()
-  const { business, user, rows, insert, update, remove, can } = useApp()
+  const { business, branch, user, rows, insert, update, remove, can } = useApp()
   const toast = useToast()
   const confirm = useConfirm()
   const cur = business?.currency || 'EGP'
@@ -196,7 +196,8 @@ export default function PayPage() {
     const row: PaymentTxn = {
       id: draft.id || uid('pay'),
       businessId: business.id,
-      branchId: user?.branchIds?.[0],
+      // الفرع المختار في الهيدر (وهو مضمون إنه جوه نطاق المستخدم) — مش أول فرع في القائمة
+      branchId: branch?.id || user?.branchIds?.[0],
       at: new Date(draft.at).toISOString(),
       methodId: draft.methodId,
       methodName: m?.name || '',
@@ -288,7 +289,7 @@ export default function PayPage() {
   if (!business) return <Empty text={tx('محتاج حساب شغال عشان تسجل معاملات')} icon="card" />
 
   // الشاشة دي مش من صلاحيات المستخدم: الناف بار بيخفيها، والحارس ده بيمنع الوصول بالرابط
-  if (!can('pos')) {
+  if (!can('pos', branch?.id)) {
     return <NoAccess what={'الشاشة دي محتاجة صلاحية الكاشير.'} />
   }
   return (

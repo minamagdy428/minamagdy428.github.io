@@ -21,6 +21,7 @@ import { weightBarcodeCandidates, weightLabel } from '@/lib/barcode'
 import type { CartLine, CartMod, ModifierGroup, OrderType, PaymentMethod, Product, ProductVariant, Sale } from '@/lib/types'
 import { ORDER_TYPES, PAYMENT_METHODS } from '@/lib/types'
 import { isDemo } from '@/lib/demo-mode'
+import { NoAccess } from '@/components/NoAccess'
 
 const COLOR_TILE: Record<string, string> = {
   '#f59e0b': 'from-amber-400/25 to-amber-600/10 border-amber-400/30',
@@ -846,6 +847,8 @@ export default function POSPage() {
 
   if (!business) return null
 
+  // الصلاحية على الفرع المختار: كاشير فرع مش من حقه يفتح كاشير فرع تاني
+  if (!can('pos', branch?.id)) return <NoAccess what={'الكاشير محتاج صلاحية الكاشير على الفرع ده.'} />
   return (
     <div className="grid lg:grid-cols-[1fr_380px] gap-3 max-w-[1500px]">
       {/* catalog */}

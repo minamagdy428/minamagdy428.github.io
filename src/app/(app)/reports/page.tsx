@@ -271,7 +271,8 @@ export default function ReportsPage() {
   if (!business) return null
 
   // الشاشة دي مش من صلاحيات المستخدم: الناف بار بيخفيها، والحارس ده بيمنع الوصول بالرابط
-  if (!can('reports')) {
+  // الصلاحية على الفرع المختار: صلاحية في فرع واحد ماتفتحش تقارير فرع تاني
+  if (!can('reports', branch?.id)) {
     return <NoAccess what={'التقارير محتاجة صلاحية التقارير.'} />
   }
   return (

@@ -1,6 +1,6 @@
 export type ID = string
 
-export type Role = 'owner' | 'manager' | 'cashier' | 'staff'
+export type Role = 'owner' | 'manager' | 'accountant' | 'cashier' | 'staff'
 
 /**
  * نطاق وصول: فرع واحد (أو كل الفروع) + الدور + الصلاحيات.

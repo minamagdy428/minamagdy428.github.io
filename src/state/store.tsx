@@ -1,6 +1,6 @@
 'use client'
 import { refundStateOf } from '@/lib/refunds'
-import { sameValue, stableStr } from '@/lib/stable'
+import { NO_COMPARE_FIELD, sameValue, stableStr } from '@/lib/stable'
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   Appointment,
@@ -526,7 +526,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const SECRET = /\$2[aby]\$[^\s"']+|pbkdf2\$[^\s"']+/g
         const scrub = (v: unknown) =>
           typeof v === 'string' ? v.replace(SECRET, '[حقل حساس]').replace(/passwordHash[^,·]*/gi, 'passwordHash [حقل حساس]') : v
-        stored.auditLog = (stored.auditLog || []).map((r) => ({
+        stored.auditLog = (stored.auditLog || [])
+          .filter((r) => !(/passwordHash|pinHash/i.test(String(r.extra || '')) && /تعارض مزامنة/.test(String(r.action || ''))))
+          .map((r) => ({
           ...r,
           target: scrub(r.target) as string,
           extra: scrub(r.extra) as string
@@ -597,7 +599,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const at = new Date().toISOString()
     const out = { ...next } as unknown as Record<string, Record<string, unknown>[]>
     const before = prev as unknown as Record<string, Record<string, unknown>[]>
-    const SKIP = new Set(['__mt', 'updatedAt', 'createdAt', '__sat', '__rev'])
+    const SKIP = new Set(['__mt', 'updatedAt', 'createdAt', '__sat', '__rev', 'passwordHash', 'pinHash', 'password', 'pin'])
     for (const table of Object.keys(out)) {
       const rows = out[table]
       if (!Array.isArray(rows)) continue
@@ -1186,6 +1188,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     // 401: السيرفر تحقق من الباسورد في المحاولة دي — الدخول التالي على نفس
     // المحاولة مايعيدش التحقق محليًا (ومفيش هاش على الجهاز أصلًا)
     serverVerifiedEmail = clean
+    audit('تسجيل دخول', clean)
     return { ok: true }
   }
 
@@ -1838,6 +1841,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }
 
   const logout = () => {
+    audit('تسجيل خروج', (dataRef.current.users.find((u) => u.id === userId)?.email || '—') as string)
     // 448: revoke the cloud session on the server before dropping it locally
     signOutCloud()
     setUserId(null)
@@ -3348,6 +3352,15 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       pointsTxns: [...pointsRows, ...(data.pointsTxns || [])]
     })
 
+    // 464: البيعة لازم تبان في سجل العمليات — مين باع، بكام، بأنهي طريقة، على أي فرع
+    if (sale.status === 'paid' || sale.status === 'partial') {
+      const payLabel = (sale.payments || []).map((x) => `${x.method} ${Number(x.amount || 0).toFixed(2)}`).join(' + ')
+      audit(
+        sale.status === 'partial' ? 'بيعة مدفوعة جزئيًا' : 'بيعة',
+        '#' + sale.number,
+        `${Number(sale.total || 0).toFixed(2)} · ${payLabel || 'بدون دفع'} · ${branch?.name || '—'}`
+      )
+    }
     if (!online && sale.status === 'paid') {
       outboxAdd({ type: 'sale', refId: sale.id, at: sale.at, tries: 0 }).then(async () => {
         setPendingCount((await outboxList()).length)

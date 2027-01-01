@@ -8,7 +8,7 @@
  *
  * No SDK: plain fetch, so the static bundle stays small.
  */
-import { firstDiff, sameValue, stableStr } from '@/lib/stable'
+import { NO_COMPARE_FIELD, firstDiff, sameValue, stableStr } from '@/lib/stable'
 import type { AuditRow, Tables } from './types'
 import { ENTITY_PERM } from './entity-perms'
 
@@ -454,8 +454,12 @@ function rowsOf(data: Tables, entity: Entity, businessId: string): Record<string
 }
 
 function signature(row: Record<string, unknown>): string {
-  // 455: ترتيب المفاتيح مش فرق — jsonb بيرجّع نفس القيم بترتيب تاني
-  return stableStr(row)
+  // 455: ترتيب المفاتيح مش فرق — jsonb بيرجّع نفس القيم بترتيب تاني.
+  // 469: والحقول السرية (passwordHash/pinHash/…) مش داخلة في البصمة خالص،
+  // فصفين مختلفين فيها بس = متطابقين.
+  const clean: Record<string, unknown> = {}
+  for (const k of Object.keys(row)) if (!NO_COMPARE_FIELD.test(k)) clean[k] = row[k]
+  return stableStr(clean)
 }
 
 /**
@@ -1120,7 +1124,7 @@ function applyRows(
   // الفاتورة اللي اتعملت حصلت — لو رفضنا رفعها تبقى حبيسة الجهاز وتضيع من
   // حسابات المطعم. المنع بيبقى قبل العملية (checkout / شاشة الموديول)،
   // والحالة بتتعلّم لصاحب المنصة في /admin — مش بنرفض الرفع.
-    const localSig = idx >= 0 ? signature(list[idx]) : ''
+    const localSig = idx >= 0 ? signature(syncableRow(entity, list[idx] as Record<string, unknown>)) : ''
     const snapSig = (snap[entity] || {})[r.row_id] || ''
     const locallyChanged = localSig !== '' && localSig !== snapSig
     // 388: الحكم **بالوقت** مش ببصمة المزامنة. صف محلي أحدث من نسخة السيرفر بيكسب،
@@ -1163,9 +1167,11 @@ function applyRows(
     // 462: تتبّع حقيقي — أول حقل مختلف بين الصف المحلي وصف السحابة (اسم الحقل
     // والقيمتين). بيتكتب في سطر التعارض نفسه عشان يبان في سجل العمليات.
     const DIAG_SKIP = new Set(['__mt', 'updatedAt', 'createdAt', '__sat', '__rev', 'id'])
-    const diff = r.payload
-      ? firstDiff(list[idx] as Record<string, unknown> | undefined, r.payload as Record<string, unknown>, DIAG_SKIP)
-      : null
+    // 470: المقارنة **متماثلة**: بنقارن اللي بيتزامن فعلًا (نفس تحويل `syncableRow`)
+    // مش الصف المحلي الخام. أي حقل محلي مش بيتبعت (أو بيتبعت مختلف) كان بيطلع
+    // «فرق» كل دورة → تعارض كاذب على 11 جدول.
+    const localPayload = idx >= 0 ? syncableRow(entity, list[idx] as Record<string, unknown>) : undefined
+    const diff = r.payload ? firstDiff(localPayload, r.payload as Record<string, unknown>, DIAG_SKIP) : null
     const diffText = diff
       ? ` · أول حقل مختلف: ${diff.field} · محلي ${JSON.stringify(diff.local)} · سحابة ${JSON.stringify(diff.remote)}`
       : ''

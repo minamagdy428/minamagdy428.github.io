@@ -58,6 +58,13 @@ export function safeValue(field: string, value: unknown): unknown {
   return value
 }
 
+/**
+ * SEC6/469: الحقول دي **مش بتتقارن خالص** — لا في البصمة ولا في الـdiff.
+ * `passwordHash` محليًا `undefined` وسحابيًا هاش، فكل مقارنة كانت تلاقي «فرق»
+ * → ختم `updatedAt` + سطر تعارض كل دورة. المقارنة على البيانات بس.
+ */
+export const NO_COMPARE_FIELD = /^(passwordHash|pinHash|password|pin|passcode|token|refreshToken|apiKey|secret)$/i
+
 /** أول حقل مختلف بين صفين — للتشخيص (تتبّع التعارض) */
 export function firstDiff(
   local: Record<string, unknown> | undefined,
@@ -68,7 +75,7 @@ export function firstDiff(
   const b = remote || {}
   const keys = Array.from(new Set([...Object.keys(a), ...Object.keys(b)])).sort()
   for (const k of keys) {
-    if (skip.has(k)) continue
+    if (skip.has(k) || NO_COMPARE_FIELD.test(k)) continue
     if (!sameValue(a[k], b[k])) return { field: k, local: safeValue(k, a[k]), remote: safeValue(k, b[k]) }
   }
   return null

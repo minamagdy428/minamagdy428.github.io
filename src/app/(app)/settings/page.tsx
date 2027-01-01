@@ -1747,7 +1747,8 @@ export default function SettingsPage() {
                             {tx('مربوط')} · {tx('آخر مزامنة')} {new Date(lastRes.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
                           </span>
                         )
-                      return <span className="text-gold-200 font-bold">{tx('متصل بالسحابة — لسه مفيش دورة مزامنة كاملة')}</span>
+                      // 534: قبل أول دورة مفيش ادعاء اتصال — «جارٍ الفحص…» بس
+                      return <span className="text-slate-400 font-bold">{tx('جارٍ الفحص…')}</span>
                     })()}
                   </div>
                   {cloud.error && <div className="text-[11.5px] text-coral">{cloud.error}</div>}
@@ -1961,7 +1962,8 @@ export default function SettingsPage() {
                 {(lastRes.foreign?.length ?? 0) > 0 ? ` · ${tx('صفوف نشاط تاني')} ${lastRes.foreign!.length}` : ''}
                 {(lastRes.outOfScope ?? 0) > 0 ? ` · ${tx('صفوف مش من فرعك اتخطت')} ${lastRes.outOfScope}` : ''}
                 {(lastRes.blocked ?? 0) > 0 ? ` · ${tx('صفوف مستنية مش بتترفع')} ${lastRes.blocked}` : ''}
-                {typeof pendingCount === 'number' ? ` · ${tx('قيمة البانر الآن')}: ${pendingCount}${pendingCount > 0 ? ` (${tx('طابور محلي')})` : ''}` : ''}
+                {/* 534: نص تشخيصي داخلي («قيمة البانر الآن: 0») كان بيظهر للمستخدم — اتشال */}
+                {typeof pendingCount === 'number' && pendingCount > 0 ? ` · ${tx('طابور محلي')}: ${pendingCount}` : ''}
               </p>
             ) : null}
             <p className="text-[11px] text-slate-500">

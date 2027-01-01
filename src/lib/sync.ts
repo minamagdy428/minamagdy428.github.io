@@ -38,6 +38,12 @@ export type SyncState = { lastPull: string; lastPush: string; cloudKey: string; 
 export type SyncStatus = 'off' | 'signed-out' | 'idle' | 'syncing' | 'ok' | 'pending' | 'error'
 
 /** Entities mirrored to the cloud (every table whose rows carry businessId, plus businesses). */
+/**
+ * 534: `auditLog` اتشال من كيانات المزامنة. سجل التدقيق **مش بيتسحب** أصلًا
+ * (كل مسارات السحب بتستثنيه)، فرفعه كان بلا مستهلك — وكان بيمثل 9,898 صف من
+ * 10,037 في كل دورة، وده اللي كان بيعمل timeout ويحوّل المزامنة لحلقة فاشلة.
+ * السجل يفضل على الجهاز (وبيتصدّر CSV/نسخة كاملة من تاب البيانات).
+ */
 export const ENTITIES = [
   'businesses',
   'branches',
@@ -52,7 +58,6 @@ export const ENTITIES = [
   'sales',
   'paymentAccounts',
   'paymentTxns',
-  'auditLog',
   'shifts',
   'reports',
   'stockMoves',
@@ -912,6 +917,61 @@ export async function pushChanges(
   out.length = 0
   out.push(...unique.values())
 
+  /**
+   * 535: **الـon_conflict بيتظبط لوحده.** السيرفر بيرجّع 23505 على
+   * `sync_rows_pkey`، يعني الأعمدة اللي في `on_conflict` مش مطابقة للقيد الحقيقي.
+   * بدل ما نفترض، بنجرّب المرشحين بالترتيب وأول واحد بينجح بيتحفظ على الجهاز —
+   * واللي اشتغل بيظهر في `mkp-last-sync-request` وفي التشخيص.
+   */
+  const CONFLICT_CANDIDATES = ['cloud_key,entity,row_id', 'id', 'cloud_key,entity,row_id,id']
+  const CONF_KEY = 'mkp-sync-onconflict'
+  const readConf = (): string => {
+    try {
+      return localStorage.getItem(CONF_KEY) || CONFLICT_CANDIDATES[0]
+    } catch {
+      return CONFLICT_CANDIDATES[0]
+    }
+  }
+  const postChunk = async (rowsToSend: SyncRow[]): Promise<{ row_id: string; rev?: number }[]> => {
+    const first = readConf()
+    const order = [first, ...CONFLICT_CANDIDATES.filter((c) => c !== first)]
+    let lastErr: unknown = null
+    for (const oc of order) {
+      try {
+        const res = await rest<{ row_id: string; rev?: number }[]>(`sync_rows?on_conflict=${oc}`, {
+          method: 'POST',
+          headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
+          body: JSON.stringify(rowsToSend)
+        })
+        if (oc !== first) {
+          try {
+            localStorage.setItem(CONF_KEY, oc)
+          } catch {
+            /* ignore */
+          }
+          console.info('sync: on_conflict resolved to', oc)
+        }
+        try {
+          localStorage.setItem('mkp-sync-onconflict-used', JSON.stringify({ at: new Date().toISOString(), onConflict: oc }))
+        } catch {
+          /* ignore */
+        }
+        return Array.isArray(res) ? res : []
+      } catch (e) {
+        const err = e as Error & { status?: number; code?: string }
+        lastErr = err
+        const retriable =
+          err.status === 409 ||
+          err.status === 400 ||
+          err.code === '42P10' ||
+          err.code === '23505' ||
+          /duplicate key|no unique|does not exist|ON CONFLICT/i.test(String(err.message || ''))
+        if (!retriable) throw err
+      }
+    }
+    throw lastErr
+  }
+
   const byEntity = new Map<string, SyncRow[]>()
   for (const row of out) {
     const list = byEntity.get(row.entity) || []
@@ -968,14 +1028,7 @@ export async function pushChanges(
         } catch {
           /* ignore */
         }
-        const written = await rest<{ row_id: string; rev?: number }[]>(
-          'sync_rows?on_conflict=cloud_key,entity,row_id',
-          {
-            method: 'POST',
-            headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
-            body: JSON.stringify(chunk)
-          }
-        )
+        const written = await postChunk(chunk)
         const rows2 = (Array.isArray(written) ? written : []) as unknown as { row_id: string; rev?: number; payload?: Record<string, unknown> }[]
         // 394: «متزامن» مايظهرش غير لما الحقول اللي بعتناها تكون **موجودة فعلًا**
         // في الصف اللي على السيرفر — مش بس نجاح الطلب.
@@ -1092,11 +1145,11 @@ export async function pushChanges(
               })
             })
             if (!Array.isArray(patched) || patched.length === 0) {
-              await rest('sync_rows', {
-                method: 'POST',
-                headers: { Prefer: 'return=minimal' },
-                body: JSON.stringify([one])
-              })
+              // 536: **ممنوع POST عادي بدون on_conflict.** ده كان بيعمل INSERT
+              // على صف موجود → 23505 على sync_rows_pkey (الـPK فعلًا هو
+              // (cloud_key,entity,row_id)) → 409. الـPATCH بيرجع [] لما الـselect
+              // محجوب، فالكود كان يفترض «مش موجود» ويضيفه من جديد.
+              await postChunk([one])
             }
             okRows.push(one.row_id)
           } catch (rowErr) {
@@ -2232,8 +2285,22 @@ export type LastSyncError = {
 export function saveLastSyncError(e: LastSyncError) {
   try {
     localStorage.setItem(LAST_ERROR_KEY, JSON.stringify(e))
+    // 536: تاريخ مختصر — الطلب الفاشل نفسه بيتحفظ حتى لو نجح اللي بعده
+    const raw = localStorage.getItem('mkp-sync-errors')
+    const list = raw ? (JSON.parse(raw) as LastSyncError[]) : []
+    list.unshift(e)
+    localStorage.setItem('mkp-sync-errors', JSON.stringify(list.slice(0, 10)))
   } catch {
     /* ignore */
+  }
+}
+
+export function lastSyncErrors(): LastSyncError[] {
+  try {
+    const raw = localStorage.getItem('mkp-sync-errors')
+    return raw ? (JSON.parse(raw) as LastSyncError[]) : []
+  } catch {
+    return []
   }
 }
 

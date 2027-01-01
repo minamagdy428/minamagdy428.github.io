@@ -757,7 +757,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       maxOf.set(b, Math.max(maxOf.get(b) || 0, Number(s.number) || 0))
     }
     const used = new Map<string, Set<number>>()
-    const ordered = [...sales].sort((a, b) => String(a.createdAt || a.at || '').localeCompare(String(b.createdAt || b.at || '')))
+    // 484: الفاتورة اللي اترفعت رقمها **ثابت للأبد**. إعادة الترقيم للسطور
+    // المحلية اللي لسه مرفوعتش بس، ولو الاتنين مرفوعين بنسيبها ونسجل التعارض.
+    const ordered = [...sales].sort((a, b) => {
+      const as = a.synced === false ? 1 : 0
+      const bs = b.synced === false ? 1 : 0
+      if (as !== bs) return bs - as // غير المرفوعة الأول = اللي يتغير
+      return String(a.createdAt || a.at || '').localeCompare(String(b.createdAt || b.at || ''))
+    })
     const renumbered: { id: string; from: number; to: number }[] = []
     const fixed = new Map<string, number>()
     for (const s of ordered) {
@@ -765,7 +772,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const set = used.get(b) || new Set<number>()
       used.set(b, set)
       let n = Number(s.number) || 0
-      if (n > 0 && set.has(n)) {
+      if (n > 0 && set.has(n) && s.synced === false) {
         const next = (maxOf.get(b) || 0) + 1
         maxOf.set(b, next)
         renumbered.push({ id: s.id, from: n, to: next })

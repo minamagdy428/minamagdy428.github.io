@@ -1422,8 +1422,9 @@ export async function syncNow(
     }
   }
   const tables = after?.tables || q.tables
-  // المؤشر: آخر صف شافه السحب، ولو مفيش جديد خلاص يبقى الوقت الحالي (الجهاز متزامن)
-  const cursor = after?.cursor || q.cursor || new Date().toISOString()
+  // 484: المؤشر **آخر صف شافه السحب فعلًا** — ممنوع «الوقت الحالي». ساعة الجهاز
+  // لو مقدمة على السيرفر، أي صف اتكتب قبله بدقايق بيتخطى للأبد (بيانات مش بتنزل).
+  const cursor = after?.cursor || q.cursor || ''
   return {
     ...p,
     applied: q.applied + (after?.applied || 0),

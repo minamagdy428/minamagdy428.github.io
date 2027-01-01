@@ -423,11 +423,32 @@ const NEED_LABEL: Record<string, string> = {
           </nav>
 
           <div className="p-3 border-t border-white/5 space-y-2">
-            <div className={`flex items-center gap-2 text-[11.5px] px-2 ${online ? 'text-mint' : 'text-gold-300'}`}>
-              <span className={`w-2 h-2 rounded-full ${online ? 'bg-mint' : 'bg-gold-400'} `} />
-              {online ? t('common.online') : t('common.offline')}
-              {pendingCount > 0 && <span className="badge bg-gold-400/15 text-gold-200">{pendingCount} {t('common.pending')}</span>}
-            </div>
+            {(() => {
+              // 484 (P0): «متصل» كانت معناها `navigator.onLine` بس — جهاز من غير
+              // جلسة سحابة كان بيقول متصل وهو مش بيرفع ولا صف. الحالة بقت من
+              // **جلسة السحابة + آخر مزامنة ناجحة + الصفوف المعلّقة**.
+              const signedIn = !!cloud?.email
+              const lastOk = cloud?.lastSync ? new Date(cloud.lastSync).getTime() : 0
+              const stale = lastOk ? Date.now() - lastOk > 5 * 60 * 1000 : true
+              const state = !online ? 'offline' : !signedIn ? 'nosession' : pendingCount > 0 || stale ? 'waiting' : 'ok'
+              const label =
+                state === 'ok'
+                  ? t('common.online')
+                  : state === 'offline'
+                    ? t('common.offline')
+                    : state === 'nosession'
+                      ? tx('مفيش مزامنة — البيعة بتتسجل على الجهاز بس')
+                      : tx('بيتزامن — فيه صفوف لسه مرفوعتش')
+              const tone = state === 'ok' ? 'text-mint' : 'text-amber-300'
+              const dot = state === 'ok' ? 'bg-mint' : 'bg-amber-400'
+              return (
+                <div className={`flex items-center gap-2 text-[11.5px] px-2 ${tone}`} title={label}>
+                  <span className={`w-2 h-2 rounded-full ${dot}`} />
+                  <span className="leading-tight">{label}</span>
+                  {pendingCount > 0 && <span className="badge bg-amber-400/15 text-amber-200">{pendingCount} {t('common.pending')}</span>}
+                </div>
+              )
+            })()}
             <button
               onClick={logout}
               className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-[12.5px] text-slate-400 hover:bg-white/5"

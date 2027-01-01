@@ -347,7 +347,24 @@ async function netGate(): Promise<void> {
     netActive += 1
     return
   }
-  await new Promise<void>((resolve) => netQueue.push(resolve))
+  // 550: الطابور مالوش يعلّق لوحده — لو نداء قبله اتعلق، بنكمل بعد 20 ثانية
+  // بدل ما كل الطلبات تستنى للأبد (وده كان بيحوّل تعليق واحد لتعليق دورة كاملة)
+  await new Promise<void>((resolve) => {
+    let done = false
+    const t = setTimeout(() => {
+      if (!done) {
+        done = true
+        netActive = Math.max(0, netActive - 1)
+        resolve()
+      }
+    }, 20_000)
+    netQueue.push(() => {
+      if (done) return
+      done = true
+      clearTimeout(t)
+      resolve()
+    })
+  })
   netActive += 1
 }
 function netRelease() {

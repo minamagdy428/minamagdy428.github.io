@@ -482,7 +482,20 @@ const NEED_LABEL: Record<string, string> = {
               )
             })()}
             <button
-              onClick={logout}
+              onClick={async () => {
+                // 507: الخروج من القائمة الجانبية كان بيعدّي من غير أي سؤال
+                if (isDemo()) {
+                  const go = await safeConfirm(tx('انت في وضع العرض — الخروج هيرجّعك لحسابك الحقيقي (لو فيه). تحب تخرج؟'), {
+                    ok: tx('اخرج من الديمو')
+                  })
+                  if (go) {
+                    await exitDemo()
+                    window.location.href = '/login?reason=signed-out'
+                  }
+                  return
+                }
+                logout()
+              }}
               className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-[12.5px] text-slate-400 hover:bg-white/5"
             >
               <Icon name="logout" size={16} /> {t('common.logout')}

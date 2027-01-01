@@ -230,9 +230,15 @@ export default function SettingsPage() {
         </p>
         {/* 388: حالة الحفظ بصدق — «محفوظ» لوحده مش كفاية لو الرفع لسه ما حصلش */}
         {/* 400: جهاز مش مربوط بالسحابة لازم يقولها — بدل ما يبان محفوظ ومتزامن */}
-        {!cloud.configured || !cloud.email ? (
+        {(!cloud.configured || !cloud.email) && !(cloud.lastSync && cloud.status !== 'error') ? (
           <p className="text-[11.5px] mt-0.5 text-gold-300">
             {tx('الجهاز ده مش مربوط بالسحابة — التعديلات محفوظة هنا بس ومش بتوصل لجهاز تاني')}
+          </p>
+        ) : null}
+        {/* 508: مزامنة نجحت فعلًا = «متزامن» حتى لو الإيميل مش ظاهر في الحالة */}
+        {(!cloud.configured || !cloud.email) && cloud.lastSync && cloud.status !== 'error' ? (
+          <p className="text-[11.5px] mt-0.5 text-mint">
+            {tx('متزامن مع السحابة')} — {tx('آخر رفع/سحب ناجح')} {new Date(cloud.lastSync).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
           </p>
         ) : null}
         {cloud.configured && cloud.email ? (
@@ -1341,7 +1347,7 @@ export default function SettingsPage() {
 
       {tab === 'eta' && <EtaPanel />}
 
-      {tab === 'data' && !isDemo() && (
+      {tab === 'data' && (
         <Card className="card-pad space-y-3">
           <SectionTitle
             title={tx('المزامنة السحابية')}

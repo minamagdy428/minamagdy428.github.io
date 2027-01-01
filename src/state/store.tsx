@@ -464,6 +464,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }>({ configured: false, email: null, status: 'off', lastSync: '', error: '', synced: 0, joinCode: '' })
   const loaded = useRef(false)
 
+  /**
+   * 502: عدّاد «في الانتظار» بيتحسب من مصدر واحد (تعديلات محلية + طابور الرفع)
+   * وبيتحدّث كل 10 ثواني — قبل كده كان بيتظبط في مسارات مختلفة، وأي مسار ناقص
+   * كان بيسيب البانر ظاهر بقيمة قديمة.
+   */
+  useEffect(() => {
+    if (!ready) return
+    let alive = true
+    const tick = async () => {
+      if (!alive) return
+      const ops = await outboxList().catch(() => [])
+      const n = pendingEditCount() + ops.length
+      setPendingCount((prev) => (prev === n ? prev : n))
+    }
+    void tick()
+    const id = setInterval(tick, 10_000)
+    return () => {
+      alive = false
+      clearInterval(id)
+    }
+  }, [ready])
+
   // ---- load ----
   useEffect(() => {
     let alive = true

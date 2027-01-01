@@ -231,6 +231,46 @@ export async function kvClaimNumber(key: string, floor: number): Promise<number>
   }
 }
 
+/**
+ * 504: تحرير رقم اتخصّص لبيعة **فشلت** — العدّاد بيرجع لـ`n-1` بس لو لسه
+ * واقف على `n`. من غير كده كل محاولة فاشلة بتحرق رقم فاتورة، وفجوة في ترقيم
+ * الفواتير مشكلة ضريبية (ETA/ZATCA) مش تفصيلة.
+ */
+export async function kvReleaseNumber(key: string, n: number): Promise<number> {
+  const target = Math.floor(Number(n) || 0)
+  if (target <= 0) return 0
+  if (!idbAvailable()) {
+    try {
+      const cur = Number(localStorage.getItem(LS + key)) || 0
+      if (cur === target) lsSet(LS + key, String(target - 1))
+      return cur === target ? target - 1 : cur
+    } catch {
+      return 0
+    }
+  }
+  try {
+    const db = await openDB()
+    return await new Promise<number>((resolve) => {
+      try {
+        const tx = db.transaction('kv', 'readwrite')
+        const store = tx.objectStore('kv')
+        const get = store.get(key)
+        get.onsuccess = () => {
+          const cur = Number((get.result as { v?: number } | undefined)?.v) || 0
+          if (cur === target) store.put({ k: key, v: target - 1 })
+          tx.oncomplete = () => resolve(cur === target ? target - 1 : cur)
+          tx.onerror = () => resolve(0)
+        }
+        get.onerror = () => resolve(0)
+      } catch {
+        resolve(0)
+      }
+    })
+  } catch {
+    return 0
+  }
+}
+
 /** 509: تثبيت العدّاد على قيمة **بالظبط** (مش +1) — بعد ما الرقم يتخصّص،
  *  العدّاد لازم يساوي الرقم المستخدم نفسه. `kvClaimNumber` بيزوّد واحد فوق
  *  القيمة المطلوبة، فاستخدامه هنا كان بيحرق رقم مع كل بيعة (3524 · 3526 · 3528). */

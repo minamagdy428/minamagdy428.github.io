@@ -35,7 +35,7 @@ import { checkPassword } from '@/lib/password'
 import { buildReceipt, etaConfigured, etaDrain, etaEnqueue, etaNextNumber, etaPrevUuid } from '@/lib/eta'
 import { hashPassword, isHashed, needsHashing, verifyPassword } from '@/lib/passwords'
 import { DEMO_DATA_KEY, exitDemo, isDemo } from '@/lib/demo-mode'
-import { idbFallback, kvClaimNumber, kvClaimSaleNumber, kvGet, kvMergeSet, kvSet, kvSetNumberFloor, outboxAdd, outboxDelete, outboxList } from '@/lib/db'
+import { idbFallback, kvClaimNumber, kvClaimSaleNumber, kvGet, kvMergeSet, kvReleaseNumber, kvSet, kvSetNumberFloor, outboxAdd, outboxDelete, outboxList } from '@/lib/db'
 import { addDays, dateKey, hhmmToMinutes, minutesToHHMM, setDateLocale, sum, timeKey, uid } from '@/lib/utils'
 import { defaultWeekHours, isSlotFree, servicesDuration, servicesPrice } from '@/lib/booking'
 import { cartTotals, taxModeOf } from '@/lib/cart'
@@ -1235,6 +1235,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       syncRetry.current = 0
       saveLastSync({
         at: new Date().toISOString(),
+        byEntity: res.byEntity,
         kind: 'push',
         ok: !(res.quarantined?.length),
         outOfScope: res.outOfScope || 0,
@@ -1293,7 +1294,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const n = res.pushed + res.applied
       // 494: الحالة بعد الدورة بتتحسب من الطابور الحقيقي — مش «صفر» على طول.
       // الصفوف اللي فضلت معلّقة بتتسمى بالكيان، وسبب الرفض بيتقال.
-      const stillPending = pendingEditCount()
+      const outboxLeft = (await outboxList().catch(() => [])).length
+      const stillPending = pendingEditCount() + outboxLeft
       const dirty = pendingEditsSummary()
       const refused = res.refused || []
       const stuckText = dirty.map((d) => `${d.entity}: ${d.count}`).join(' · ')
@@ -1386,6 +1388,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const r = await runSync(true)
       if (r.ok) {
         for (const op of ops) if (op.id != null) await outboxDelete(op.id)
+        // 502: العدّاد اللي البانر بيتحسب منه لازم يتصفّر — قبل كده كان
+        // الطابور يتفضّى والرقم يفضل واقف، فالبانر «بيتزامن» مايتشالش أبدًا.
+        const left = await outboxList()
+        setPendingCount(left.length)
         return ops.length
       }
       return 0
@@ -3679,8 +3685,15 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     const blk = readBlock()
     // 509: كل ترجيع بيتسجل — الرقم اللي رجع والسبب، عشان الحرق يبان في ثانية
     diag('رقم الفاتورة', 'release', `released=${n} ${blk ? '' : '(بدون بلوك)'}`.trim())
-    if (!blk) return
-    if (blk.next === n + 1) writeBlock({ ...blk, next: n })
+    if (blk) {
+      if (blk.next === n + 1) writeBlock({ ...blk, next: n })
+      return
+    }
+    // 504: البلوكات مقفولة، فالرقم جاي من العدّاد المحلي — لازم يترجع منه
+    const counterKey = `mkp.salenum.${business?.id || 'biz'}`
+    void kvReleaseNumber(counterKey, n)
+      .then((left) => diag('رقم الفاتورة', 'release-local', `released=${n} counter=${left}`))
+      .catch(() => 0)
   }
 
   /** 503: حجز بلوك في الخلفية + تسجيل سبب الفشل في التشخيص (مش تخمين) */

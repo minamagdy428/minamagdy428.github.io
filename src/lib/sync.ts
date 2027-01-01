@@ -672,6 +672,8 @@ export type PushResult = {
   blocked?: { entity: string; id: string; reason: 'scope' | 'perm' }[]
   /** 494: كيانات فشل رفعها في الدورة دي (اسم الكيان) — السبب بيتقال للمستخدم */
   refused?: string[]
+  /** 506: كام صف اتبعت لكل كيان في الدورة دي — بيبان في آخر مزامنة */
+  byEntity?: Record<string, number>
 }
 
 /**
@@ -1002,7 +1004,9 @@ export async function pushChanges(
     e.refused = refused
     throw e
   }
-  return { pushed: out.length - deleted, deleted, quarantined, foreign, blocked, refused }
+  const sentByEntity: Record<string, number> = {}
+  for (const row of out) sentByEntity[row.entity] = (sentByEntity[row.entity] || 0) + 1
+  return { pushed: out.length - deleted, deleted, quarantined, foreign, blocked, refused, byEntity: sentByEntity }
 }
 
 export type PullResult = {
@@ -2011,6 +2015,8 @@ export type LastSyncResult = {
   outOfScope?: number
   /** 494: صفوف اتخطت في الرفع (فرع برّه النطاق أو كيان مش من الصلاحية) */
   blocked?: number
+  /** 506: توزيع الصفوف المرفوعة على الكيانات في الدورة دي */
+  byEntity?: Record<string, number>
   pushed?: number
   error?: string
 }

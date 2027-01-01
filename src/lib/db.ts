@@ -182,6 +182,51 @@ export async function kvMergeSet<T extends object>(
   }
 }
 
+/** 448: تخصيص رقم ذرّي (معاملة IndexedDB واحدة) — تبويبين بيفتحوا نفس اللحظة
+ *  كانوا بياخدوا نفس رقم الفاتورة، فالورق يطبع رقم مكرر والداتا تتصحح بعدين.
+ *  المعاملة بتتقفل على مستوى التخزين، فالتاني بياخد الرقم اللي بعده. */
+export async function kvClaimNumber(key: string, floor: number): Promise<number> {
+  const base = Math.max(0, Math.floor(Number(floor) || 0))
+  if (!idbAvailable()) {
+    let cur = 0
+    try {
+      cur = Number(localStorage.getItem(LS + key)) || 0
+    } catch {
+      cur = 0
+    }
+    const n = Math.max(cur, base) + 1
+    try {
+      lsSet(LS + key, String(n))
+    } catch {
+      /* ignore */
+    }
+    return n
+  }
+  try {
+    const db = await openDB()
+    return await new Promise<number>((resolve) => {
+      const t = db.transaction(KV, 'readwrite')
+      const store = t.objectStore(KV)
+      const g = store.get(key)
+      let claimed = base + 1
+      g.onsuccess = () => {
+        const cur = Number(g.result) || 0
+        claimed = Math.max(cur, base) + 1
+        store.put(claimed, key)
+      }
+      g.onerror = () => {
+        claimed = base + 1
+        store.put(claimed, key)
+      }
+      t.oncomplete = () => resolve(claimed)
+      t.onerror = () => resolve(claimed)
+      t.onabort = () => resolve(claimed)
+    })
+  } catch {
+    return base + 1
+  }
+}
+
 export async function kvDel(key: string): Promise<void> {
   if (!idbAvailable()) {
     lsDel(LS + key)

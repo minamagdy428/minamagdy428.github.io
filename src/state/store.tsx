@@ -29,7 +29,7 @@ import { checkPassword } from '@/lib/password'
 import { buildReceipt, etaConfigured, etaDrain, etaEnqueue, etaNextNumber, etaPrevUuid } from '@/lib/eta'
 import { hashPassword, isHashed, needsHashing, verifyPassword } from '@/lib/passwords'
 import { DEMO_DATA_KEY, exitDemo, isDemo } from '@/lib/demo-mode'
-import { kvGet, kvMergeSet, kvSet, outboxAdd, outboxDelete, outboxList } from '@/lib/db'
+import { kvClaimNumber, kvGet, kvMergeSet, kvSet, outboxAdd, outboxDelete, outboxList } from '@/lib/db'
 import { addDays, dateKey, hhmmToMinutes, minutesToHHMM, setDateLocale, sum, timeKey, uid } from '@/lib/utils'
 import { defaultWeekHours, isSlotFree, servicesDuration, servicesPrice } from '@/lib/booking'
 import { cartTotals, taxModeOf } from '@/lib/cart'
@@ -163,6 +163,8 @@ export interface CheckoutInput {
   branchId?: string
   /** T8: فاتورة معلّقة بترجع للدفع — نفس الصف ونفس الرقم، مش فاتورة جديدة */
   resumeId?: string
+  /** 448: رقم اتخصّص ذرّيًا قبل البيع — الطباعة لازم تطابق اللي اتحفظ */
+  numberOverride?: number
 }
 
 interface Ctx {
@@ -252,6 +254,8 @@ interface Ctx {
   resumeHeld: (saleId: string) => void
   deleteHeld: (saleId: string) => void
   nextSaleNumber: (branchId?: string) => number
+  /** 448: احجز رقم الفاتورة قبل الحفظ — التبويبات بتتشارك العدّاد في معاملة واحدة */
+  claimSaleNumber: (branchId?: string) => Promise<number>
   openShift: (openingCash: number, note?: string) => void
   closeShift: (closingCash: number, note?: string) => void
   currentShift: () => Tables['shifts'][number] | null
@@ -2821,6 +2825,15 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
    */
   // 442: العدّاد **لكل فرع** — كل فرع ليه سلسلته من `invoiceStart` بتاعه
   const saleCounterKey = (branchId?: string) => `mkp.lastSale.v2.${business?.id || 'none'}.${branchId || branch?.id || 'main'}`
+  const claimSaleNumber = async (branchId?: string): Promise<number> => {
+    const b = branchId || branch?.id
+    const rows = dataRef.current.sales.filter((x) => !b || !x.branchId || x.branchId === b)
+    const maxUsed = rows.reduce((m, x) => Math.max(m, Number(x.number) || 0), 0)
+    const start = nextSaleNumber(b) - 1
+    const floor = Math.max(start, maxUsed)
+    return kvClaimNumber(`mkp.salenum.${business?.id || 'biz'}.${b || 'all'}`, floor)
+  }
+
   const nextSaleNumber = (branchId?: string) => {
     const live = dataRef.current
     const bid = branchId || branch?.id
@@ -2974,7 +2987,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       id: held?.id || uid('sale'),
       businessId: business.id,
       branchId: input.branchId || branch?.id,
-      number: held?.number ?? mintSaleNumber(),
+      number: held?.number ?? input.numberOverride ?? mintSaleNumber(),
       at: new Date().toISOString(),
       lines: input.lines,
       subtotal,
@@ -4040,6 +4053,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     resumeHeld,
     deleteHeld,
     nextSaleNumber,
+    claimSaleNumber,
     openShift,
     closeShift,
     currentShift,

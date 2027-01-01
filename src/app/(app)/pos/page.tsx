@@ -34,7 +34,7 @@ const COLOR_TILE: Record<string, string> = {
 
 export default function POSPage() {
   const { tx } = useT()
-  const { business, branch, data, user, can, checkout, online, pendingCount, resumeHeld, rows, currentShift, openShift, closeShift, insert } = useApp()
+  const { business, branch, data, user, can, checkout, claimSaleNumber, online, pendingCount, resumeHeld, rows, currentShift, openShift, closeShift, insert } = useApp()
   const toast = useToast()
   const cur = business?.currency || 'EGP'
 
@@ -566,8 +566,17 @@ export default function POSPage() {
       }
     }
     let sale: Sale
+    // 448: الرقم بيتخصّص ذرّيًا قبل الحفظ — تبويبين بيفتحوا نفس اللحظة كانوا
+    // بيطبعوا نفس الرقم على إيصالين، والداتا بعدين تتصحح والورق يفضل غلط
+    let numberOverride: number | undefined
+    try {
+      numberOverride = await claimSaleNumber()
+    } catch {
+      numberOverride = undefined
+    }
     try {
       sale = checkout({
+        numberOverride,
         lines,
         orderType,
         tableId: tableId || undefined,

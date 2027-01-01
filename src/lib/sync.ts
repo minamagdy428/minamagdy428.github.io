@@ -1059,6 +1059,9 @@ export function openConflicts(data: Tables): OpenConflict[] {
   return out
 }
 
+/** 461: الصف المعلّق مش «تعارض» — ولو اتسجل كل دورة بيبقى حلقة بتغذّي نفسها */
+const conflictSeen = new Set<string>()
+
 function logConflict(
   tables: Tables,
   entity: string,
@@ -1068,6 +1071,10 @@ function logConflict(
 ) {
   // 393: سطر السجل نفسه مش صف بيانات — تعارضه مايتسجلش (كان بيولّد تعارضات على السجل)
   if (entity === 'auditLog') return
+  // 461: سطر واحد لكل (كيان/صف/نوع) في الجلسة — التعارض بيتسجل مرة، مش كل دورة
+  const key = `${entity}|${rowId}|${winner}`
+  if (conflictSeen.has(key)) return
+  conflictSeen.add(key)
   const log = (tables as unknown as { auditLog?: AuditRow[] }).auditLog
   if (!Array.isArray(log)) return
   const bizId = (tables.businesses && tables.businesses[0]?.id) || ''
@@ -1141,7 +1148,7 @@ function applyRows(
       const inc = r.payload as Record<string, unknown>
       let touched = false
       for (const k of SRV) {
-        if (inc[k] !== undefined && JSON.stringify(local[k]) !== JSON.stringify(inc[k])) {
+        if (inc[k] !== undefined && !sameValue(local[k], inc[k])) {
           local[k] = inc[k]
           touched = true
         }
@@ -1154,8 +1161,11 @@ function applyRows(
       if (!serverNewer || pendingLocal) logConflict(next, entity, r.row_id, 'local')
     }
     if (pendingLocal) {
-      // تعديل على الجهاز لسه ما اترفعش: بنحتفظ بيه (والدمج حقل بحقل بيعرف حقوقه)
-      logConflict(next, entity, r.row_id, 'local')
+      // 461: تعديل محلي لسه ما اترفعش = «مستني رفع» مش «تعارض». بيتسجل تعارض بس
+      // لو القيم فعلًا مختلفة (وبصمة واحدة لكل صف في الجلسة).
+      if (localSig && r.payload && localSig !== signature(r.payload as Record<string, unknown>)) {
+        logConflict(next, entity, r.row_id, 'local')
+      }
     } else if (!serverNewer) {
       continue
     }

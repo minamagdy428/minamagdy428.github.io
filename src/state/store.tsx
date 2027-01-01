@@ -593,6 +593,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const id = String((row as { id?: string })?.id || '')
         if (!id) return row
         const prevRow = byId.get(id)
+        // 461: صف راجع من السحابة (معاه `updatedAt`/`__sat`) ومش موجود محليًا =
+        // صف متزامن، مش تعديل محلي. كان بيتختم `updatedAt` + يتعلّم «مستني رفع»
+        // مع كل دخول، فكل دورة مزامنة تبعتها بتسجل تعارض جديد (345 تعارض).
+        if (!prevRow && ((row as { updatedAt?: string }).updatedAt || (row as { __sat?: string }).__sat)) return row
         const mt: Record<string, string> = { ...((row as { __mt?: Record<string, string> })?.__mt || {}) }
         let changed = false
         for (const k of Object.keys(row as Record<string, unknown>)) {

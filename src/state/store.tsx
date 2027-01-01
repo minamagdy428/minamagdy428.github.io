@@ -802,6 +802,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const applySyncResult = (round: Tables) => {
     const keep = dataRef.current
     const merged = dedupeSaleNumbers(keepUnsynced(round, keep))
+    // 486: فحص تكرار بعد الدمج — لو رقمين متطابقين والاتنين مرفوعين، ده خطأ دمج
+    // بيتسجل في سجل التشخيص بدل ما يظهر للمستخدم كأنه سليم
+    try {
+      const seen = new Map<string, number>()
+      for (const s of merged.sales || []) {
+        const k = (s.businessId || '') + '#' + String(s.number)
+        seen.set(k, (seen.get(k) || 0) + 1)
+      }
+      const dup = [...seen.entries()].filter(([, n]) => n > 1)
+      if (dup.length) console.error('[sync] duplicate sale numbers after merge', dup.slice(0, 5))
+    } catch {
+      /* ignore */
+    }
     if (merged.sales.length < keep.sales.length) {
       audit('مزامنة حاولت تقلل عدد الفواتير', `${keep.sales.length} ← ${merged.sales.length}`, 'اتمنع — الفواتير المحلية اتسابت')
       merged.sales = keep.sales

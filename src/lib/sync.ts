@@ -1223,7 +1223,11 @@ function applyRows(
     }
     if (!r.payload) continue
     // 390: الدمج حقل بحقل — الحقل الأحدث بس هو اللي بيتغيّر، مش الصف كله
-    const merged = idx >= 0 ? mergeByField(list[idx] as Record<string, unknown>, r.payload as Record<string, unknown>) : { ...r.payload }
+    // 486 (P0): صف الفاتورة المرفوع **السحابة تكسب فيه بالكامل** — الرقم والحالة
+    // المالية والـsynced. الدمج حقلاً بحقل كان بيسيب رقم محلي قديم جنب رقم السحابة،
+    // فتظهر فاتورتين بنفس الرقم على نفس الجهاز.
+    const cloudWins = entity === 'sales' && idx >= 0 && !pendingLocal
+    const merged = idx >= 0 && !cloudWins ? mergeByField(list[idx] as Record<string, unknown>, r.payload as Record<string, unknown>) : { ...r.payload }
     // 392: النسخة اللي عندنا بقت مبنية على نسخة السيرفر دي — وقتها هو المرجع
     const row = { ...merged, id: r.row_id, __sat: serverAt, __rev: serverRev } as Record<string, unknown>
     // a closed shift never reopens: a device that went stale must not put the

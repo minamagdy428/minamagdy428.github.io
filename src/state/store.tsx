@@ -1439,6 +1439,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // 528: نص الخطأ الحقيقي بيتسجل زي ما السيرفر قاله (كود + رسالة) — عشان
       // يبان في التشخيص بدل «فشل» مبهمة
       diag('مزامنة', 'push-failed', String(raw).slice(0, 300))
+      // 533: حتى في الفشل، النتيجة بتحمل byEntity/deduped/pushed الجزئية
+      const partial = (err as Error & { partial?: Record<string, unknown> })?.partial || {}
+      saveLastSync({
+        at: new Date().toISOString(),
+        kind: 'push',
+        ok: false,
+        pushed: Number(partial.pushed) || 0,
+        byEntity: (partial.byEntity as Record<string, number>) || undefined,
+        deduped: Number(partial.deduped) || 0,
+        blocked: Number(partial.blocked) || 0,
+        error: String(raw).slice(0, 300)
+      })
       setCloudState((c) => ({ ...c, status: raw === 'signed-out' ? 'signed-out' : 'error', error: msg }))
       // 528: **مفيش إعادة محاولة تلقائية في حلقة.** محاولة واحدة، وبعدها الدورة
       // الجاية (تعديل جديد أو الدورة الدورية كل 45 ثانية). قبل كده كان فيه

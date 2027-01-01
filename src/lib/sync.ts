@@ -947,6 +947,27 @@ export async function pushChanges(
         // 399: الرفع لازم يتأكد إن الصف **اتكتب فعلًا**. قبل كده رفض صامت
         // (زي صلاحية ناقصة على sequence) كان بيرجع «نجاح» والصف مايتكتبش،
         // والجهاز يفضل فاكر إنه متزامن.
+        // 533: شكل الطلب بيتسجل مرة — يثبت إن on_conflict وPrefer بيتبعتوا فعلًا
+        try {
+          const prev = localStorage.getItem('mkp-last-sync-request')
+          const prevAt = prev ? (JSON.parse(prev) as { at?: string }).at : ''
+          if (!prevAt || Date.now() - new Date(prevAt).getTime() > 600_000) {
+            localStorage.setItem(
+              'mkp-last-sync-request',
+              JSON.stringify({
+                at: new Date().toISOString(),
+                method: 'POST',
+                path: 'sync_rows?on_conflict=cloud_key,entity,row_id',
+                prefer: 'resolution=merge-duplicates,return=representation',
+                rows: chunk.length,
+                bytes: JSON.stringify(chunk).length,
+                keys: chunk.slice(0, 3).map((c) => `${c.cloud_key}|${c.entity}|${c.row_id}`)
+              })
+            )
+          }
+        } catch {
+          /* ignore */
+        }
         const written = await rest<{ row_id: string; rev?: number }[]>(
           'sync_rows?on_conflict=cloud_key,entity,row_id',
           {
@@ -1052,12 +1073,31 @@ export async function pushChanges(
         }
         for (const one of perRow) {
           try {
-            // eslint-disable-next-line no-await-in-loop
-            await rest('sync_rows?on_conflict=cloud_key,entity,row_id', {
-              method: 'POST',
-              headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-              body: JSON.stringify([one])
+            /**
+             * 533: **مش بنعتمد على ON CONFLICT.** السيرفر بيرجّع 23505 على
+             * `sync_rows_pkey`، يعني قيد الـPK الحقيقي مش مطابق للعمود اللي في
+             * `on_conflict` (فالطلب بيبقى INSERT عادي وبيخبط). البديل اللي
+             * بيشتغل مع أي شكل قيد: نعدّل الصف لو موجود (PATCH بالمفتاح)، وإلا
+             * نضيفه (POST عادي) — من غير أي on_conflict.
+             */
+            const key = `cloud_key=eq.${encodeURIComponent(one.cloud_key)}&entity=eq.${encodeURIComponent(one.entity)}&row_id=eq.${encodeURIComponent(one.row_id)}`
+            const patched = await rest<{ row_id?: string }[]>(`sync_rows?${key}`, {
+              method: 'PATCH',
+              headers: { Prefer: 'return=representation' },
+              body: JSON.stringify({
+                payload: one.payload,
+                deleted: one.deleted,
+                updated_at: one.updated_at,
+                updated_by: one.updated_by
+              })
             })
+            if (!Array.isArray(patched) || patched.length === 0) {
+              await rest('sync_rows', {
+                method: 'POST',
+                headers: { Prefer: 'return=minimal' },
+                body: JSON.stringify([one])
+              })
+            }
             okRows.push(one.row_id)
           } catch (rowErr) {
             const re = rowErr as Error & { status?: number }
@@ -1098,6 +1138,21 @@ export async function pushChanges(
       wrapped.status = e2?.status
       wrapped.endpoint = e2?.endpoint
       if (!firstError) firstError = wrapped
+    }
+  }
+  // 533: النتيجة الجزئية بتروح مع الخطأ — عشان `mkp-last-sync-result` يبقى فيه
+  // byEntity/deduped حتى لما الرفع يفشل (قبل كده كانوا بيختفوا خالص)
+  if (firstError) {
+    ;(firstError as Error & { partial?: Record<string, unknown> }).partial = {
+      byEntity: out.reduce<Record<string, number>>((acc, r) => {
+        acc[r.entity] = (acc[r.entity] || 0) + 1
+        return acc
+      }, {}),
+      deduped: dropped,
+      pushed: out.length - deleted,
+      blocked: blocked.length,
+      foreign: foreign.length,
+      refused
     }
   }
   // اللقطة بتتقدم للكيانات اللي اترفعت بس — المرفوضة تفضل مستنية ترفع تاني
@@ -2148,6 +2203,8 @@ export type LastSyncResult = {
   byEntity?: Record<string, number>
   /** 502: الصفوف اللي العدّاد شايفها بأسمائها */
   pendingKeys?: string[]
+  /** 533: مفاتيح مكررة اتشالت من الدفعة قبل الإرسال */
+  deduped?: number
   pushed?: number
   error?: string
 }

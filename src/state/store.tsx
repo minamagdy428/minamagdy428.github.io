@@ -467,6 +467,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // ---- load ----
   useEffect(() => {
     let alive = true
+    // 500: لو التحميل علّق (IndexedDB مقفول، شبكة ساكتة، كتابة كبيرة)، الشاشة
+    // مايفضلش على «جاري التحميل…» للأبد — بنفتح بعد 8 ثواني بالبيانات المتاحة.
+    const watchdog = setTimeout(() => {
+      if (alive) setReady(true)
+    }, 8000)
     ;(async () => {
       try {
       const KEY = isDemo() ? DEMO_DATA_KEY : DATA_KEY
@@ -649,6 +654,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           /* the app still has to open */
         }
       } finally {
+        clearTimeout(watchdog)
         setReady(true)
       }
     })()

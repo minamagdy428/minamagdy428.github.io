@@ -14,7 +14,7 @@ import { LOCALES, localeMeta } from '@/i18n'
 import { applyPrintPrefs } from '@/lib/print'
 import { dailyBackup } from '@/lib/backup'
 import { clearUnsynced, getUnsynced, type UnsyncedItem } from '@/lib/unsynced'
-import { saveLastSync } from '@/lib/sync'
+import { lastSyncResult, saveLastSync } from '@/lib/sync'
 import { hasActiveSubscription, sellingBlocked, trialDaysLeftOf } from '@/lib/trial'
 import { AppProvider } from '@/state/store'
 
@@ -168,9 +168,16 @@ const NEED_LABEL: Record<string, string> = {
   // الجديد — بنخفي المحتوى لحظة قصيرة بدل ما نعرض رقم غلط
   // 364: الحاجات المعلّقة (محفوظة على الجهاز ولسه ما اترفعتش) بتفضل ظاهرة في مكان ثابت
   const [unsynced, setUnsynced] = useState<UnsyncedItem[]>([])
+  useEffect(() => {
+    // 501: خطأ آخر مزامنة محفوظ — الشاشة بتقراه وبتعرضه بدل ما تقول «بيتزامن» بس
+    const r = lastSyncResult()
+    if (r && r.kind === 'push' && !r.ok && r.error) setLastPushError(r.error)
+  }, [])
   const [unsyncing, setUnsyncing] = useState(false)
   /** 494: نص خطأ الرفع — بيتعرض جوه اللافتة، مش في الكونسول */
   const [pushErr, setPushErr] = useState('')
+  /** 501: آخر خطأ رفع محفوظ — بيفضل ظاهر بعد التنقل، مش في الذاكرة بس */
+  const [lastPushError, setLastPushError] = useState('')
   useEffect(() => {
     setUnsynced(getUnsynced())
   }, [pathname, pendingCount])
@@ -464,6 +471,12 @@ const NEED_LABEL: Record<string, string> = {
                   <span className={`w-2 h-2 rounded-full ${dot}`} />
                   <span className="leading-tight">{label}</span>
                   {pendingCount > 0 && <span className="badge bg-amber-400/15 text-amber-200">{pendingCount} {t('common.pending')}</span>}
+                  {/* 501: سبب الفشل لازم يبان هنا — كان بيتكتب في التخزين بس */}
+                  {(pushErr || lastPushError) && (
+                    <span className="block mt-1 text-coral font-bold leading-tight" dir="auto">
+                      {(pushErr || lastPushError).slice(0, 160)}
+                    </span>
+                  )}
                 </div>
               )
             })()}

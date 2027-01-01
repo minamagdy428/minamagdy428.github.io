@@ -295,8 +295,12 @@ async function rest<T>(path: string, init: RequestInit = {}): Promise<T> {
   } catch (e) {
     clearTimeout(timer)
     const aborted = (e as Error)?.name === 'AbortError'
-    const err = new Error(aborted ? 'timeout: السيرفر ماردش في 15 ثانية' : String((e as Error)?.message || e)) as Error & { status?: number }
+    // 494: الخطأ لازم يقول **أنهي طلب** علّق — مش «الرفع فشل» بس
+    const err = new Error(
+      aborted ? `timeout: مافيش رد في 15 ثانية على ${String(path).split('?')[0]}` : String((e as Error)?.message || e)
+    ) as Error & { status?: number; endpoint?: string }
     err.status = 0
+    ;(err as Error & { endpoint?: string }).endpoint = String(path).split('?')[0]
     throw err
   }
   clearTimeout(timer)
@@ -974,7 +978,13 @@ export async function pushChanges(
       clearLocalEdits(entity, rows.map((r) => r.row_id))
     } catch (err) {
       refused.push(entity)
-      if (!firstError) firstError = err as Error & { status?: number }
+      // 494: اسم الكيان اللي فشل بيروح مع الخطأ — الواجهة تقول «فشل رفع sales»
+      const e2 = err as Error & { status?: number; endpoint?: string }
+      const withEntity = `[${entity}] ${String(e2?.message || e2)}${e2?.endpoint ? ' · ' + e2.endpoint : ''}`
+      const wrapped = new Error(withEntity) as Error & { status?: number; endpoint?: string; refused?: string[] }
+      wrapped.status = e2?.status
+      wrapped.endpoint = e2?.endpoint
+      if (!firstError) firstError = wrapped
     }
   }
   // اللقطة بتتقدم للكيانات اللي اترفعت بس — المرفوضة تفضل مستنية ترفع تاني

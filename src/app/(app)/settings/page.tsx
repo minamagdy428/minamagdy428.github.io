@@ -1117,6 +1117,7 @@ export default function SettingsPage() {
           number: number
           state: 'paid' | 'refunded' | 'void' | 'credit'
           amount: number
+          sent: boolean
         }
         const chainDocs: ChainDoc[] = []
         for (const x of data.sales) {
@@ -1132,7 +1133,8 @@ export default function SettingsPage() {
               at: x.zatcaChain.at || x.at,
               number: Number(x.number) || 0,
               state: x.status === 'void' ? 'void' : x.status === 'refunded' ? 'refunded' : 'paid',
-              amount: x.total
+              amount: x.total,
+              sent: x.zatca?.status === 'sent'
             })
           }
           for (const [i, c] of (x.creditNotes || []).entries()) {
@@ -1146,7 +1148,8 @@ export default function SettingsPage() {
               at: c.at,
               number: Number(x.number) || 0,
               state: 'credit',
-              amount: c.amount
+              amount: c.amount,
+              sent: c.status === 'sent'
             })
           }
         }
@@ -1470,7 +1473,7 @@ export default function SettingsPage() {
                 />
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-2 text-[12px]">
                   <div className="rounded-lg bg-ink-800/50 px-2 py-1.5">
-                    <div className="text-[10.5px] text-slate-500">{tx('فواتير بسلسلة')}</div>
+                    <div className="text-[10.5px] text-slate-500">{tx('مستندات في السلسلة')}</div>
                     <div className="font-bold">{chainDocs.length}</div>
                   </div>
                   <div className="rounded-lg bg-ink-800/50 px-2 py-1.5">
@@ -1479,11 +1482,11 @@ export default function SettingsPage() {
                   </div>
                   <div className="rounded-lg bg-ink-800/50 px-2 py-1.5">
                     <div className="text-[10.5px] text-slate-500">{tx('معلّق — محتاج شهادة العميل')}</div>
-                    <div className="font-bold">{chainDocs.filter((x) => x.hash === '' || x.state === 'paid' || x.state === 'credit').length}</div>
+                    <div className="font-bold">{chainDocs.filter((x) => !x.sent).length}</div>
                   </div>
                   <div className="rounded-lg bg-ink-800/50 px-2 py-1.5">
-                    <div className="text-[10.5px] text-slate-500">{tx('متبعتتش')}</div>
-                    <div className="font-bold">{chainDocs.length}</div>
+                    <div className="text-[10.5px] text-slate-500">{tx('إشعارات دائن')}</div>
+                    <div className="font-bold">{chainDocs.filter((x) => x.kind === 'credit').length}</div>
                   </div>
                 </div>
                 {chainDocs.length ? (

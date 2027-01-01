@@ -4577,14 +4577,18 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     reason: string,
     by: string
   ) => {
-    const allIcv = (dataRef.current.sales || []).reduce((m, x) => {
-      const credits = (x.creditNotes || []).reduce((mm, c) => Math.max(mm, Number(c.icv) || 0), 0)
-      return Math.max(m, Number(x.icv) || 0, credits)
-    }, 0)
-    const lastHash =
-      [...(dataRef.current.sales || [])]
-        .filter((x) => x.zatcaChain?.hash)
-        .sort((a, b) => (Number(b.icv) || 0) - (Number(a.icv) || 0))[0]?.zatcaChain?.hash || ''
+    /**
+     * 558: **السلسلة خط واحد مرتب بالـICV.** الـPIH = هاش المستند اللي عنده أكبر
+     * ICV (فاتورة **أو إشعار دائن**)، مش هاش الفاتورة الأصلية. قبل كده إشعار
+     * على فاتورة قديمة كان بياخد هاش الفاتورة نفسها، فالسلسلة تنكسر.
+     */
+    const docs: { icv: number; hash: string }[] = []
+    for (const x of dataRef.current.sales || []) {
+      if (x.zatcaChain?.hash) docs.push({ icv: Number(x.icv) || 0, hash: x.zatcaChain.hash })
+      for (const c of x.creditNotes || []) if (c.hash) docs.push({ icv: Number(c.icv) || 0, hash: c.hash })
+    }
+    const allIcv = docs.reduce((m, d) => Math.max(m, d.icv), 0)
+    const lastHash = docs.slice().sort((a, b) => b.icv - a.icv)[0]?.hash || ''
     return {
       uuid: invoiceUuid(),
       icv: allIcv + 1,

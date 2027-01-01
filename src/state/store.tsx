@@ -284,6 +284,8 @@ interface Ctx {
   nextSaleNumber: (branchId?: string) => number
   /** 448: احجز رقم الفاتورة قبل الحفظ — التبويبات بتتشارك العدّاد في معاملة واحدة */
   claimSaleNumber: (branchId?: string) => Promise<number>
+  /** 500: ترجيع رقم اتحجز وماحصلتش بيعة — مفيش فجوات من غير فاتورة */
+  releaseSaleNumber: (n: number) => void
   /** 473: إعادة تحميل كل البيانات من السحابة (خطة نجاة لأي جهاز فاضي) */
   reloadFromCloud: () => Promise<{ ok: boolean; rows: number; applied: number; error?: string }>
   /** 473: لسه بنسحب بيانات الحساب من السحابة — الوييزارد مايظهرش قبلها */
@@ -3243,12 +3245,34 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     }
   }
   const writeBlock = (b: { from: number; to: number; next: number } | null) => {
+    // 501: حالة البلوك بتتحفظ في **مكانين** (localStorage + IndexedDB) — لو
+    // التخزين اتمسح/اتقفل، أول قراءة بعد reload لازم تلاقي البلوك مش تحسب واحد جديد.
     try {
       if (!b) localStorage.removeItem(blockKey())
       else localStorage.setItem(blockKey(), JSON.stringify(b))
     } catch {
       /* ignore */
     }
+    void kvSet(blockKey(), b).catch(() => undefined)
+  }
+  const hydrateBlock = async (): Promise<{ from: number; to: number; next: number } | null> => {
+    const local = readBlock()
+    if (local) return local
+    try {
+      const stored = await kvGet<{ from?: number; to?: number; next?: number } | null>(blockKey())
+      if (stored?.from && stored?.to && stored?.next) {
+        const b = { from: Number(stored.from), to: Number(stored.to), next: Number(stored.next) }
+        try {
+          localStorage.setItem(blockKey(), JSON.stringify(b))
+        } catch {
+          /* ignore */
+        }
+        return b
+      }
+    } catch {
+      /* ignore */
+    }
+    return null
   }
   /** 495: سطر تشخيص مرئي (مش console بس) — بيتقرا من سجل التشخيص في الإعدادات */
   const diag = (kind: string, target: string, detail?: string) => {
@@ -3317,6 +3341,16 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     return null
   }
 
+  /**
+   * 500: الرقم بيتحرق **بس** لما فاتورة تتحفظ فعلًا. أي فشل بعد الحجز بيرجّع
+   * الرقم للبلوك (طالما لسه آخر رقم اتاخد) — مفيش فجوات من غير فاتورة.
+   */
+  const releaseSaleNumber = (n: number) => {
+    const blk = readBlock()
+    if (!blk) return
+    if (blk.next === n + 1) writeBlock({ ...blk, next: n })
+  }
+
   const claimSaleNumber = async (branchId?: string): Promise<number> => {
     const b = branchId || branch?.id
     // 453: **رقم واحد لكل فاتورة على مستوى النشاط** — الترقيم لكل فرع خلّى
@@ -3329,7 +3363,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     const counterKey = `mkp.salenum.${business?.id || 'biz'}`
     // 488: البلوك الأول — رقم متسلسل جوه البلوك، والحجز بيحصل لما يفضل 20 رقم
     {
-      const blk = readBlock()
+      const blk = await hydrateBlock()
       if (blk && blk.next <= blk.to) {
         const n = blk.next
         writeBlock({ ...blk, next: n + 1 })
@@ -4778,6 +4812,7 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     deleteHeld,
     nextSaleNumber,
     claimSaleNumber,
+    releaseSaleNumber,
     reloadFromCloud,
     booting,
     cloudEmpty,

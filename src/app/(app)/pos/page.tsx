@@ -35,7 +35,7 @@ const COLOR_TILE: Record<string, string> = {
 
 export default function POSPage() {
   const { tx } = useT()
-  const { business, branch, data, user, can, checkout, claimSaleNumber, confirmSaved, online, pendingCount, resumeHeld, rows, currentShift, openShift, closeShift, insert, checkManagerWho } = useApp()
+  const { business, branch, data, user, can, checkout, claimSaleNumber, releaseSaleNumber, confirmSaved, online, pendingCount, resumeHeld, rows, currentShift, openShift, closeShift, insert, checkManagerWho } = useApp()
   const toast = useToast()
   const cur = business?.currency || 'EGP'
 
@@ -621,6 +621,8 @@ export default function POSPage() {
       })
     } catch (e) {
       paying.current = false
+      // 500: البيعة ماحصلتش — الرقم يرجع للبلوك
+      if (numberOverride) releaseSaleNumber(numberOverride)
       // رسالة صريحة تحت الكاشير بدل شاشة بيضاء — السلة تفضل زي ما هي
       const msg = (e as Error)?.message || tx('مش قادر أكمّل البيع')
       console.error('[pos] checkout failed:', e)
@@ -636,6 +638,7 @@ export default function POSPage() {
     const saved = await confirmSaved(sale.id)
     if (!saved) {
       console.error('[pos] reject: NOT_SAVED', { id: sale.id, number: sale.number })
+      if (numberOverride) releaseSaleNumber(numberOverride)
       paying.current = false
       setPayErr(tx('الفاتورة ماحفظتش — مفيش إيصال. جرّب تبيع تاني'))
       toast.push(tx('الفاتورة ماحفظتش — مفيش إيصال. جرّب تبيع تاني'), 'err')

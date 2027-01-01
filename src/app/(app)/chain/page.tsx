@@ -15,7 +15,7 @@ export default function ChainPage() {
   const { tx } = useT()
   const { data, business, branches, can, user, update } = useApp()
   const toast = useToast()
-  const [tab, setTab] = useState<'approvals' | 'chain'>('approvals')
+  const [tab, setTab] = useState<'approvals' | 'done' | 'chain'>('approvals')
 
   const users = useMemo(
     () => data.users.filter((u) => u.businessIds.includes(business?.id || '') && !u.isPlatformOwner),
@@ -71,9 +71,18 @@ export default function ChainPage() {
   }
   const sendBack = async (r: Report) => {
     if (!user) return
-    const note = await safePrompt(tx('اكتب سبب الرجوع — إلزامي'), { ok: tx('رجّعه'), value: '' })
-    if (note === null) return
-    if (!note.trim()) return toast.push(tx('الملاحظة إلزامية للرجوع'), 'err')
+    // 516: النافذة كانت بتقفل على ملاحظة فاضية — بنسأل تاني لحد ما يكتب سبب
+    // أو يلغي، والنافذة بترجع بقيمة السبب اللي كتبه.
+    let note: string | null = null
+    for (let tries = 0; tries < 5; tries++) {
+      // eslint-disable-next-line no-await-in-loop
+      note = await safePrompt(tx('اكتب سبب الرجوع — إلزامي'), { ok: tx('رجّعه'), value: note || '' })
+      if (note === null) return
+      if (note.trim()) break
+      toast.push(tx('الملاحظة إلزامية للرجوع'), 'err')
+      note = ''
+    }
+    if (!note || !note.trim()) return
     update('reports', r.id, applyDecision(r, user, data.users, 'return', note.trim()) as never)
     toast.push(tx('التقرير رجع لصاحبه بملاحظتك'))
   }
@@ -140,18 +149,26 @@ export default function ChainPage() {
           canSeeChain
             ? [
                 { key: 'approvals', label: tx('الاعتماد'), badge: mine.length },
+                { key: 'done', label: tx('تم'), badge: done.length },
                 { key: 'chain', label: tx('السلسلة') }
               ]
-            : [{ key: 'approvals', label: tx('تقاريري'), badge: mine.length }]
+            : [
+                { key: 'approvals', label: tx('تقاريري'), badge: mine.length },
+                { key: 'done', label: tx('تم'), badge: done.length }
+              ]
         }
         value={tab}
-        onChange={(k) => setTab(k as 'approvals' | 'chain')}
+        onChange={(k) => setTab(k as 'approvals' | 'done' | 'chain')}
       />
       {tab === 'approvals' && (
         <div className="space-y-3">
           {reportCard(tx('مستني عندي'), mine, tx('مفيش تقارير مستنية عندك'), true)}
           {reportCard(tx('اللي قدمته'), submitted, tx('مفيش تقارير قدمتها'), false)}
-          {/* 515: «تم» لازم يفضل ظاهر — وفيه المعتمد والمقفول بالعدد */}
+
+        </div>
+      )}
+      {tab === 'done' && (
+        <div className="space-y-3">
           {reportCard(tx('تم — معتمد ومقفول') + (done.length ? ` (${done.length})` : ''), done, tx('لسه مفيش تقارير مكتملة'), false)}
         </div>
       )}

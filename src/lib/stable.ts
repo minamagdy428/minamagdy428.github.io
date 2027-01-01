@@ -1,32 +1,65 @@
 /**
- * 455: مقارنة صفوف بترتيب مفاتيح ثابت.
+ * 462: مقارنة صفوف بين الجهاز والسحابة — **مش حساسة لترتيب المفاتيح ولا لنوع القيمة**.
  *
- * Postgres `jsonb` بيرجّع مفاتيح الأوبجكت **مرتبة بطريقته** (الأقصر الأول ثم
- * أبجديًا)، فصف راجع من السحابة بيبقى نفس القيم بترتيب مفاتيح مختلف.
- * `JSON.stringify` بيحسّها «مختلفة» → الصف بيتعلّم متعدّل، `updatedAt` بيتغيّر
- * على فواتير قديمة، و«تعارض مزامنة» بيتسجل على صفوف مش متعارضة أصلًا.
+ * سببان حقيقيان كانا بيولّدوا «تعارض مزامنة» على صفوف متطابقة:
+ *  1. `jsonb` بيرجّع مفاتيح الأوبجكت بترتيب مختلف عن اللي كتبناه.
+ *  2. PostgREST بيرجّع `numeric` **كنص** ("103.00") والتاريخ كنص ISO، والجهاز
+ *     شايل رقم (103). المقارنة النصية كانت تشوفهم مختلفين → الصف يتختم
+ *     `updatedAt` جديد ويتعلّم «مستني رفع» → تعارض كاذب كل دورة.
  */
-function sortDeep(v: unknown): unknown {
-  if (Array.isArray(v)) return v.map(sortDeep)
-  if (v && typeof v === 'object') {
+function normDeep(v: unknown): unknown {
+  // null وundefined نفس الحالة: الحقل الغايب = الحقل الفاضي
+  if (v === undefined || v === null) return null
+  if (typeof v === 'number') return Number.isFinite(v) ? v : String(v)
+  if (typeof v === 'string') {
+    const t = v.trim()
+    // نص رقمي = نفس الرقم ("103.00" = 103 = "103")
+    if (t !== '' && /^-?\d+(\.\d+)?$/.test(t)) return Number(t)
+    return v
+  }
+  // مصفوفة فاضية = الحقل الغايب (jsonb بيرجّع [] أو بيشيل الحقل)
+  if (Array.isArray(v)) return v.length ? v.map(normDeep) : null
+  // التاريخ بيتقارن بنص ISO — الجهاز شايل Date والسحابة نص
+  if (v instanceof Date) return v.toISOString()
+  if (typeof v === 'object') {
     const o = v as Record<string, unknown>
     const out: Record<string, unknown> = {}
-    for (const k of Object.keys(o).sort()) out[k] = sortDeep(o[k])
+    for (const k of Object.keys(o).sort()) {
+      const n = normDeep(o[k])
+      // مفتاح قيمته فاضية = مفتاح مش موجود (jsonb بيشيل/بيرجّع null)
+      if (n !== null) out[k] = n
+    }
     return out
   }
   return v
 }
 
-/** بصمة/مقارنة مستقلة عن ترتيب المفاتيح — نفس القيم = نفس النص دائمًا. */
+/** بصمة صف: ترتيب مفاتيح ثابت + أنواع موحّدة */
 export function stableStr(v: unknown): string {
   try {
-    return JSON.stringify(sortDeep(v))
+    return JSON.stringify(normDeep(v))
   } catch {
     return String(v)
   }
 }
 
-/** نفس القيم؟ (مش بنفس الترتيب بالضرورة) */
+/** نفس القيم؟ (بغض النظر عن ترتيب المفاتيح أو نوع الرقم) */
 export function sameValue(a: unknown, b: unknown): boolean {
   return stableStr(a) === stableStr(b)
+}
+
+/** أول حقل مختلف بين صفين — للتشخيص (تتبّع التعارض) */
+export function firstDiff(
+  local: Record<string, unknown> | undefined,
+  remote: Record<string, unknown> | undefined,
+  skip: Set<string> = new Set()
+): { field: string; local: unknown; remote: unknown } | null {
+  const a = local || {}
+  const b = remote || {}
+  const keys = Array.from(new Set([...Object.keys(a), ...Object.keys(b)])).sort()
+  for (const k of keys) {
+    if (skip.has(k)) continue
+    if (!sameValue(a[k], b[k])) return { field: k, local: a[k], remote: b[k] }
+  }
+  return null
 }

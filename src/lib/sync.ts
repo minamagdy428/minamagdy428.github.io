@@ -8,7 +8,7 @@
  *
  * No SDK: plain fetch, so the static bundle stays small.
  */
-import { sameValue, stableStr } from '@/lib/stable'
+import { firstDiff, sameValue, stableStr } from '@/lib/stable'
 import type { AuditRow, Tables } from './types'
 import { ENTITY_PERM } from './entity-perms'
 
@@ -1160,12 +1160,19 @@ function applyRows(
       }
       if (!serverNewer || pendingLocal) logConflict(next, entity, r.row_id, 'local')
     }
+    // 462: تتبّع حقيقي — أول حقل مختلف بين الصف المحلي وصف السحابة (اسم الحقل
+    // والقيمتين). بيتكتب في سطر التعارض نفسه عشان يبان في سجل العمليات.
+    const DIAG_SKIP = new Set(['__mt', 'updatedAt', 'createdAt', '__sat', '__rev', 'id'])
+    const diff = r.payload
+      ? firstDiff(list[idx] as Record<string, unknown> | undefined, r.payload as Record<string, unknown>, DIAG_SKIP)
+      : null
+    const diffText = diff
+      ? ` · أول حقل مختلف: ${diff.field} · محلي ${JSON.stringify(diff.local)} · سحابة ${JSON.stringify(diff.remote)}`
+      : ''
     if (pendingLocal) {
-      // 461: تعديل محلي لسه ما اترفعش = «مستني رفع» مش «تعارض». بيتسجل تعارض بس
-      // لو القيم فعلًا مختلفة (وبصمة واحدة لكل صف في الجلسة).
-      if (localSig && r.payload && localSig !== signature(r.payload as Record<string, unknown>)) {
-        logConflict(next, entity, r.row_id, 'local')
-      }
+      // تعديل محلي لسه ما اترفعش = «مستني رفع» مش «تعارض». بيتسجل تعارض بس
+      // لو فيه حقل مختلف فعلًا (وسطربعة واحدة لكل صف في الجلسة).
+      if (diff) logConflict(next, entity, r.row_id, 'local', { summary: 'مستني رفع' + diffText })
     } else if (!serverNewer) {
       continue
     }
@@ -1188,7 +1195,7 @@ function applyRows(
       const localValue = idx >= 0 ? signature(list[idx]) : ''
       const serverValue = r.payload ? signature(r.payload as Record<string, unknown>) : ''
       const summary = describeChange(idx >= 0 ? (list[idx] as Record<string, unknown>) : undefined, r.payload as Record<string, unknown>)
-      logConflict(next, entity, r.row_id, 'server', { localValue, serverValue, localAt, serverAt, summary })
+      logConflict(next, entity, r.row_id, 'server', { localValue, serverValue, localAt, serverAt, summary: summary + diffText })
       noteOverwritten({ at: new Date().toISOString(), entity, rowId: r.row_id, localAt, serverAt, localValue, serverValue, summary })
     }
     if (r.deleted) {

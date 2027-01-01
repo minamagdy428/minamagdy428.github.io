@@ -27,6 +27,7 @@ import { buildSeed, emptySeed } from '@/lib/seed'
 import { expectedCashOf } from '@/lib/metrics'
 import { highestKnownNumber, reserveNumberBlock, bootstrapPull, commitPullCursor, capAuditLog, getTombstones, isRowPending, markDeleted, markLocalEdit, mergeLocalOnlyRows, pendingEditCount, purgeSecretFields, quarantineSummary, saveLastSync } from '@/lib/sync'
 import { mergeDocs } from '@/lib/merge-docs'
+import { approverChain, totalsOfShift } from '@/lib/reports'
 import { branchScopeIds, can as canAccess, missingBranch } from '@/lib/access'
 import { sellingBlocked } from '@/lib/trial'
 import { checkPassword } from '@/lib/password'
@@ -4458,24 +4459,47 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     if (shift.staffId && user && shift.staffId !== user.id && !owner) throw new Error('الوردية دي مفتوحة على اسم موظف تاني — ماليهاش تقفيل من حسابك')
     // 362: نفس دالة المتوقع اللي الديالوج بيعرضها — ممنوع رقمين مختلفين لنفس الوردية
     const expected = expectedCashOf(shift, data.sales)
+    const now = new Date().toISOString()
+    const diff = Math.round((closingCash - expected) * 100) / 100
+    const closedShift = {
+      ...shift,
+      closedAt: now,
+      closedBy: user?.id,
+      closedByName: user?.name,
+      closingCash,
+      expectedCash: Math.round(expected * 100) / 100,
+      difference: diff,
+      note: note || shift.note,
+      status: 'closed' as const
+    }
+    // 8أ: تقفيل الوردية بيقدّم تقرير تلقائي في التسلسل الإداري (لقطة أرقام وقت التقديم)
+    const chain = user ? approverChain(user.id, data.users) : []
+    const report = {
+      id: uid('rep'),
+      businessId: shift.businessId,
+      branchId: shift.branchId || branch?.id || '',
+      kind: 'shift-close' as const,
+      periodFrom: shift.openedAt,
+      periodTo: now,
+      shiftId: shift.id,
+      submittedBy: user?.id || shift.staffId,
+      submittedAt: now,
+      totals: totalsOfShift(closedShift, data.sales),
+      status: 'pending' as const,
+      step: chain[0],
+      trail: [{ userId: user?.id || shift.staffId, at: now, action: 'submit' as const, note: note || undefined }],
+      updatedAt: now
+    }
     persist({
       ...data,
-      shifts: data.shifts.map((s) =>
-        s.id === shift.id
-          ? {
-              ...s,
-              closedAt: new Date().toISOString(),
-              closedBy: user?.id,
-              closedByName: user?.name,
-              closingCash,
-              expectedCash: Math.round(expected * 100) / 100,
-              difference: Math.round((closingCash - expected) * 100) / 100,
-              note: note || s.note,
-              status: 'closed'
-            }
-          : s
-      )
+      shifts: data.shifts.map((s) => (s.id === shift.id ? closedShift : s)),
+      reports: [...(data.reports || []), report]
     })
+    audit(
+      'تقديم تقرير وردية',
+      report.id,
+      chain.length ? `مستني اعتماد ${data.users.find((u) => u.id === chain[0])?.name || chain[0]}` : 'مفيش سلسلة — مستني مالك النشاط'
+    )
     audit('تقفيل وردية', shift.id, `متوقع ${expected} · معدود ${closingCash} · فرق ${Math.round((closingCash - expected) * 100) / 100}`)
   }
 

@@ -23,6 +23,8 @@ export const ENTITY_PERM: Record<string, string> = {
   recipes: 'menu.manage',
   rolePresets: 'users.manage',
   sales: 'pos',
+  // التقرير بيتولد من تقفيل الوردية، فالكاشير لازم يقدر يرفعه (مش صلاحية التقارير)
+  reports: 'pos',
   shifts: 'pos',
   suppliers: 'inventory.manage',
   tables: 'pos',

@@ -36,6 +36,7 @@ export function buildSeed(): Tables {
     paymentAccounts,
     paymentTxns: [],
     shifts,
+    reports: [],
     stockMoves,
     purchaseOrders,
     tables: diningTables,

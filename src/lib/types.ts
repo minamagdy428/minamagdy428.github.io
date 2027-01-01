@@ -1165,6 +1165,38 @@ export interface DiagRow {
   detail?: string
 }
 
+/** تقرير بيمشي في السلسلة الإدارية: مستني → معتمد → مقفول، أو مرجوع لصاحبه */
+export type ReportStatus = 'pending' | 'approved' | 'returned' | 'closed' | 'canceled'
+export type ReportKind = 'shift-close' | 'daily' | 'monthly' | 'purchase'
+export type ReportAction = 'submit' | 'approve' | 'return' | 'self-approve' | 'cancel'
+
+export interface ReportStep {
+  userId: ID
+  at: string
+  action: ReportAction
+  note?: string
+}
+
+export interface Report {
+  id: ID
+  businessId: ID
+  branchId: ID
+  kind: ReportKind
+  periodFrom: string
+  periodTo: string
+  shiftId?: ID
+  submittedBy: ID
+  submittedAt: string
+  /** لقطة وقت التقديم — الأرقام ما بتتغيرش بعد كده */
+  totals: { sales: number; cash: number; card: number; refunds: number; expenses: number; purchases: number; discount: number; difference: number }
+  status: ReportStatus
+  /** مين المفروض يعتمد دلوقتي (userId من السلسلة) */
+  step?: ID
+  trail: ReportStep[]
+  note?: string
+  updatedAt?: string
+}
+
 export interface Tables {
   users: User[]
   businesses: Business[]
@@ -1180,6 +1212,7 @@ export interface Tables {
   paymentAccounts: PaymentAccount[]
   paymentTxns: PaymentTxn[]
   shifts: Shift[]
+  reports: Report[]
   stockMoves: StockMove[]
   purchaseOrders: PurchaseOrder[]
   tables: DiningTable[]

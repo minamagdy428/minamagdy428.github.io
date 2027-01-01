@@ -53,6 +53,7 @@ export const ENTITIES = [
   'paymentTxns',
   'auditLog',
   'shifts',
+  'reports',
   'stockMoves',
   'purchaseOrders',
   'tables',

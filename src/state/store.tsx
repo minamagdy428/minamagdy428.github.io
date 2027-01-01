@@ -1123,6 +1123,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       // 473.2: المؤشر بيتثبّت بعد ما الصفوف بقت على القرص، مش قبلها
       commitPullCursor(Number(res.cursor) || 0)
+      // 516: صف بايظ مايعديش بالسكوت — بيتسجل باسمه ويتقال للمستخدم
+      if (res.repaired?.length) {
+        diag('حقول بايظة اتصلحت', `${res.repaired.length} صف`, res.repaired.slice(0, 5).map((r) => `${r.entity}.${r.id}: ${r.fields.join(',')}`).join(' · '))
+      }
+      if (res.quarantined?.length) {
+        const f = res.quarantined[0]
+        diag('صف مرفوض من السيرفر', `${f.entity}.${f.row_id}`, `HTTP ${f.status} · ${res.quarantined.length} صف معزول · ${f.message}`)
+        setCloudState((c) => ({
+          ...c,
+          status: 'error',
+          error: `السيرفر رفض ${res.quarantined.length} صف (${f.entity} / ${f.row_id}) — اتحفظ على الجهاز واتخطى، وباقي البيانات اترفعت.`
+        }))
+      }
       const n = res.pushed + res.applied
       setCloudState((c) => ({
         ...c,

@@ -489,6 +489,23 @@ function stripSecrets(row: Record<string, unknown>): Record<string, unknown> {
   return out
 }
 
+/**
+ * 516: **الطوابع مش بيانات.** `__mt` بيانات محلية للدمج، ولازم ماتتبعتش للسيرفر
+ * خالص. وأخطر من كده: لو طابع اتسرّب جوه حقل (name = "2027-01-01T06:03:15Z")
+ * الصف يتبعت ببيانات بايظة، والسيرفر يرفضه (42501) ويحبس **كل** الفواتير وراه.
+ * هنا بنشيل `__mt` وبنشيل أي حقل قيمته نفس طابعه.
+ */
+function sanitizeForPush(row: Record<string, unknown>): Record<string, unknown> {
+  const mt = (row.__mt && typeof row.__mt === 'object' ? (row.__mt as Record<string, string>) : {}) as Record<string, string>
+  const out: Record<string, unknown> = { ...row }
+  delete out.__mt
+  for (const [k, v] of Object.entries(out)) {
+    if (k === 'id') continue
+    if (typeof v === 'string' && mt[k] && v === mt[k]) delete out[k]
+  }
+  return out
+}
+
 function syncableRow(entity: string, row: Record<string, unknown>): Record<string, unknown> {
   const clean = stripSecrets(row)
   // 401 (تراجع): **هاش كلمة السر لازم يفضل على صف السيرفر** — التحقق والدخول
@@ -596,7 +613,12 @@ export function mergeByField(localRaw: Record<string, unknown>, remoteRaw: Recor
   return out
 }
 
-export type PushResult = { pushed: number; deleted: number }
+export type PushResult = {
+  pushed: number
+  deleted: number
+  /** 516: صفوف رفضها السيرفر (4xx) واتعزلت بدل ما تحبس الطابور */
+  quarantined?: { entity: string; row_id: string; status: number; message: string }[]
+}
 
 /**
  * الحسابات اللي اتمسحت نهائيًا. أي جهاز عنده نسخة قديمة بيمتنع إنه يرفعها،
@@ -685,7 +707,7 @@ export async function pushChanges(
     for (const row of rows) {
       const id = String((row as { id?: string }).id || '')
       if (!id) continue
-      const raw = syncableRow(entity, row as Record<string, unknown>)
+      const raw = sanitizeForPush(syncableRow(entity, row as Record<string, unknown>))
       // 390: ادمج حقل بحقل مع آخر نسخة من السيرفر قبل الرفع
       const payload = mergeByField(raw, readRemote()[entity]?.[id])
       const sig = signature(payload)
@@ -746,6 +768,7 @@ export async function pushChanges(
       !!sessionEmail
   )
   const refused: string[] = []
+  const quarantined: { entity: string; row_id: string; status: number; message: string }[] = []
   let firstError: (Error & { status?: number }) | null = null
   const sent: Record<string, Record<string, string>> = {}
   for (const [entity, rows] of byEntity) {
@@ -816,13 +839,51 @@ export async function pushChanges(
         await attemptSend()
       } catch (err) {
         const e0 = err as Error & { status?: number }
-        const rls = e0.status === 403 || /row-level security|42501|permission denied/i.test(String(e0.message || ''))
+        const rls = e0.status === 403 || /row-level-security|42501|permission denied/i.test(String(e0.message || ''))
         // ممنوع نعمل عضوية على نشاط مش بتاع المستخدم اللي داخل
-        if (!rls || !ownsBusiness) throw err
-        // T20: العضوية ناقصة على السيرفر (حساب اتعمل من بره التطبيق) — بنعملها
-        // ونعيد الرفع مرة واحدة بدل ما نقول للكاشير «مش مسموح لك» وفواتيره تقف.
-        await ensureMembership(cloudKey)
-        await attemptSend()
+        if (rls && ownsBusiness) {
+          // T20: العضوية ناقصة على السيرفر — بنعملها ونعيد الرفع مرة واحدة
+          await ensureMembership(cloudKey)
+          try {
+            await attemptSend()
+          } catch (err2) {
+            err = err2
+          }
+        }
+        const e1 = err as Error & { status?: number }
+        const clientErr = typeof e1.status === 'number' && e1.status >= 400 && e1.status < 500
+        if (!clientErr) throw err
+        // 516: صف واحد بايظ مايحبسش الطابور. بنبعت الصفوف واحد واحد، اللي
+        // السيرفر يرفضه بيتعزل (quarantine) ويتسجل باسمه، والباقي يكمل.
+        const bad: { entity: string; row_id: string; status: number; message: string }[] = []
+        const okRows: string[] = []
+        for (const one of rows) {
+          try {
+            // eslint-disable-next-line no-await-in-loop
+            await rest('sync_rows?on_conflict=cloud_key,entity,row_id', {
+              method: 'POST',
+              headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+              body: JSON.stringify([one])
+            })
+            okRows.push(one.row_id)
+          } catch (rowErr) {
+            const re = rowErr as Error & { status?: number }
+            const st = typeof re.status === 'number' ? re.status : 0
+            if (st >= 400 && st < 500) {
+              bad.push({ entity, row_id: one.row_id, status: st, message: String(re.message || '').slice(0, 160) })
+            } else {
+              throw rowErr
+            }
+          }
+        }
+        if (bad.length) {
+          quarantineRows(bad)
+          quarantined.push(...bad)
+        }
+        if (okRows.length) {
+          sent[entity] = nextSnap[entity] || {}
+          clearLocalEdits(entity, okRows)
+        }
       }
       sent[entity] = nextSnap[entity] || {}
       const pushedDeletes = rows.filter((r) => r.deleted).map((r) => r.row_id)
@@ -838,14 +899,16 @@ export async function pushChanges(
   const committed: Record<string, Record<string, string>> = { ...snap }
   for (const entity of Object.keys(sent)) committed[entity] = sent[entity]
   setSnap(committed)
-  setState({ ...getState(), lastPush: now, cloudKey })
+  // 516: `lastPush` بيتكتب **بس** لو كل حاجة طلعت. قبل كده كان بيتقدّم حتى مع
+  // رفض 403، فالواجهة تقول «متزامن» والشغل على الجهاز.
+  if (!refused.length) setState({ ...getState(), lastPush: now, cloudKey })
   // 399: أي رفض بيبان — مش الفواتير بس. رفض صامت = الجهاز فاكر نفسه متزامن وهو مش كده.
   if (firstError && refused.length) {
     const e = firstError as Error & { refused?: string[] }
     e.refused = refused
     throw e
   }
-  return { pushed: out.length - deleted, deleted }
+  return { pushed: out.length - deleted, deleted, quarantined }
 }
 
 export type PullResult = { applied: number; removed: number; tables: Tables | null; incomplete?: boolean; cursor?: number }
@@ -860,6 +923,36 @@ export type PullResult = { applied: number; removed: number; tables: Tables | nu
  * متأخرة عن سيرفر (وقتها النسخة السحابية بتبان «أحدث» وهي أقدم). العلامة دي
  * بتضمن إن أي تعديل على الجهاز بيتدفع قبل ما أي سحب يلمسه.
  */
+const QUAR_KEY = 'mkp-sync-quarantine'
+
+/** 516: الصفوف اللي السيرفر رفضها — بتتحفظ باسمها عشان تبان للمستخدم والمراجع */
+export function quarantineRows(rows: { entity: string; row_id: string; status: number; message: string }[]) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(QUAR_KEY) || '[]') as unknown[]
+    const at = new Date().toISOString()
+    const merged = [...rows.map((r) => ({ ...r, at })), ...raw].slice(0, 200)
+    localStorage.setItem(QUAR_KEY, JSON.stringify(merged))
+  } catch {
+    /* ignore */
+  }
+}
+
+export function quarantinedRows(): { entity: string; row_id: string; status: number; message: string; at: string }[] {
+  try {
+    return JSON.parse(localStorage.getItem(QUAR_KEY) || '[]') as { entity: string; row_id: string; status: number; message: string; at: string }[]
+  } catch {
+    return []
+  }
+}
+
+export function clearQuarantine() {
+  try {
+    localStorage.removeItem(QUAR_KEY)
+  } catch {
+    /* ignore */
+  }
+}
+
 const DIRTY_KEY = 'mkp-local-edits'
 
 function readDirty(): Record<string, Record<string, string>> {
@@ -1581,12 +1674,61 @@ export function dedupeSaleNumbers(t: Tables): { tables: Tables; changed: number 
 }
 
 /** Full sync round: push local changes, then pull others'. */
+/**
+ * 516: إصلاح محلي — أي حقل قيمته نفس طابعه في `__mt` معناه طابع اتسرّب جوه
+ * البيانات (شوفناه في صف `tables`: name/zone/businessId كلهم تواريخ). بنشيل
+ * الحقل البايظ من النسخة المحلية، فالصف يتبعت نظيف بدل ما يتعزل كل دورة.
+ */
+export function repairStampLeaks(t: Tables): { tables: Tables; fixed: { entity: string; id: string; fields: string[] }[] } {
+  const out = { ...t } as unknown as Record<string, unknown>
+  const fixed: { entity: string; id: string; fields: string[] }[] = []
+  for (const entity of ENTITIES) {
+    const list = (out[entity] as unknown as Record<string, unknown>[]) || []
+    if (!Array.isArray(list)) continue
+    let touched = false
+    const nextList = list.map((row) => {
+      if (!row || typeof row !== 'object') return row
+      const mt = (row.__mt && typeof row.__mt === 'object' ? (row.__mt as Record<string, string>) : null) as Record<string, string> | null
+      if (!mt) return row
+      const bad: string[] = []
+      for (const [k, v] of Object.entries(row)) {
+        if (k === 'id' || k === '__mt') continue
+        if (typeof v === 'string' && mt[k] && v === mt[k]) bad.push(k)
+      }
+      if (!bad.length) return row
+      const clean = { ...row }
+      bad.forEach((k) => delete clean[k])
+      touched = true
+      fixed.push({ entity, id: String(row.id || ''), fields: bad })
+      return clean
+    })
+    if (touched) (out[entity] as unknown) = nextList
+  }
+  return { tables: out as unknown as Tables, fixed }
+}
+
 export async function syncNow(
   data: Tables,
   businessId: string,
   cloudKey: string,
   canWrite?: (perm: string) => boolean
-): Promise<{ pushed: number; deleted: number; applied: number; removed: number; tables: Tables | null; cursor: number }> {
+): Promise<{
+  pushed: number
+  deleted: number
+  applied: number
+  removed: number
+  tables: Tables | null
+  cursor: number
+  /** 516: صفوف رفضها السيرفر واتعزلت — لازم تبان للمستخدم */
+  quarantined: { entity: string; row_id: string; status: number; message: string }[]
+  /** 516: حقول بايظة اتصلحت محليًا قبل الرفع */
+  repaired: { entity: string; id: string; fields: string[] }[]
+}> {
+  // 516: نصلّح أي طابع اتسرّب جوه البيانات **قبل** أي رفع، وإلا صف واحد يحبس الكل
+  const repairedRes = repairStampLeaks(data)
+  const fixed = repairedRes.fixed
+  const clean = fixed.length ? repairedRes.tables : data
+  data = clean
   await ensureMembership(cloudKey)
   await refreshClaimCode(cloudKey)
   // the "already uploaded" snapshot is per account: after the platform owner
@@ -1629,7 +1771,9 @@ export async function syncNow(
     applied: q.applied + (after?.applied || 0),
     removed: q.removed + (after?.removed || 0),
     tables: tables || (deduped.changed ? merged : null),
-    cursor
+    cursor,
+    quarantined: p.quarantined || [],
+    repaired: fixed
   }
 }
 

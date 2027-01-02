@@ -2000,7 +2000,20 @@ function applyRows(
       const serverValue = r.payload ? signature(r.payload as Record<string, unknown>) : ''
       const summary = describeChange(idx >= 0 ? (list[idx] as Record<string, unknown>) : undefined, r.payload as Record<string, unknown>)
       logConflict(next, entity, r.row_id, 'server', { localValue, serverValue, localAt, serverAt, summary: summary + diffText })
-      noteOverwritten({ at: new Date().toISOString(), entity, rowId: r.row_id, localAt, serverAt, localValue, serverValue, summary })
+      noteOverwritten({
+        at: new Date().toISOString(),
+        entity,
+        rowId: r.row_id,
+        localAt,
+        serverAt,
+        localValue,
+        serverValue,
+        // 562: السطر لازم يقول حاجة مفهومة دايمًا — الفاضي كان بيظهر كأنه «مفيش سبب»
+        summary:
+          summary ||
+          diffText ||
+          `نسخة السيرفر أحدث (${entity}${entity === 'branches' || entity === 'users' ? ' — تعريف مشترك بين الأجهزة' : ''})`
+      })
     }
     if (r.deleted) {
       if (idx >= 0) {

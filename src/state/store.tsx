@@ -4608,18 +4608,50 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       try {
         const sale = (dataRef.current.sales || []).find((x) => x.id === saleId)
         if (!sale) return
+        /**
+         * 561: **الفاتورة القديمة تتسلسل الأول.** فاتورة صادرة قبل تفعيل السلسلة
+         * مالهاش `zatcaChain`؛ الإشعار عليها كان بيبدأ سلسلة جديدة (ICV 1 وPIH
+         * أصفار). دلوقتي: الفاتورة تاخد ICV وهاش من السلسلة الحالية، وبعدها
+         * الإشعار ياخد ICV + 1 وPIH = هاش فاتورته.
+         */
+        let saleChain = sale.zatcaChain
+        if (!saleChain || !saleChain.hash) {
+          const docs = (dataRef.current.sales || []).flatMap((x) => {
+            const out: { icv: number; hash: string }[] = []
+            if (x.id !== sale.id && x.zatcaChain?.hash) out.push({ icv: Number(x.icv) || 0, hash: x.zatcaChain.hash })
+            for (const c of x.creditNotes || []) if (c.hash) out.push({ icv: Number(c.icv) || 0, hash: c.hash })
+            return out
+          })
+          const top = docs.slice().sort((a, b) => b.icv - a.icv)[0]
+          const pih = top?.hash || GENESIS_PIH
+          const icv = sale.icv || (top?.icv || 0) + 1
+          const uuid = saleChain?.uuid || invoiceUuid()
+          const hash = await chainHash(canonicalInvoice({ ...sale, icv }, business?.taxNumber || ''), pih)
+          saleChain = { uuid, hash, pih, icv, at: saleChain?.at || sale.at, status: 'pending-certificate' as const }
+          update('sales', saleId, { icv, zatcaChain: saleChain })
+          diag('ZATCA', 'chain-backfill', `#${sale.number} icv=${icv}`)
+        }
         const notes = sale.creditNotes || []
         const out: NonNullable<typeof sale.creditNotes> = []
+        let prevHash = saleChain.hash
+        let prevIcv = Number(saleChain.icv) || 0
         for (const c of notes) {
           if (c.hash) {
             out.push(c)
+            prevHash = c.hash
+            prevIcv = Number(c.icv) || prevIcv
             continue
           }
+          // 561: PIH = هاش المستند اللي قبله في السلسلة (فاتورة أو إشعار)
+          const pih = c.pih && c.pih !== GENESIS_PIH ? c.pih : prevHash
+          const icv = Number(c.icv) || prevIcv + 1
           // eslint-disable-next-line no-await-in-loop
-          const hash = await chainHash(`${c.uuid}|${c.pih}|${c.amount.toFixed(2)}|${sale.number}`, c.pih)
-          out.push({ ...c, hash })
+          const hash = await chainHash(`${c.uuid}|${pih}|${c.amount.toFixed(2)}|${sale.number}`, pih)
+          out.push({ ...c, pih, icv, hash })
+          prevHash = hash
+          prevIcv = icv
         }
-        if (out.some((c, i) => c.hash !== notes[i]?.hash)) {
+        if (out.some((c, i) => c.hash !== notes[i]?.hash || c.pih !== notes[i]?.pih)) {
           update('sales', saleId, { creditNotes: out })
           diag('ZATCA', 'credit-note', `#${sale.number} ${out.length} إشعار`)
         }

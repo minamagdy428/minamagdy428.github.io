@@ -14,6 +14,10 @@ import { cartTotals, taxModeOf } from '@/lib/cart'
 import { Badge, Card, Empty, Field, Modal, useToast } from '@/components/ui'
 import { Icon } from '@/components/icons'
 import { Receipt, printReceipt } from '@/components/Receipt'
+import { printSaleThermal } from '@/lib/thermal-receipt'
+import { qrDataURL } from '@/lib/qr'
+import { usesZatca, zatcaQrPayload } from '@/lib/zatca'
+import { dateKeyIn } from '@/lib/utils'
 import { money, num, productEmoji, sum, uid } from '@/lib/utils'
 import { priceForChannel } from '@/lib/pricing'
 import { loyaltyOf, maxRedeemAmount } from '@/lib/loyalty'
@@ -1963,6 +1967,34 @@ export default function POSPage() {
           <>
             <button className="btn-dark" onClick={() => setReceipt(null)}>
               {tx('إغلاق')}
+            </button>
+            <button
+              className="btn-soft"
+              onClick={async () => {
+                if (!receipt) return
+                try {
+                  // 588: الإيصال الحقيقي على الطابعة الحرارية (ESC/POS) — لو مفيش طابعة متوصلة بنقولها
+                  const brand = (data.brands || []).find((b) => b.id === (branch?.brandId || (data.brands || []).find((x) => x.businessId === business.id)?.id))
+                  const qrPayload = receipt.zatca?.qr
+                    ? receipt.zatca.qr
+                    : usesZatca(business)
+                      ? zatcaQrPayload({
+                          sellerName: brand?.name || business.name,
+                          vatNumber: business.taxNumber || '',
+                          at: receipt.at,
+                          totalWithVat: receipt.total - (receipt.tip || 0),
+                          vatAmount: receipt.tax || 0
+                        })
+                      : `${business.accountNumber}|${receipt.number}|${(receipt.total - (receipt.tip || 0)).toFixed(2)}|${dateKeyIn(receipt.at, business.timezone)}`
+                  const qr = await qrDataURL(qrPayload).catch(() => undefined)
+                  const res = await printSaleThermal(receipt, business, brand, qr)
+                  toast.push(res === 'printed' ? tx('طُبعت على الطابعة الحرارية') : tx('مفيش طابعة حرارية متوصلة — وصّلها من الإعدادات ← الطابعة والميزان'), res === 'printed' ? 'ok' : 'err')
+                } catch (e) {
+                  toast.push(String((e as Error)?.message || e), 'err')
+                }
+              }}
+            >
+              <Icon name="printer" size={16} /> {tx('طباعة حرارية')}
             </button>
             <button className="btn-gold" onClick={printReceipt}>
               <Icon name="printer" size={16} /> {tx('طباعة')}

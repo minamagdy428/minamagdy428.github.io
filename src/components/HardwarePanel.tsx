@@ -18,6 +18,7 @@ import {
   usbSupported,
   connectSerial,
   connectUsb,
+  setActiveTransport,
   type Transport
 } from '@/lib/escpos'
 
@@ -59,6 +60,7 @@ export function HardwarePanel() {
       if (prefs.transport === 'serial' && !serialSupported()) throw new Error('serial-unsupported')
       const t = prefs.transport === 'usb' ? await withTimeout(connectUsb(), 20_000) : await withTimeout(connectSerial(prefs.baud), 20_000)
       setPrinter(t)
+      setActiveTransport(t)
       setStatus(`${tx('الطابعة متوصلة')}: ${t.label}`)
       toast.push(`${tx('الطابعة متوصلة')}: ${t.label}`)
     } catch (e) {
@@ -88,6 +90,7 @@ export function HardwarePanel() {
     setBusy(true)
     try {
       await printer.close()
+      setActiveTransport(null)
       setPrinter(null)
       setStatus(tx('اتفصلت الطابعة'))
     } catch (e) {

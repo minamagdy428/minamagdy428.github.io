@@ -84,6 +84,19 @@ export function toRaster(rgba: Uint8ClampedArray | Uint8Array, width: number, he
 
 export type Transport = { kind: 'serial' | 'usb'; label: string; write: (b: Uint8Array) => Promise<void>; close: () => Promise<void> }
 
+/**
+ * 588: الطابعة المتوصلة بتفضل معروفة على مستوى التطبيق — الكاشير بيطبع من
+ * شاشة البيع بعد كده من غير ما يوصّل تاني. (الجلسة بس: إعادة تحميل الصفحة
+ * بترجّع الاختيار، لأن المتصفح بيفقد المنفذ.)
+ */
+let activeTransport: Transport | null = null
+export function setActiveTransport(t: Transport | null) {
+  activeTransport = t
+}
+export function getActiveTransport(): Transport | null {
+  return activeTransport
+}
+
 type AnyWin = Window & {
   showSerialPortPicker?: () => Promise<unknown>
   serial?: { requestPort: (o?: unknown) => Promise<SerialPortLike> }

@@ -1040,6 +1040,7 @@ export default function POSPage() {
                   <div className="flex items-end justify-between w-full">
                     <span className="text-[12.5px] font-bold text-gold-200">
                       {money(priceOf({ id: p.id, price: p.price }, 1), cur)}
+                      {p.soldByWeight ? <span className="text-[10px] font-bold text-slate-300"> / {tx('كجم')}</span> : null}
                     </span>
                     {p.trackStock && <span className={`text-[10.5px] ${p.stock <= p.lowStock ? 'text-coral' : 'text-slate-400'}`}>{p.stock}</span>}
                   </div>
@@ -1141,7 +1142,7 @@ export default function POSPage() {
                   <button className="w-7 h-7 rounded-lg bg-white/5 hover:bg-white/10 grid place-items-center" onClick={() => changeQty(l.id, -1)}>
                     <Icon name="minus" size={13} />
                   </button>
-                  <span className="text-[12px] font-bold w-6 text-center">{l.qty}</span>
+                  <span className={`text-[12px] font-bold text-center ${l.soldByWeight ? 'min-w-14' : 'w-6'}`}>{l.soldByWeight ? weightLabel(l.qty) : l.qty}</span>
                   <button className="w-7 h-7 rounded-lg bg-white/5 hover:bg-white/10 grid place-items-center" onClick={() => changeQty(l.id, 1)}>
                     <Icon name="plus" size={13} />
                   </button>

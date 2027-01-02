@@ -10,6 +10,7 @@ import { usesZatca, zatcaQrPayload } from '@/lib/zatca'
 import { dateKeyIn } from '@/lib/utils'
 import { refundState } from '@/lib/pay'
 import { isDemo } from '@/lib/demo-mode'
+import { weightLabel } from '@/lib/barcode'
 
 export function Receipt({
   sale,
@@ -127,7 +128,7 @@ export function Receipt({
         <div key={l.id} style={{ marginBottom: 4 }}>
           <div className="r-row">
             <span>
-              {l.name} × <bdi>{l.qty}</bdi>
+              {l.name} × <bdi>{l.soldByWeight ? weightLabel(l.qty) : l.qty}</bdi>
             </span>
             <span>
               <bdi>{money((l.price + l.mods.reduce((a, m) => a + m.price, 0)) * l.qty, cur)}</bdi>

@@ -175,7 +175,7 @@ export function Receipt({
       ) : null}
       {refundState(sale) !== null ? (
         <div className="r-center" style={{ border: '1px solid #c0392b', color: '#c0392b', fontWeight: 900, fontSize: 11, padding: '2px 4px', margin: '2px 0' }}>
-          {tx(refundState(sale) === 'refunded' ? 'مستند مُسترجع — Refunded' : 'مسترجع جزئيًا — Partially refunded')}
+          {tx(refundState(sale) === 'refunded' ? 'مستند مُسترجع' : 'مسترجع جزئيًا')}
         </div>
       ) : null}
       <div className="r-row" style={{ fontWeight: 800, fontSize: 15, marginTop: 4 }}>
@@ -216,7 +216,7 @@ export function Receipt({
           {sale.refundedAt ? (
             <div className="r-row" style={{ fontSize: 11 }}>
               <span>{tx('تاريخ الاسترجاع')}</span>
-              <span>{new Date(sale.refundedAt).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })}</span>
+              <span>{fmtDateTime(sale.refundedAt)}</span>
             </div>
           ) : null}
           {sale.refundedBy ? (

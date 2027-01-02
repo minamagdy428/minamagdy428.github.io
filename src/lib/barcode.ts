@@ -45,3 +45,46 @@ export function weightLabel(kg: number): string {
   const n = Math.round((Number(kg) || 0) * 1000) / 1000
   return `${n} كجم`
 }
+
+export type ScaleHit =
+  | { kind: 'weight'; plu: string; kg: number; raw: string }
+  | { kind: 'price'; plu: string; price: number; raw: string }
+
+/**
+ * باركود الميزان بصيغتيه:
+ * - وزن: `2` + PLU(5) + وزن بالجرام(5) + تحقق — مثال 2 00123 01500 7 = 1.5 كجم من الصنف 00123
+ * - سعر: `22` + PLU(5) + السعر بالقروش(5) + تحقق — مثال 22 00123 03000 7 = 30.00 جنيه
+ * الكاشير بيحوّل السعر لكيلو بسعر الكيلو للصنف (السعر ÷ سعر الكيلو)،
+ * فالسطر في الفاتورة يفضل بالوزن زي أي صنف بالوزن.
+ * ⚠️ ده متحقق بالمحاكاة بس — التأكيد النهائي على ميزان حقيقي.
+ */
+export function scaleBarcodeCandidates(code: string): ScaleHit[] {
+  const digits = String(code || '').replace(/\D/g, '')
+  const out: ScaleHit[] = []
+  const add = (h: ScaleHit) => {
+    if (!h.plu) return
+    if (h.kind === 'weight' && !(h.kg > 0)) return
+    if (h.kind === 'price' && !(h.price > 0)) return
+    if (out.some((x) => x.kind === h.kind && x.plu === h.plu && (x as { kg?: number }).kg === (h as { kg?: number }).kg && (x as { price?: number }).price === (h as { price?: number }).price)) return
+    out.push(h)
+  }
+  const body = digits.slice(0, 13)
+  if (body.startsWith('22')) {
+    // سعر: القيمة آخر 5 أرقام قبل رقم التحقق
+    const value = Number(body.slice(7, 12))
+    add({ kind: 'price', plu: body.slice(2, 7), price: Math.round(value) / 100, raw: body })
+    return out
+  }
+  if (body.startsWith('2')) {
+    const grams = Number(body.slice(6, 11))
+    add({ kind: 'weight', plu: body.slice(1, 6), kg: Math.round(grams) / 1000, raw: body })
+  }
+  return out
+}
+
+/** وزن من سعر مقروء من الميزان: السعر ÷ سعر الكيلو */
+export function kgFromPrice(price: number, pricePerKg: number): number {
+  const p = Number(pricePerKg) || 0
+  if (!(p > 0)) return 0
+  return Math.round(((Number(price) || 0) / p) * 1000) / 1000
+}

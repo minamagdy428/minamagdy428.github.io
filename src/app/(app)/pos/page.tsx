@@ -17,7 +17,7 @@ import { Receipt, printReceipt } from '@/components/Receipt'
 import { money, num, productEmoji, sum, uid } from '@/lib/utils'
 import { priceForChannel } from '@/lib/pricing'
 import { loyaltyOf, maxRedeemAmount } from '@/lib/loyalty'
-import { weightBarcodeCandidates, weightLabel } from '@/lib/barcode'
+import { kgFromPrice, scaleBarcodeCandidates, weightBarcodeCandidates, weightLabel } from '@/lib/barcode'
 import type { CartLine, CartMod, ModifierGroup, OrderType, PaymentMethod, Product, ProductVariant, Sale } from '@/lib/types'
 import { ORDER_TYPES, PAYMENT_METHODS } from '@/lib/types'
 import { isDemo } from '@/lib/demo-mode'
@@ -111,6 +111,12 @@ export default function POSPage() {
     }
     // باركود ميزان: بنعرض الصنف اللي Enter هيختاره بالظبط — مش كل اللي PLU بتاعه جزء من الرقم
     const scaleHit = (() => {
+      // باركود الميزان بالسعر (`22` + PLU + سعر): بنطابق الـPLU برضه
+      const priced = scaleBarcodeCandidates(q).find((h) => h.kind === 'price')
+      if (priced) {
+        const hit = all.find((p) => !!num(p.plu) && num(p.plu) === num(priced.plu))
+        if (hit) return hit.id
+      }
       const cands = weightBarcodeCandidates(q)
       if (!cands.length) return null
       for (const c of cands) {
@@ -137,15 +143,25 @@ export default function POSPage() {
   const barcodeHint = useMemo(() => {
     const digits = q.replace(/\D/g, '')
     if (digits.length < 8 || digits.length !== q.trim().length) return null
+    const num = (v?: string) => String(v || '').replace(/\D/g, '').replace(/^0+/, '')
+    const allActive = rows<Product>('products').filter((p) => p.active)
+    // باركود بالسعر (`22` + PLU + سعر): الوزن = السعر ÷ سعر الكيلو للصنف
+    const priced = scaleBarcodeCandidates(q).find((h) => h.kind === 'price')
+    if (priced && priced.kind === 'price') {
+      const hit = allActive.find((p) => !!num(p.plu) && num(p.plu) === num(priced.plu))
+      const kg = hit ? kgFromPrice(priced.price, priceAt(hit, branch?.id)) : 0
+      return hit
+        ? { ok: true as const, name: hit.name, kg, plu: priced.plu, price: priced.price }
+        : { ok: false as const, name: '', kg: 0, plu: priced.plu, price: priced.price }
+    }
     const cands = weightBarcodeCandidates(q)
     if (!cands.length) return null
-    const all = rows<Product>('products').filter((p) => p.active)
-    const num = (v?: string) => String(v || '').replace(/\D/g, '').replace(/^0+/, '')
+    const all = allActive
     for (const c of cands) {
       const hit = all.find((p) => !!num(c.plu) && num(p.plu) === num(c.plu))
-      if (hit) return { ok: true as const, name: hit.name, kg: c.kg, plu: c.plu }
+      if (hit) return { ok: true as const, name: hit.name, kg: c.kg, plu: c.plu, price: undefined as number | undefined }
     }
-    return { ok: false as const, name: '', kg: 0, plu: cands[cands.length - 1].plu }
+    return { ok: false as const, name: '', kg: 0, plu: cands[cands.length - 1].plu, price: undefined as number | undefined }
   }, [q, data.products, business])
 
   /** أول متغير مطابق للبحث — عشان الكاشير يفتح على المتغير مباشرة */
@@ -787,6 +803,19 @@ export default function POSPage() {
         if (lines.length) hold()
       } else if (e.key === 'Enter' && (!typing || inSearch) && !payOpen) {
         try {
+        // باركود الميزان بالسعر (`22` + PLU + سعر): الوزن = السعر ÷ سعر الكيلو
+        const pricedHit = scaleBarcodeCandidates(q).find((h) => h.kind === 'price')
+        if (pricedHit && pricedHit.kind === 'price') {
+          const allP = rows<Product>('products').filter((p) => p.active)
+          const numP = (v?: string) => String(v || '').replace(/\D/g, '').replace(/^0+/, '')
+          const byPlu = allP.find((p) => !!numP(p.plu) && numP(p.plu) === numP(pricedHit.plu))
+          const kg = byPlu ? kgFromPrice(pricedHit.price, priceAt(byPlu, branch?.id)) : 0
+          if (byPlu && kg > 0) {
+            e.preventDefault()
+            addWeightLine(byPlu, kg)
+            return
+          }
+        }
         // باركود الميزان: بنجرّب كل تفسيرات الصيغة ونطابق PLU مع الأصناف
         const candidates = weightBarcodeCandidates(q)
         if (candidates.length) {
@@ -1004,8 +1033,13 @@ export default function POSPage() {
             {barcodeHint ? (
               <div className={`mt-1 text-[11px] font-bold ${barcodeHint.ok ? 'text-mint' : 'text-coral'}`}>
                 {barcodeHint.ok
-                  ? `${tx('باركود ميزان')}: ${barcodeHint.name} · ${weightLabel(barcodeHint.kg)} — ${tx('دوس Enter')}`
+                  ? barcodeHint.price !== undefined
+                    ? `${tx('باركود ميزان (سعر)')}: ${barcodeHint.name} · ${money(barcodeHint.price, cur)} → ${weightLabel(barcodeHint.kg)} — ${tx('دوس Enter')}`
+                    : `${tx('باركود ميزان')}: ${barcodeHint.name} · ${weightLabel(barcodeHint.kg)} — ${tx('دوس Enter')}`
                   : `${tx('باركود وزن لصنف مش موجود')} — PLU ${barcodeHint.plu}`}
+                <div className="mt-0.5 text-[10px] font-normal text-slate-400">
+                  {tx('متحقق بالمحاكاة — محتاج ميزان حقيقي للتأكيد')}
+                </div>
               </div>
             ) : null}
           </div>

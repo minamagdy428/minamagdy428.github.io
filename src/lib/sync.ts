@@ -1990,7 +1990,14 @@ function applyRows(
     // 463: الصف المتطابق مايتطبّقش ولا يتختم ولا يتسجل تعارض — **بغض النظر عن
     // الأوقات**. المقارنة على المحتوى مش على `updatedAt`: صفوف قديمة مالهاش `__rev`
     // كانت كل دورة تتحسب «السيرفر أحدث» → تتطبق → تتختم → الدورة الجاية نفس الحكاية.
-    if (!r.deleted && !diff) {
+    /**
+     * 585 (P0 — **ضياع فواتير بين جهازين**): «محتوى متطابق» معناها إن فيه صف
+     * محلي بنفس المحتوى. صف **مش موجود عندنا** (idx < 0) كان `diff` بيطلع null
+     * (مفيش حاجة نقارن بيها) فالكود كان يعتبره «متطابق» ويتخطاه — يعني أي فاتورة
+     * أو صنف اتعمل على جهاز تاني **ماكانش بينزل خالص**، والمؤشر يعدّيها.
+     * اتشافت عمليًا: جهاز B عنده 222 فاتورة، وجهاز A باع #3576، وB فضل 222.
+     */
+    if (!r.deleted && !diff && idx >= 0) {
       snap[entity] = { ...(snap[entity] || {}), [r.row_id]: signature((r.payload || {}) as Record<string, unknown>) }
       if (r.updated_at) snap[atBucket] = { ...(snap[atBucket] || {}), [r.row_id]: r.updated_at }
       continue
@@ -1999,8 +2006,9 @@ function applyRows(
       // تعديل محلي لسه ما اترفعش = «مستني رفع» مش «تعارض». بيتسجل تعارض بس
       // لو فيه حقل مختلف فعلًا (وسطربعة واحدة لكل صف في الجلسة).
       if (diff) logConflict(next, entity, r.row_id, 'local', { summary: 'مستني رفع' + diffText })
-    } else if (!serverNewer && !(entity === 'sales' && idx >= 0)) {
+    } else if (idx >= 0 && !serverNewer && entity !== 'sales') {
       // 489: فاتورة موجودة في السحابة رقمها من السحابة حتى لو نسختنا المحلية «أحدث»
+      // 585: وده **بس** لو فيه نسخة محلية. الصف الجديد من جهاز تاني لازم ينزل.
       continue
     }
     if (revTie && localSig !== signature((r.payload || {}) as Record<string, unknown>)) {
@@ -2170,14 +2178,28 @@ export async function pullChanges(
     // 410: السجل يفضل على السيرفر — مابنزّلوش للجهاز
     for (const x of meta) if (x.deleted) serverDeleted.add(`${x.entity}:${x.row_id}`)
     const pageMax = meta.reduce((acc, m) => Math.max(acc, Number(m.rev) || 0), 0)
-    if (pageMax > maxRev) maxRev = pageMax
     const changed = meta.filter((m) => m.entity !== 'auditLog' && revIndex.get(`${m.entity}:${m.row_id}`) !== Number(m.rev))
     const rows = changed.length
       ? await rest<SyncRow[]>(
           `sync_rows?cloud_key=eq.${key}&rev=in.(${changed.map((m) => Number(m.rev)).join(',')})&select=entity,row_id,rev,deleted,payload`
         )
       : []
-    const r = applyRows(rows.filter((x) => x.entity !== 'auditLog'), next, snap, me, businessId, foreignRows, scope)
+    const pageRows = rows.filter((x) => x.entity !== 'auditLog')
+    const r = applyRows(pageRows, next, snap, me, businessId, foreignRows, scope)
+    /**
+     * 585 (P0): **المؤشر مايتقدّمش على صفوف ما اتعالجتش.** كان المؤشر بياخد
+     * `pageMax` من الميتاداتا حتى لو ولا صف اتطبّق، فالفاتورة تتفوّت للأبد
+     * (B شاف `lastRev` بيتقدّم و`applied=0` و#3576 عمرها ما وصلت).
+     * دلوقتي: صفحة فيها صفوف وما اتطبّقش ولا واحد منها = وقوف هنا، المؤشر
+     * يفضل مكانه، والصفوف تتحاول تاني الدورة الجاية — وبنسجلها للمراجعة.
+     */
+    const stalled = pageRows.length > 0 && r.applied === 0 && r.removed === 0
+    if (stalled) {
+      pullStalls.push({ rev: pageMax, fetched: pageRows.length, page, applied: r.applied })
+      if (typeof console !== 'undefined') console.warn('[sync] pull stalled — rows fetched but none applied', { page, rev: pageMax, fetched: pageRows.length })
+      break
+    }
+    if (pageMax > maxRev) maxRev = pageMax
     applied += r.applied
     outOfScope += r.outOfScope || 0
     removed += r.removed
@@ -2648,12 +2670,18 @@ export type LastSyncError = {
  * 541: تتبّع زمني للدورة — كل مرحلة باسمها ومدتها. ده اللي بيحدد **فين** الدورة
  * بتعلّق بدل التخمين. بيتكتب في `mkp-sync-trace` في آخر الدورة (وأول 20 مرحلة).
  */
+/**
+ * 585: صفوف وصلت من السيرفر وما اتطبّقتش — بتتسجل هنا عشان تبان في التتبع
+ * وفي `mkp-sync-errors`، ومؤشر السحب **مايتقدّمش** عليها.
+ */
+let pullStalls: { rev: number; fetched: number; page: number; applied: number }[] = []
 let traceRows: { stage: string; ms: number; at: string; note?: string }[] = []
 let traceLast = 0
 /** 544: كل نداء شبكة بيتسجل باسمه ومدته والمرحلة اللي كان فيها */
 let netLog: { method: string; path: string; ms: number; stage: string; status?: number }[] = []
 let currentStage = 'idle'
 export function traceStart() {
+  pullStalls = []
   traceRows = []
   netLog = []
   currentStage = 'start'
@@ -2669,7 +2697,13 @@ export function traceFlush(extra?: Record<string, unknown>) {
   try {
     localStorage.setItem(
       'mkp-sync-trace',
-      JSON.stringify({ at: new Date().toISOString(), stages: traceRows.slice(0, 20), net: netLog.slice(0, 40), ...(extra || {}) })
+      JSON.stringify({
+        at: new Date().toISOString(),
+        stages: traceRows.slice(0, 20),
+        net: netLog.slice(0, 40),
+        ...(pullStalls.length ? { stalls: pullStalls.slice(0, 10) } : {}),
+        ...(extra || {})
+      })
     )
   } catch {
     /* ignore */

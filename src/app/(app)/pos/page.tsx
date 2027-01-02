@@ -208,6 +208,13 @@ export default function POSPage() {
   const paid = sum(effectivePayments.map((p) => p.amount))
   const remaining = Math.round((total - paid) * 100) / 100
 
+  /**
+   * 547: **الإيصال بيقرا الفاتورة الحية.** هاش سلسلة ZATCA بيتحسب بعد الحفظ
+   * (async)، فالنسخة اللي في الحالة وقت الفتح مالهاش hash — والـQR كان بيطلع
+   * 5 tags من غير tag 6. بنقرا أحدث نسخة من نفس الفاتورة من المخزن.
+   */
+  const liveReceipt = receipt ? (data.sales || []).find((x) => x.id === receipt.id) || receipt : null
+
   const openProduct = (p: Product) => {
     // صنف بالوزن: الكاشير بيكتب الكيلو الأول — مش قطعة واحدة
     if (p.soldByWeight) {
@@ -1971,26 +1978,27 @@ export default function POSPage() {
             <button
               className="btn-soft"
               onClick={async () => {
-                if (!receipt) return
+                const live = liveReceipt
+                if (!live) return
                 try {
                   // 588: الإيصال الحقيقي على الطابعة الحرارية (ESC/POS) — لو مفيش طابعة متوصلة بنقولها
                   const brand = (data.brands || []).find((b) => b.id === (branch?.brandId || (data.brands || []).find((x) => x.businessId === business.id)?.id))
                   // 541: نفس دالة الإيصال على الشاشة — مفيش نسختين من الـQR
-                  const qrPayload = receipt.zatca?.qr
-                    ? receipt.zatca.qr
-                    : usesZatca(business) || receipt.zatcaChain?.hash || receipt.icv
+                  const qrPayload = live.zatca?.qr
+                    ? live.zatca.qr
+                    : usesZatca(business) || live.zatcaChain?.hash || live.icv
                       ? receiptQrPayload({
                           sellerName: brand?.name || business.name,
                           vatNumber: business.taxNumber || '',
-                          at: receipt.at,
-                          totalWithVat: receipt.total - (receipt.tip || 0),
-                          vatAmount: receipt.tax || 0,
-                          hash: receipt.zatcaChain?.hash,
-                          signature: receipt.zatca?.signature
+                          at: live.at,
+                          totalWithVat: live.total - (live.tip || 0),
+                          vatAmount: live.tax || 0,
+                          hash: live.zatcaChain?.hash,
+                          signature: live.zatca?.signature
                         })
-                      : `${business.accountNumber}|${receipt.number}|${(receipt.total - (receipt.tip || 0)).toFixed(2)}|${dateKeyIn(receipt.at, business.timezone)}`
+                      : `${business.accountNumber}|${live.number}|${(live.total - (live.tip || 0)).toFixed(2)}|${dateKeyIn(live.at, business.timezone)}`
                   const qr = await qrDataURL(qrPayload).catch(() => undefined)
-                  const res = await printSaleThermal(receipt, business, brand, qr)
+                  const res = await printSaleThermal(live, business, brand, qr)
                   toast.push(res === 'printed' ? tx('طُبعت على الطابعة الحرارية') : tx('مفيش طابعة حرارية متوصلة — وصّلها من الإعدادات ← الطابعة والميزان'), res === 'printed' ? 'ok' : 'err')
                 } catch (e) {
                   toast.push(String((e as Error)?.message || e), 'err')
@@ -2005,10 +2013,10 @@ export default function POSPage() {
           </>
         }
       >
-        {receipt && (
+        {liveReceipt && (
           <div className="receipt-preview">
           <Receipt
-            sale={receipt}
+            sale={liveReceipt}
             business={business}
             brand={(data.brands || []).find((b) => b.id === (branch?.brandId || (data.brands || []).find((x) => x.businessId === business.id)?.id))}
             extraPayments={(data.paymentTxns || []).filter((t) => t.invoiceId === receipt.id && t.status !== 'cancelled').map((t) => ({ name: tx(t.methodName), amount: t.direction === 'in' ? t.amount : -t.amount }))}

@@ -26,7 +26,7 @@ import { PERMISSIONS } from '@/lib/types'
 import { emptySeed } from '@/lib/seed-base'
 import { expectedCashOf } from '@/lib/metrics'
 import { clearUnsynced } from '@/lib/unsynced'
-import { highestKnownNumber, reserveNumberBlock, bootstrapPull, commitPullCursor, capAuditLog, getTombstones, isRowPending, markDeleted, markLocalEdit, mergeLocalOnlyRows, clearAllLocalEdits, pendingEditCount, pendingEditKeys, pendingEditsSummary, purgeSecretFields, quarantineSummary, saveLastSync } from '@/lib/sync'
+import { AUDIT_LOCAL_CAP, highestKnownNumber, reserveNumberBlock, bootstrapPull, commitPullCursor, capAuditLog, getTombstones, isRowPending, markDeleted, markLocalEdit, mergeLocalOnlyRows, clearAllLocalEdits, pendingEditCount, pendingEditKeys, pendingEditsSummary, purgeSecretFields, quarantineSummary, saveLastSync } from '@/lib/sync'
 import { mergeDocs } from '@/lib/merge-docs'
 import { approverChain, totalsOfShift } from '@/lib/reports'
 import { branchScopeIds, can as canAccess, missingBranch } from '@/lib/access'
@@ -173,7 +173,9 @@ function mergeStored(stored: Partial<Tables>, base?: Tables): Tables {
   // 551: سجلات محلية متضخمة (diagnostics 11,260 · auditLog 9,905) كانت بتتلف في
   // كل diff/merge وتاكل ~24 ثانية شغل محلي في الدورة. السقوف بقت صريحة.
   merged.diagnostics = (merged.diagnostics || []).slice(0, 200)
-  merged.auditLog = (merged.auditLog || []).slice(0, 500)
+  // 548: سجل التدقيق بيتحفظ بحد 5,000 صف مش 500 — السقف القديم كان بيقص
+  // الصفوف اللي بتنزل من السيرفر فورًا، فالجهاز الجديد يفضل على نفس العدد.
+  merged.auditLog = (merged.auditLog || []).slice(0, AUDIT_LOCAL_CAP)
   const nowIso = new Date().toISOString()
   const repaired: Record<string, number> = {}
   const bump = (k: string) => {

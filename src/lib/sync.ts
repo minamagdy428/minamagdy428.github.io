@@ -1511,6 +1511,10 @@ export async function pushChanges(
 export type PullResult = {
   applied: number
   removed: number
+  /** 540: الصفوف اللي السيرفر رجّعها في السحب ده */
+  fetched?: number
+  /** 540: صفوف اتخطت (نسخة السيرفر أقدم أو برّه نطاق الفرع) */
+  skipped?: number
   tables: Tables | null
   incomplete?: boolean
   cursor?: number
@@ -2181,6 +2185,10 @@ export async function pullChanges(
   const next: Tables = { ...data }
   let applied = 0
   let removed = 0
+  /** 540: الصفوف اللي السيرفر رجّعها (مش اللي اتطبّقت) — عشان التتبع يفرّق */
+  let fetched = 0
+  /** 540: صفوف اتخطت لأن نسخة السيرفر أقدم أو برّه النطاق */
+  let skipped = 0
   let maxSeen = ''
   /** صفوف فرعها برّه نطاق الجهاز — ماتنزّلتش (واللي عندنا محليًا بيفضل زي ما هو) */
   let outOfScope = 0
@@ -2252,6 +2260,8 @@ export async function pullChanges(
     }
     if (pageMax > maxRev) maxRev = pageMax
     applied += r.applied
+    fetched += pageRows.length
+    skipped += r.skippedOlder + (r.outOfScope || 0)
     outOfScope += r.outOfScope || 0
     removed += r.removed
     if (r.maxSeen > maxSeen) maxSeen = r.maxSeen
@@ -2323,9 +2333,22 @@ export async function pullChanges(
           `sync_rows?cloud_key=eq.${key}&rev=in.(${auditMeta.map((m) => Number(m.rev)).join(',')})&select=entity,row_id,rev,deleted,payload`
         )
         const ra = applyRows(auditRowsPull, next, snap, me, businessId, foreignRows, scope)
+        fetched += auditRowsPull.length
+        skipped += ra.skippedOlder
         applied += ra.applied
         removed += ra.removed
         auditGot += auditRowsPull.length
+        /**
+         * 548 (P0): **المؤشر مايتقدّمش غير لما الصفوف تتكتب فعلًا.** كان بيتقدّم
+         * من الميتاداتا مهما حصل، والصفوف تتقص عند التخزين — فالعدد يثبت والمؤشر
+         * يعدّي. دلوقتي: لو ولا صف اتعالج، بنقف والمؤشر يفضل مكانه.
+         */
+        const handledAudit = ra.applied + ra.skippedOlder + ra.removed
+        if (handledAudit === 0 && auditRowsPull.length > 0) {
+          pullStalls.push({ rev: auditCursor, fetched: auditRowsPull.length, page, applied: 0, older: 0, unknown: ra.unknownEntity, errors: ra.errorSkipped })
+          if (typeof console !== 'undefined') console.warn('[sync] audit pull stalled', { fetched: auditRowsPull.length })
+          break
+        }
         auditCursor = auditMeta.reduce((acc, m) => Math.max(acc, Number(m.rev) || 0), auditCursor)
         if (auditMeta.length < 250) break
       }
@@ -2386,7 +2409,7 @@ export async function pullChanges(
     cloudKey
   })
   // 473.2: المؤشر بيتكتب **بعد** ما الصفوف تتحفظ محليًا — `commitPullCursor`.
-  return { applied, removed, tables: applied || removed || keptLocal.length ? next : null, cursor: maxRev || sinceRev, keptLocal, outOfScope }
+  return { applied, removed, fetched, skipped, tables: applied || removed || keptLocal.length ? next : null, cursor: maxRev || sinceRev, keptLocal, outOfScope }
 }
 
 /**
@@ -2949,7 +2972,8 @@ export async function syncNow(
   // 540: العدّاد لازم يقول الحقيقة — السحب الأول بيسحب، ولو رفعنا حاجة بنعمل
   // سحب تأكيدي تاني، والصفوف اللي بتنزل بتحصل في **التاني**. قبل كده الملاحظة
   // كانت بتقول `applied=0` والصفوف نازلة فعلًا (خطر تشغيلي: المراقبة تقرا غلط).
-  traceMark('pull', `applied=${q.applied || 0}`)
+  // 540: تلات أرقام مع بعض — applied (نزل واتطبّق) · fetched (السيرفر رجّعه) · skipped (اتخطى)
+  traceMark('pull', `applied=${q.applied || 0} fetched=${q.fetched || 0} skipped=${q.skipped || 0}`)
   // 410: سحب ناقص = **ممنوع رفع**. جهاز بنسخة ناقصة ممكن يمسح بيانات السيرفر.
   if (q.incomplete) throw Object.assign(new Error('pull-incomplete'), { status: 0, code: 'pull-incomplete' })
   // 496: الترقيم **قبل** الرفع — الدمج ثم إعادة الترقيم ثم الرفع ثم سحب تأكيدي
@@ -2964,7 +2988,7 @@ export async function syncNow(
       after = await pullChanges(merged, businessId, cloudKey, scope)
       // 540: السحب التأكيدي هو اللي بينزّل صفوف الأجهزة التانية بعد الرفع —
       // بيتسجل بعدّاده لوحده عشان التتبع يوضّح الصفوف نزلت فين
-      traceMark('pull-confirm', `applied=${after.applied || 0} removed=${after.removed || 0}`)
+      traceMark('pull-confirm', `applied=${after.applied || 0} fetched=${after.fetched || 0} skipped=${after.skipped || 0}`)
     } catch {
       after = null
     }
@@ -2974,6 +2998,13 @@ export async function syncNow(
   // لو مقدمة على السيرفر، أي صف اتكتب قبله بدقايق بيتخطى للأبد (بيانات مش بتنزل).
   // 510: المؤشر = أعلى **rev** من السيرفر (مش وقت، ومش ساعة جهاز)
   const cursor = Math.max(Number(after?.cursor) || 0, Number(q.cursor) || 0)
+  /**
+   * 549: **الختم النهائي للتتبع.** `pushChanges` بتختم التتبع في آخرها، فأي مرحلة
+   * بعدها (زي `pull-confirm`) كانت بتتكتب في الذاكرة وعمرها ما بتوصل للقرص.
+   * بنختم هنا كمان بعد كل المراحل.
+   */
+  traceMark('sync-end', `applied=${q.applied + (after?.applied || 0)}`)
+  traceFlush({ pushed: p.pushed, refused: p.refused || [], applied: q.applied + (after?.applied || 0) })
   return {
     ...p,
     applied: q.applied + (after?.applied || 0),
@@ -3133,12 +3164,18 @@ export async function fetchAuditRows(
 }
 
 /** 410: سجل العمليات محليًا محدود — آخر 300 سطر بس (النسخة الكاملة على السيرفر). */
+/**
+ * 548: **سجل التدقيق مايتقصّش على 300 صف.** السقف ده كان بيخلي الجهاز الجديد
+ * ينزّل 500 صف كل دورة ويقصّهم لـ300 — فالعدد يفضل ثابت والمؤشر يعدّي، وكأن
+ * الصفوف بتضيع. السقف بقى 5,000 (الأحدث)، والحجم بيتحكم فيه سحب 500 صف/دورة.
+ */
+export const AUDIT_LOCAL_CAP = 5000
 export function capAuditLog<T extends Record<string, unknown>>(rows: T[]): T[] {
-  if (!Array.isArray(rows) || rows.length <= 300) return rows
+  if (!Array.isArray(rows) || rows.length <= AUDIT_LOCAL_CAP) return rows
   return rows
     .slice()
     .sort((a, b) => String((a as { at?: string }).at || '').localeCompare(String((b as { at?: string }).at || '')))
-    .slice(-300)
+    .slice(-AUDIT_LOCAL_CAP)
 }
 
 export async function fetchAllRows(cloudKey: string): Promise<Record<string, Record<string, unknown>[]>> {

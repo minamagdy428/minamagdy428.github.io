@@ -1164,7 +1164,14 @@ export async function pushChanges(
   const quarantined: { entity: string; row_id: string; status: number; message: string }[] = []
   let firstError: (Error & { status?: number }) | null = null
   const sent: Record<string, Record<string, string>> = {}
-  for (const [entity, rows] of byEntity) {
+  /**
+   * 579: **رفع الكيانات بالتوازي.** الرفع كان كيان ورا كيان، فالدورة = مجموع
+   * وقت كل كيان (8–14 طلب متتالي على شبكة موبايل = 9–25 ثانية). كل كيان مستقل
+   * (كل واحد بيكتب مفتاحه في `sent` لوحده)، فبنشغل ٣ كيانات في نفس الوقت:
+   * الدورة تبقى ≈ أبطأ كيان بدل مجموعهم.
+   */
+  const CONCURRENCY = 3
+  const pushEntity = async (entity: string, rows: SyncRow[]): Promise<void> => {
     /**
      * 547: كيانات التعريف (`businesses`/`users`) بتتغير نادرًا، ومهلة الرفع فيها
      * كانت بتاكل نص الدورة لما تعلّق. بنحاول مرة كل 5 دقايق بس، ولو فشلت تفضل
@@ -1176,7 +1183,7 @@ export async function pushChanges(
         const last = Number(sessionStorage.getItem(k) || 0)
         if (last && Date.now() - last < 5 * 60_000) {
           traceMark(`push:${entity}-skip`)
-          continue
+          return
         }
         sessionStorage.setItem(k, String(Date.now()))
       } catch {
@@ -1427,6 +1434,17 @@ export async function pushChanges(
       if (!firstError) firstError = wrapped
     }
   }
+
+  const queue = [...byEntity.entries()]
+  await Promise.all(
+    Array.from({ length: Math.min(CONCURRENCY, queue.length) }, async () => {
+      for (;;) {
+        const next = queue.shift()
+        if (!next) return
+        await pushEntity(next[0], next[1])
+      }
+    })
+  )
   // 533: النتيجة الجزئية بتروح مع الخطأ — عشان `mkp-last-sync-result` يبقى فيه
   // byEntity/deduped حتى لما الرفع يفشل (قبل كده كانوا بيختفوا خالص)
   if (firstError) {

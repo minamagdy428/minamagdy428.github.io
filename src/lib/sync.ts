@@ -2281,6 +2281,9 @@ export async function pullChanges(
   let skipped = 0
   /** 556: صفوف محتواها مطابق للموجود — معالجة مش ضايعة */
   let same = 0
+  /** 556: صفوف كيان مش معروف أو بلا payload — بتتخطى وبتتحسب */
+  let unknownTotal = 0
+  let errorTotal = 0
   let maxSeen = ''
   /** صفوف فرعها برّه نطاق الجهاز — ماتنزّلتش (واللي عندنا محليًا بيفضل زي ما هو) */
   let outOfScope = 0
@@ -2344,11 +2347,17 @@ export async function pullChanges(
      * بشكل طبيعي (`skippedOlder`) وما تتسجلش في `stalls`. اللي يتسجل ويوقف
      * المؤشر هو الحالات اللي مالهاش تفسير: كيان مش معروف، أو صف بلا payload.
      */
-    const stalled = pageRows.length > 0 && r.applied === 0 && r.removed === 0 && (r.unknownEntity > 0 || r.errorSkipped > 0)
-    if (stalled) {
-      pullStalls.push({ rev: pageMax, fetched: pageRows.length, page, applied: r.applied, older: r.skippedOlder, unknown: r.unknownEntity, errors: r.errorSkipped })
-      if (typeof console !== 'undefined') console.warn('[sync] pull stalled — rows fetched but none applied', { page, rev: pageMax, fetched: pageRows.length })
-      break
+    /**
+     * 556 (P0): **كيان مجهول بيتخطى، مش بيوقف السحب.** قبل كده 4 صفوف من كيان
+     * جديد قفلوا السحب عند أول صفحة (`applied=0` والصفوف اللي بعدهم عمرها ما
+     * وصلت) — وده اللي منع الفواتير تتنقل بين الأجهزة في أي اتجاه.
+     * الكود لازم يبقى متوافق مع الأحدث: أي كيان جديد يتسجل ويتخطى، والسحب يكمل.
+     */
+    if (r.unknownEntity > 0 || r.errorSkipped > 0) {
+      unknownTotal += r.unknownEntity
+      errorTotal += r.errorSkipped
+      if (typeof console !== 'undefined')
+        console.warn('[sync] skipped unknown/error rows (not blocking)', { page, unknown: r.unknownEntity, errors: r.errorSkipped })
     }
     if (pageMax > maxRev) maxRev = pageMax
     for (const s2 of r.skips) if (pullSkips.length < 20) pullSkips.push(s2)
@@ -2438,11 +2447,15 @@ export async function pullChanges(
          * من الميتاداتا مهما حصل، والصفوف تتقص عند التخزين — فالعدد يثبت والمؤشر
          * يعدّي. دلوقتي: لو ولا صف اتعالج، بنقف والمؤشر يفضل مكانه.
          */
-        const handledAudit = ra.applied + ra.skippedOlder + ra.removed
+        // 556: نفس القاعدة — بنسجل ونكمّل، مش بنوقف السحب
+        if (ra.unknownEntity > 0 || ra.errorSkipped > 0) {
+          unknownTotal += ra.unknownEntity
+          errorTotal += ra.errorSkipped
+        }
+        const handledAudit = ra.applied + ra.skippedOlder + ra.removed + ra.same
         if (handledAudit === 0 && auditRowsPull.length > 0) {
           pullStalls.push({ rev: auditCursor, fetched: auditRowsPull.length, page, applied: 0, older: 0, unknown: ra.unknownEntity, errors: ra.errorSkipped })
-          if (typeof console !== 'undefined') console.warn('[sync] audit pull stalled', { fetched: auditRowsPull.length })
-          break
+          if (typeof console !== 'undefined') console.warn('[sync] audit page without progress', { fetched: auditRowsPull.length })
         }
         auditCursor = auditMeta.reduce((acc, m) => Math.max(acc, Number(m.rev) || 0), auditCursor)
         if (auditMeta.length < 250) break
@@ -2521,8 +2534,15 @@ export async function pullChanges(
    * اتخطى · اتشال. أي صف مش محسوب معناه إنه ضاع — وساعتها المؤشر **مايتقدّمش**
    * (بنرجّعه لقيمته القديمة) عشان الصف يتجاب تاني الدورة الجاية بدل ما يتخطى للأبد.
    */
-  const accounted = applied + same + skipped + removed
+  const accounted = applied + same + skipped + removed + unknownTotal + errorTotal
   const unaccounted = Math.max(0, fetched - accounted)
+  /**
+   * 556: لو جبنا صفوف والمؤشر مااتحركش، ده عطل — بنسجله بصوت عالي مرة كل دورة
+   * بدل ما نستنى راوند مراجعة.
+   */
+  if (fetched > 0 && (maxRev || sinceRev) === sinceRev && typeof console !== 'undefined') {
+    console.warn('[sync] pull made no cursor progress', { fetched, applied, same, skipped, unknownTotal, errorTotal, sinceRev })
+  }
   if (unaccounted > 0 && typeof console !== 'undefined') {
     console.warn('[sync] unaccounted rows — cursor held', { fetched, accounted, unaccounted })
   }
@@ -3150,7 +3170,7 @@ export async function syncNow(
   })()
   traceMark(
     'pull',
-    `applied=${q.applied || 0} same=${q.same || 0} fetched=${q.fetched || 0} skipped=${q.skipped || 0} unaccounted=${q.unaccounted || 0} revIndexed=${revIndexed}`
+    `applied=${q.applied || 0} same=${q.same || 0} fetched=${q.fetched || 0} skipped=${q.skipped || 0} unaccounted=${q.unaccounted || 0} revIndexed=${revIndexed} cursor=${q.cursor || 0}`
   )
   // 410: سحب ناقص = **ممنوع رفع**. جهاز بنسخة ناقصة ممكن يمسح بيانات السيرفر.
   if (q.incomplete) throw Object.assign(new Error('pull-incomplete'), { status: 0, code: 'pull-incomplete' })

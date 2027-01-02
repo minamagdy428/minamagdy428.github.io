@@ -1036,8 +1036,17 @@ function setTombstones(t: Tombstones): void {
 }
 
 /** المستخدم مسح الصف بنفسه — ده الحذف الوحيد اللي بيترفع */
-export function markDeleted(entity: string, rowId: string): void {
+/**
+ * 558: حاجز على مستوى التخزين — أي محاولة تعليم حذف لصف عليه ICV أو هاش سلسلة
+ * بتترفض وتتسجل. المستند المُصدر مايتمسحش أبدًا.
+ */
+export function markDeleted(entity: string, rowId: string, issued = false): void {
   if (!entity || !rowId) return
+  if (issued) {
+    refusedDeletes.push({ entity, id: rowId })
+    if (typeof console !== 'undefined') console.warn('[sync] refused local delete of an issued document', entity, rowId)
+    return
+  }
   const t = getTombstones()
   t[entity] = { ...(t[entity] || {}), [rowId]: new Date().toISOString() }
   setTombstones(t)
@@ -2202,6 +2211,23 @@ function applyRows(
       })
     }
     if (r.deleted) {
+      /**
+       * 558 (P0 — مستند ضريبي اتمسح): **ممنوع أي مسح لصف عليه ICV أو هاش
+       * سلسلة.** حصل إن فاتورة #3613 كانت بنسختين، وبعد المزامنة اختفت نسخة
+       * كاملة من الجهازين. المستند المُصدر مايتمسحش أبدًا — لا بتصادم ولا
+       * بتنضيف ولا بدمج. بنرفض المسح ونسجّله للمراجعة.
+       */
+      const issuedLocal =
+        idx >= 0 &&
+        (Number((list[idx] as { icv?: number }).icv || 0) > 0 || !!(list[idx] as { zatcaChain?: { hash?: string } }).zatcaChain?.hash)
+      const issuedIncoming =
+        !!r.payload && (Number((r.payload as { icv?: number }).icv || 0) > 0 || !!(r.payload as { zatcaChain?: { hash?: string } }).zatcaChain?.hash)
+      if (issuedLocal || issuedIncoming) {
+        refusedDeletes.push({ entity, id: r.row_id })
+        noteSkip(entity, r.row_id, 'refused-delete-issued-doc')
+        if (typeof console !== 'undefined') console.warn('[sync] refused to delete an issued document', entity, r.row_id)
+        continue
+      }
       if (idx >= 0) {
         next[entity] = list.filter((x) => String(x.id) !== r.row_id) as never
         removed += 1
@@ -2296,6 +2322,8 @@ export async function pullChanges(
   let errorTotal = 0
   /** 557: صفوف اتحفظت محليًا (نسختنا أحدث) */
   let keptLocalTotal = 0
+  /** 557: صفوف نشاط تاني — بتتخطى وبتتحسب */
+  let foreignTotal = 0
 
   let maxSeen = ''
   /** صفوف فرعها برّه نطاق الجهاز — ماتنزّلتش (واللي عندنا محليًا بيفضل زي ما هو) */
@@ -2376,6 +2404,7 @@ export async function pullChanges(
     for (const s2 of r.skips) if (pullSkips.length < 20) pullSkips.push(s2)
     same += r.same
     keptLocalTotal += r.keptLocalCount
+    foreignTotal += r.skips.filter((x) => x.reason === 'foreign-business').length
     applied += r.applied
     fetched += pageRows.length
     skipped += r.skippedOlder + (r.outOfScope || 0)
@@ -2549,7 +2578,7 @@ export async function pullChanges(
    * اتخطى · اتشال. أي صف مش محسوب معناه إنه ضاع — وساعتها المؤشر **مايتقدّمش**
    * (بنرجّعه لقيمته القديمة) عشان الصف يتجاب تاني الدورة الجاية بدل ما يتخطى للأبد.
    */
-  const accounted = applied + same + skipped + removed + unknownTotal + errorTotal + keptLocalTotal
+  const accounted = applied + same + skipped + removed + unknownTotal + errorTotal + keptLocalTotal + foreignTotal
   const unaccounted = Math.max(0, fetched - accounted)
   /**
    * 556: لو جبنا صفوف والمؤشر مااتحركش، ده عطل — بنسجله بصوت عالي مرة كل دورة
@@ -2982,6 +3011,8 @@ export type LastSyncError = {
 let pullStalls: { rev: number; fetched: number; page: number; applied: number; older?: number; unknown?: number; errors?: number }[] = []
 /** 556: أسباب تخطي الصفوف في الدورة — بتظهر في التتبع */
 let pullSkips: { entity: string; id: string; reason: string }[] = []
+/** 558: محاولات مسح مستند صدر اترفضت */
+let refusedDeletes: { entity: string; id: string }[] = []
 let traceRows: { stage: string; ms: number; at: string; note?: string }[] = []
 let traceLast = 0
 /** 544: كل نداء شبكة بيتسجل باسمه ومدته والمرحلة اللي كان فيها */
@@ -2990,6 +3021,7 @@ let currentStage = 'idle'
 export function traceStart() {
   pullStalls = []
   pullSkips = []
+  refusedDeletes = []
   traceRows = []
   netLog = []
   currentStage = 'start'
@@ -3011,6 +3043,7 @@ export function traceFlush(extra?: Record<string, unknown>) {
         net: netLog.slice(0, 40),
         ...(pullStalls.length ? { stalls: pullStalls.slice(0, 10) } : {}),
         ...(pullSkips.length ? { skips: pullSkips.slice(0, 20) } : {}),
+        ...(refusedDeletes.length ? { refusedDeletes: refusedDeletes.slice(0, 20) } : {}),
         ...(extra || {})
       })
     )

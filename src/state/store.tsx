@@ -3766,7 +3766,18 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
 
   const remove: Ctx['remove'] = (table, id) => {
     const all = (data[table] as unknown as { id: string }[] | undefined) || []
-    const row = all.find((r) => r.id === id) as { name?: string; number?: number } | undefined
+    const row = all.find((r) => r.id === id) as
+      | { name?: string; number?: number; icv?: number; zatcaChain?: { hash?: string } }
+      | undefined
+    /**
+     * 558: **مستند صدر مايتمسحش.** أي صف عليه ICV أو هاش سلسلة بيتقفل على
+     * الحذف (يتعمل له إلغاء/استرجاع بدل المسح)، والمحاولة تتسجل.
+     */
+    const issued = !!row && (Number(row.icv || 0) > 0 || !!row.zatcaChain?.hash)
+    if (issued) {
+      audit('رفض حذف مستند صدر', `${table}:${row?.number || id}`)
+      return
+    }
     // 375: الحذف اليدوي بس هو اللي بيترفع للسيرفر — بنسجله كـtombstone
     markDeleted(String(table), String(id))
     audit('حذف', `${table}:${row?.name || row?.number || id}`)

@@ -1640,6 +1640,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, user?.id, business?.id, cloud.configured, cloud.email])
 
+  // 563: فحص ترتيب السلسلة عند الفتح — لو مكسورة بنعيد ترتيبها بالزمن مرة واحدة
+  const chainChecked = useRef(false)
+  useEffect(() => {
+    if (chainChecked.current) return
+    if (!ready || !business) return
+    const list = (dataRef.current.sales || []).filter((x) => x.businessId === business.id && x.zatcaChain)
+    if (list.length < 2) {
+      chainChecked.current = true
+      return
+    }
+    const docs = list
+      .map((x) => ({ icv: Number(x.icv) || 0, pih: x.zatcaChain?.pih || '', hash: x.zatcaChain?.hash || '' }))
+      .sort((a, b) => a.icv - b.icv)
+    let broken = false
+    for (let i = 1; i < docs.length; i++) {
+      if (docs[i].pih && docs[i].hash && docs[i].pih !== docs[i - 1].hash) broken = true
+    }
+    chainChecked.current = true
+    if (broken) {
+      diag('ZATCA', 'chain-broken', `${docs.length} مستند — إعادة ترتيب`)
+      rebuildZatcaChain()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, business?.id])
+
   // push local edits shortly after they happen (settings changes go out at once)
   useEffect(() => {
     if (!cloud.configured || !cloud.email || !business) return
@@ -4603,6 +4628,72 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
   }
 
   /** 556: هاش إشعار الدائن بيتحسب بعد الحفظ (SHA-256 غير متزامن) ويتكتب على المستند */
+  /**
+   * 563: **إعادة بناء السلسلة بالترتيب الزمني.** كل مستند (فاتورة أو إشعار) بياخد
+   * ICV تصاعدي حسب وقت الإنشاء (الأقدم أصغر)، والهاش بيتحسب بعد الترتيب وPIH =
+   * هاش اللي قبله. قبل كده الـbackfill كان بيدي الإشعار ICV 1 والفاتورة 45،
+   * والسلسلة تنكسر. الدالة دي هي المصدر الوحيد لترقيم السلسلة.
+   */
+  const rebuildZatcaChain = () => {
+    void (async () => {
+      try {
+        const biz = business?.id
+        if (!biz) return
+        const list = (dataRef.current.sales || []).filter(
+          (x) => x.businessId === biz && (x.zatcaChain || (x.creditNotes || []).length)
+        )
+        type Doc = { saleId: string; kind: 'invoice' | 'credit'; at: string; uuid: string; amount: number; cnIndex?: number }
+        const docs: Doc[] = []
+        for (const x of list) {
+          if (x.zatcaChain) docs.push({ saleId: x.id, kind: 'invoice', at: x.zatcaChain.at || x.at, uuid: x.zatcaChain.uuid, amount: x.total })
+          ;(x.creditNotes || []).forEach((c, i) =>
+            docs.push({ saleId: x.id, kind: 'credit', at: c.at, uuid: c.uuid, amount: c.amount, cnIndex: i })
+          )
+        }
+        if (!docs.length) return
+        // الأقدم الأول؛ ولو نفس اللحظة: الفاتورة قبل إشعارها
+        docs.sort((a, b) => (a.at === b.at ? (a.kind === b.kind ? 0 : a.kind === 'invoice' ? -1 : 1) : a.at.localeCompare(b.at)))
+        let prev = GENESIS_PIH
+        let icv = 0
+        const saleUpdates = new Map<string, { icv: number; chain?: Record<string, unknown>; notes?: Record<string, unknown>[] }>()
+        for (const d of docs) {
+          icv += 1
+          // eslint-disable-next-line no-await-in-loop
+          const hash = await chainHash(`${d.uuid}|${prev}|${d.amount.toFixed(2)}`, prev)
+          const cur = saleUpdates.get(d.saleId) || { icv: 0 }
+          const sale = list.find((x) => x.id === d.saleId)!
+          if (d.kind === 'invoice') {
+            cur.icv = icv
+            cur.chain = { ...(sale.zatcaChain || {}), uuid: d.uuid, hash, pih: prev, icv, at: d.at, status: sale.zatcaChain?.status || 'pending-certificate' }
+          } else {
+            const notes = cur.notes || (sale.creditNotes || []).map((c) => ({ ...c }) as Record<string, unknown>)
+            const idx = d.cnIndex ?? 0
+            notes[idx] = { ...notes[idx], uuid: d.uuid, hash, pih: prev, icv }
+            cur.notes = notes
+          }
+          saleUpdates.set(d.saleId, cur)
+          prev = hash
+        }
+        let changed = 0
+        for (const [saleId, u] of saleUpdates) {
+          const sale = list.find((x) => x.id === saleId)
+          if (!sale) continue
+          const patch: Record<string, unknown> = {}
+          if (u.icv && u.icv !== sale.icv) patch.icv = u.icv
+          if (u.chain && JSON.stringify(u.chain) !== JSON.stringify(sale.zatcaChain)) patch.zatcaChain = u.chain
+          if (u.notes && JSON.stringify(u.notes) !== JSON.stringify(sale.creditNotes)) patch.creditNotes = u.notes
+          if (Object.keys(patch).length) {
+            update('sales', saleId, patch as never)
+            changed += 1
+          }
+        }
+        if (changed) diag('ZATCA', 'chain-rebuilt', `${changed} فاتورة · ${docs.length} مستند`)
+      } catch (e) {
+        diag('ZATCA', 'chain-rebuild-failed', String((e as Error)?.message || e))
+      }
+    })()
+  }
+
   const fillCreditHashes = (saleId: string) => {
     void (async () => {
       try {
@@ -4654,6 +4745,8 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
         if (out.some((c, i) => c.hash !== notes[i]?.hash || c.pih !== notes[i]?.pih)) {
           update('sales', saleId, { creditNotes: out })
           diag('ZATCA', 'credit-note', `#${sale.number} ${out.length} إشعار`)
+          // 563: وبعد ما المستندات كلها بقت موجودة، السلسلة تترتب بالزمن وتتحسب من الأول
+          rebuildZatcaChain()
         }
       } catch (e) {
         diag('ZATCA', 'credit-note-failed', String((e as Error)?.message || e))

@@ -1257,12 +1257,30 @@ export async function pushChanges(
         }
         if (lost.length) {
           // 532: حقول ضاعت في صف معين — بيتعزل الصف نفسه بدل ما الكيان كله يفشل
-          // 555: سبب الرفض بيتكتب بالحقل نفسه — مش كلمة «مرفوض» بس
+          // 555/564: سبب الرفض بيتكتب بالحقل نفسه — ومفيش رفض لحقول السيرفر
           const lostList = [...new Set(lost)].slice(0, 5).join(',')
-          const badRows = chunk
-            .filter((c) => rows2.some((r) => r && String(r.row_id) === String(c.row_id)))
-            .slice(0, 5)
-            .map((c) => ({ entity, row_id: String(c.row_id), status: 409, message: `push-field-lost: ${lostList}` }))
+          /**
+           * 564: حقول التعريف المشترك (`users.reportsTo` · `branches.terminals` …)
+           * ملك السيرفر بقرار المنتج — اختلافها مش خطأ، فمش بتتعزل ومش بتخلي
+           * الدورة `ok:false`.
+           */
+          const SERVER_OWNED: Record<string, string[]> = {
+            users: ['reportsTo', 'permissions', 'businessIds', 'role'],
+            branches: ['terminals', 'active'],
+            businesses: ['approval', 'active', 'plan', 'modules']
+          }
+          const owned = SERVER_OWNED[entity] || []
+          const lostFields = [...new Set(lost)]
+          const onlyServerOwned = lostFields.length > 0 && lostFields.every((f) => owned.includes(f.split('.').pop() || ''))
+          if (onlyServerOwned) {
+            console.info('sync: server-owned fields differ (accepted)', entity, lostFields.join(','))
+          }
+          const badRows = onlyServerOwned
+            ? []
+            : chunk
+                .filter((c) => rows2.some((r) => r && String(r.row_id) === String(c.row_id)))
+                .slice(0, 5)
+                .map((c) => ({ entity, row_id: String(c.row_id), status: 409, message: `push-field-lost: ${lostList}` }))
           if (badRows.length) {
             quarantineRows(badRows)
             quarantined.push(...badRows)

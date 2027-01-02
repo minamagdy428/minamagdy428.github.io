@@ -1665,7 +1665,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
     chainChecked.current = true
     if (broken) {
-      diag('ZATCA', 'chain-broken', `${docs.length} مستند — إعادة ترتيب`)
+      diag('ZATCA', 'chain-broken', `${docs.length} مستند — فحص للمراجعة`)
+      /**
+       * 572: **ممنوع إصلاح الماضي بإعادة ترقيم.** المستندات الصادرة اللي اتغيّر
+       * رقمها قبل الإصلاح بتتسجل في تحذير للمراجعة (`mkp-zatca-warning`) —
+       * ما بتتعالجش بإعادة كتابة تاريخ صادر.
+       */
+      try {
+        const bad = list
+          .filter((x) => x.zatcaChain)
+          .map((x) => ({ number: Number(x.number) || 0, icv: Number(x.icv) || 0, at: x.zatcaChain?.at || x.at, hash: (x.zatcaChain?.hash || '').slice(0, 8) }))
+          .sort((a, b) => a.at.localeCompare(b.at))
+        localStorage.setItem(
+          'mkp-zatca-warning',
+          JSON.stringify({
+            at: new Date().toISOString(),
+            message: 'سلسلة ZATCA فيها كسر — مستندات صادرة برقم/هاش غير متسلسل. للمراجعة، ومش هتتعاد ترقيمها.',
+            docs: bad.slice(0, 30)
+          })
+        )
+      } catch {
+        /* ignore */
+      }
+      // المستندات اللي **بلا** ICV بس هي اللي بتتسلسل؛ الصادر مقفول
       rebuildZatcaChain()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -4227,7 +4249,18 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
         diag('رقم الفاتورة', 'sale', `took=${n} saved=${n}`)
         return n
       })(),
-      icv: held?.icv ?? nextIcv(),
+      /**
+       * 574: **الترقيم من السلسلة نفسها**: `max(ICV)+1` على المستندات (فواتير +
+       * إشعارات)، مش من عدّاد الجهاز — العدّاد كان بيكمّل من 47 والسلسلة عند 2،
+       * فتطلع فجوة وكسر. العدّاد لسه بيتقدم للحد الأدنى المطلوب.
+       */
+      icv: held?.icv ?? (() => {
+        const chainMax = (dataRef.current.sales || []).reduce((m, x) => {
+          const credits = (x.creditNotes || []).reduce((mm, c) => Math.max(mm, Number(c.icv) || 0), 0)
+          return Math.max(m, Number(x.icv) || 0, credits)
+        }, 0)
+        return Math.max(nextIcv(), chainMax + 1)
+      })(),
       at: new Date().toISOString(),
       lines: input.lines,
       subtotal,
@@ -4474,16 +4507,19 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       const chainSale = sale
       void (async () => {
         try {
-          const prev = [...dataRef.current.sales]
-            .filter(
-              (x) =>
-                x.businessId === business.id &&
-                x.id !== chainSale.id &&
-                x.zatcaChain?.hash &&
-                (Number(x.icv) || 0) < (Number(chainSale.icv) || Number.MAX_SAFE_INTEGER)
-            )
-            .sort((x, y) => (Number(y.icv) || 0) - (Number(x.icv) || 0))[0]
-          const pih = prev?.zatcaChain?.hash || GENESIS_PIH
+          /**
+           * 573: **آخر مستند = أكبر ICV في السلسلة**، فاتورة أو إشعار دائن.
+           * قبل كده كان بياخد آخر *فاتورة*، فالـPIH بتاع فاتورة جديدة يعدّي
+           * إشعار الدائن اللي بينهم وتنكسر السلسلة.
+           */
+          const docs: { icv: number; hash: string }[] = []
+          for (const x of dataRef.current.sales || []) {
+            if (x.businessId !== business.id) continue
+            if (x.zatcaChain?.hash && x.id !== chainSale.id) docs.push({ icv: Number(x.icv) || 0, hash: x.zatcaChain.hash })
+            for (const c of x.creditNotes || []) if (c.hash) docs.push({ icv: Number(c.icv) || 0, hash: c.hash })
+          }
+          docs.sort((a, b) => b.icv - a.icv)
+          const pih = docs[0]?.hash || GENESIS_PIH
           const hash = await chainHash(canonicalInvoice(chainSale, business.taxNumber || ''), pih)
           update('sales', chainSale.id, {
             zatcaChain: { ...chainSale.zatcaChain!, hash, pih, icv: chainSale.icv, status: 'pending-certificate' }

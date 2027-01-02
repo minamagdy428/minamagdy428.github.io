@@ -1238,7 +1238,8 @@ export async function pushChanges(
           if (!sentRow || sentRow.deleted || !sentRow.payload) continue
           const sentPayload = sentRow.payload as Record<string, unknown>
           for (const k of Object.keys(sentPayload)) {
-            if (SKIP.has(k)) continue
+            // 575: الحقول الداخلية (`__*`) مش بيانات — وجودها أو غيابها مش «فقدان حقل»
+            if (SKIP.has(k) || k.startsWith('__')) continue
             if (!sameValue(sentPayload[k], (r.payload as Record<string, unknown>)[k])) {
               lost.push(`${entity}.${k}`)
             }

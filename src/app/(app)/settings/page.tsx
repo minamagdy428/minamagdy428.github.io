@@ -52,6 +52,7 @@ export default function SettingsPage() {
   const [lastRes, setLastRes] = useState<ReturnType<typeof lastSyncResult>>(null)
   // 531: آخر خطأ رفع بالكود والنص الخام من السيرفر — بيتعرض زي ما هو
   const [lastErr, setLastErr] = useState<ReturnType<typeof lastSyncError>>(null)
+  const [showRaw, setShowRaw] = useState(false)
   useEffect(() => {
     setLastRes(lastSyncResult())
     // 527: النتيجة المحفوظة بتتقرا كل 5 ثواني — عشان السطر يقول **أحدث** دورة،
@@ -61,7 +62,8 @@ export default function SettingsPage() {
       const next = lastSyncResult()
       setLastRes((prev) => (prev?.at === next?.at ? prev : next))
       const ne = lastSyncError()
-      setLastErr((prev) => (prev?.at === ne?.at ? prev : ne))
+      // 576: دورة ناجحة = مفيش خطأ معروض، حتى لو فيه خطأ قديم مسجل
+      setLastErr((prev) => (next?.ok ? null : prev?.at === ne?.at ? prev : ne))
     }, 5000)
     return () => clearInterval(t)
   }, [])
@@ -1817,16 +1819,24 @@ export default function SettingsPage() {
                     })()}
                   </div>
                   {cloud.error && <div className="text-[11.5px] text-coral">{cloud.error}</div>}
-                  {lastErr ? (
-                    // 531: كود السيرفر ونصه الخام — الدليل اللي بيحدد السبب
-                    <div className="text-[11px] text-coral/90 mt-1" dir="ltr">
-                      HTTP {lastErr.status}
-                      {lastErr.code ? ` · ${lastErr.code}` : ''} · {lastErr.endpoint} · {lastErr.message}
-                      {lastErr.details ? ` · ${lastErr.details}` : ''}
-                      <span className="text-slate-500">
-                        {' '}
-                        ({new Date(lastErr.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })})
-                      </span>
+                  {/**
+                   * 576: **مالك المطعم مش بيشوف رسالة Postgres خام.** اللي بيظهر
+                   * سطر عربي قصير مفهوم، والنص التقني (HTTP/code/message) تحت
+                   * «تفاصيل» بس — وفي التشخيص. والسطر بيختفي لما الدورة تنجح.
+                   */}
+                  {lastErr && !(lastRes && lastRes.ok) ? (
+                    <div className="text-[11.5px] text-coral/90 mt-1">
+                      {tx('آخر محاولة فيها مشكلة — بنعيد تلقائيًا. تعديلاتك محفوظة على الجهاز.')}{' '}
+                      <button className="underline text-[11px] text-slate-400" onClick={() => setShowRaw((v) => !v)}>
+                        {tx('تفاصيل')}
+                      </button>
+                      {showRaw ? (
+                        <div className="text-[10.5px] text-slate-500 mt-1" dir="ltr">
+                          HTTP {lastErr.status}
+                          {lastErr.code ? ` · ${lastErr.code}` : ''} · {lastErr.endpoint} · {lastErr.message}
+                          {lastErr.details ? ` · ${lastErr.details}` : ''}
+                        </div>
+                      ) : null}
                     </div>
                   ) : null}
                 </div>

@@ -32,30 +32,66 @@ export function HardwarePanel() {
   const [prefs, setPrefs] = useState<HardwarePrefs>(() => getHardwarePrefs())
   const [printer, setPrinter] = useState<Transport | null>(null)
   const [busy, setBusy] = useState(false)
+  /** 539: سطر حالة مكتوب في اللوحة نفسها — مش توست بيختفي */
+  const [status, setStatus] = useState<string>('')
   const save = (next: HardwarePrefs) => {
     setPrefs(next)
     setHardwarePrefs(next)
   }
 
+  /**
+   * 539: **الزرار مايعلقش.** `requestPort()` في كروم بيفضل معلّق لو المستخدم
+   * قفل نافذة الاختيار أو الصفحة مش في المقدمة — الزرار كان يفضل disabled
+   * ومفيش أي رسالة. دلوقتي: مهلة 20 ثانية، ورسالة عربية لكل حالة، وسطر حالة
+   * مكتوب في اللوحة، والزرار بيرجع شغال في كل الحالات (`finally`).
+   */
+  const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T> =>
+    Promise.race([
+      p,
+      new Promise<T>((_, reject) => setTimeout(() => reject(new Error('picker-timeout')), ms))
+    ])
+
   const connect = async () => {
     setBusy(true)
+    setStatus(tx('بندور على منفذ الطابعة… اختار الطابعة من النافذة اللي هتفتح.'))
     try {
       if (prefs.transport === 'usb' && !usbSupported()) throw new Error('usb-unsupported')
       if (prefs.transport === 'serial' && !serialSupported()) throw new Error('serial-unsupported')
-      const t = prefs.transport === 'usb' ? await connectUsb() : await connectSerial(prefs.baud)
+      const t = prefs.transport === 'usb' ? await withTimeout(connectUsb(), 20_000) : await withTimeout(connectSerial(prefs.baud), 20_000)
       setPrinter(t)
-      toast.push(`${tx('اتوصلت')}: ${t.label}`)
+      setStatus(`${tx('الطابعة متوصلة')}: ${t.label}`)
+      toast.push(`${tx('الطابعة متوصلة')}: ${t.label}`)
     } catch (e) {
-      const msg = String((e as Error)?.message || e)
+      const err = e as Error & { name?: string }
+      const msg = String(err?.message || e)
       const arabic =
-        msg === 'serial-unsupported'
-          ? tx('المتصفح ده مش بيدعم منفذ السيريال — استخدم Chrome أو Edge')
-          : msg === 'usb-unsupported'
-            ? tx('المتصفح ده مش بيدعم USB — استخدم Chrome أو Edge')
-            : msg === 'usb-no-bulk-out'
-              ? tx('الجهاز مش طابعة USB مدعومة (مفيش منفذ إرسال)')
-              : msg
+        msg === 'picker-timeout' || err?.name === 'NotFoundError'
+          ? tx('ماختارتش منفذ — جرّب تاني واضغط «توصيل الطابعة» واختار الطابعة من النافذة')
+          : msg === 'serial-unsupported'
+            ? tx('المتصفح ده مش بيدعم الطباعة المباشرة — استخدم كروم أو إيدج')
+            : msg === 'usb-unsupported'
+              ? tx('المتصفح ده مش بيدعم USB — استخدم كروم أو إيدج')
+              : msg === 'usb-no-bulk-out'
+                ? tx('الجهاز مش طابعة USB مدعومة (مفيش منفذ إرسال)')
+                : msg === 'serial-not-writable'
+                  ? tx('المنفذ مفتوح بس مش قابل للكتابة — اقفل الصفحة وافتحها تاني')
+                  : msg
+      setStatus(arabic)
       toast.push(arabic, 'err')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const disconnect = async () => {
+    if (!printer) return
+    setBusy(true)
+    try {
+      await printer.close()
+      setPrinter(null)
+      setStatus(tx('اتفصلت الطابعة'))
+    } catch (e) {
+      setStatus(String((e as Error)?.message || e))
     } finally {
       setBusy(false)
     }
@@ -180,8 +216,8 @@ export function HardwarePanel() {
         </div>
       </div>
       <div className="flex flex-wrap gap-2 mt-3">
-        <button className="btn-dark" disabled={busy} onClick={connect}>
-          {printer ? tx('تغيير الطابعة') : tx('توصيل الطابعة')}
+        <button className="btn-dark" disabled={busy} onClick={printer ? disconnect : connect}>
+          {busy ? tx('بنحاول…') : printer ? tx('فصل') : tx('توصيل الطابعة')}
         </button>
         <button className="btn-soft" disabled={busy || !printer} onClick={() => send('test')}>
           {tx('طباعة تجربة')}
@@ -193,8 +229,8 @@ export function HardwarePanel() {
           {tx('قطع الورق')}
         </button>
       </div>
-      <div className="text-[11px] text-slate-500 mt-2">
-        {printer ? `${tx('متوصل')}: ${printer.label}` : tx('مفيش طابعة متوصلة — أول مرة المتصفح هيسألك تختار الجهاز')}
+      <div className={`text-[11.5px] mt-2 font-bold ${status ? (printer ? 'text-mint' : 'text-gold-200') : 'text-slate-500'}`}>
+        {status || (printer ? `${tx('متوصل')}: ${printer.label}` : tx('مفيش طابعة متوصلة — أول مرة المتصفح هيسألك تختار الجهاز'))}
       </div>
     </div>
   )

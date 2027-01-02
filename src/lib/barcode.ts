@@ -58,7 +58,7 @@ export type ScaleHit =
  * فالسطر في الفاتورة يفضل بالوزن زي أي صنف بالوزن.
  * ⚠️ ده متحقق بالمحاكاة بس — التأكيد النهائي على ميزان حقيقي.
  */
-export function scaleBarcodeCandidates(code: string): ScaleHit[] {
+export function scaleBarcodeCandidates(code: string, decimals: 2 | 3 = 2): ScaleHit[] {
   const digits = String(code || '').replace(/\D/g, '')
   const out: ScaleHit[] = []
   const add = (h: ScaleHit) => {
@@ -72,7 +72,8 @@ export function scaleBarcodeCandidates(code: string): ScaleHit[] {
   if (body.startsWith('22')) {
     // سعر: القيمة آخر 5 أرقام قبل رقم التحقق
     const value = Number(body.slice(7, 12))
-    add({ kind: 'price', plu: body.slice(2, 7), price: Math.round(value) / 100, raw: body })
+    // 537: عدد الخانات العشرية إعداد — ميزان بخانتين: 0300 = 30.00، بتلاتة: 0300 = 3.000
+    add({ kind: 'price', plu: body.slice(2, 7), price: Math.round(value) / (decimals === 3 ? 1000 : 100), raw: body })
     return out
   }
   if (body.startsWith('2')) {

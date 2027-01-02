@@ -18,6 +18,7 @@ import { money, num, productEmoji, sum, uid } from '@/lib/utils'
 import { priceForChannel } from '@/lib/pricing'
 import { loyaltyOf, maxRedeemAmount } from '@/lib/loyalty'
 import { kgFromPrice, scaleBarcodeCandidates, weightBarcodeCandidates, weightLabel } from '@/lib/barcode'
+import { getHardwarePrefs } from '@/lib/hardware'
 import type { CartLine, CartMod, ModifierGroup, OrderType, PaymentMethod, Product, ProductVariant, Sale } from '@/lib/types'
 import { ORDER_TYPES, PAYMENT_METHODS } from '@/lib/types'
 import { isDemo } from '@/lib/demo-mode'
@@ -88,6 +89,8 @@ export default function POSPage() {
   // نافذة الوزن: الصنف اللي بيتباع بالكيلو
   const [weightFor, setWeightFor] = useState<Product | null>(null)
   const [weightKg, setWeightKg] = useState('1')
+  // 537: عدد خانات سعر الميزان (2 أو 3) من إعدادات الأجهزة — بيحكم تفسير باركود السعر
+  const scaleDecimals = useMemo(() => getHardwarePrefs().scaleDecimals, [])
   const [quick, setQuick] = useState({ name: '', price: '', categoryId: '' })
 
   // a barcode on a variant finds the product too: the search matches the parent
@@ -112,7 +115,7 @@ export default function POSPage() {
     // باركود ميزان: بنعرض الصنف اللي Enter هيختاره بالظبط — مش كل اللي PLU بتاعه جزء من الرقم
     const scaleHit = (() => {
       // باركود الميزان بالسعر (`22` + PLU + سعر): بنطابق الـPLU برضه
-      const priced = scaleBarcodeCandidates(q).find((h) => h.kind === 'price')
+      const priced = scaleBarcodeCandidates(q, scaleDecimals).find((h) => h.kind === 'price')
       if (priced) {
         const hit = all.find((p) => !!num(p.plu) && num(p.plu) === num(priced.plu))
         if (hit) return hit.id
@@ -137,7 +140,7 @@ export default function POSPage() {
         (p.sku || '').toLowerCase().includes(ql) ||
         (p.variants || []).some((v) => (v.barcode || '').includes(q) || v.name.toLowerCase().includes(ql))
     )
-  }, [data.products, business, q, branch?.id])
+  }, [data.products, business, q, branch?.id, scaleDecimals])
 
   /** تحت خانة البحث: الكاشير يشوف الباركود اتقرأ إزاي قبل ما يدوس Enter */
   const barcodeHint = useMemo(() => {
@@ -146,7 +149,7 @@ export default function POSPage() {
     const num = (v?: string) => String(v || '').replace(/\D/g, '').replace(/^0+/, '')
     const allActive = rows<Product>('products').filter((p) => p.active)
     // باركود بالسعر (`22` + PLU + سعر): الوزن = السعر ÷ سعر الكيلو للصنف
-    const priced = scaleBarcodeCandidates(q).find((h) => h.kind === 'price')
+    const priced = scaleBarcodeCandidates(q, scaleDecimals).find((h) => h.kind === 'price')
     if (priced && priced.kind === 'price') {
       const hit = allActive.find((p) => !!num(p.plu) && num(p.plu) === num(priced.plu))
       const kg = hit ? kgFromPrice(priced.price, priceAt(hit, branch?.id)) : 0
@@ -163,7 +166,7 @@ export default function POSPage() {
     }
     // 538: التفسير الأول هو PLU الخمس أرقام — التفسيرات التانية (6 أرقام) احتياطي
     return { ok: false as const, name: '', kg: 0, plu: cands[0].plu, price: undefined as number | undefined }
-  }, [q, data.products, business])
+  }, [q, data.products, business, scaleDecimals])
 
   /** أول متغير مطابق للبحث — عشان الكاشير يفتح على المتغير مباشرة */
   const variantHit = (p: Product) => {
@@ -809,7 +812,7 @@ export default function POSPage() {
       } else if (e.key === 'Enter' && (!typing || inSearch) && !payOpen) {
         try {
         // باركود الميزان بالسعر (`22` + PLU + سعر): الوزن = السعر ÷ سعر الكيلو
-        const pricedHit = scaleBarcodeCandidates(q).find((h) => h.kind === 'price')
+        const pricedHit = scaleBarcodeCandidates(q, scaleDecimals).find((h) => h.kind === 'price')
         if (pricedHit && pricedHit.kind === 'price') {
           const allP = rows<Product>('products').filter((p) => p.active)
           const numP = (v?: string) => String(v || '').replace(/\D/g, '').replace(/^0+/, '')

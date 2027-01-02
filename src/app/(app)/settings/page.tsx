@@ -21,6 +21,7 @@ import { buildUblXml, certificatePublicKey, signInvoice, verifyPrivateKey, zatca
 import { clearZatcaKeys, getZatcaKeys, keyFingerprint, setZatcaKeys } from '@/lib/zatca-keys'
 import EtaPanel from '@/components/EtaPanel'
 import { PrintTest } from '@/components/PrintTest'
+import { HardwarePanel } from '@/components/HardwarePanel'
 
 export default function SettingsPage() {
   const { tx } = useT()
@@ -925,6 +926,7 @@ export default function SettingsPage() {
             vatNumber={business?.taxNumber}
             paper={(pp.paper === '58' ? '58' : pp.paper === 'a4' ? 'a4' : '80') as '58' | '80' | 'a4'}
           />
+          <HardwarePanel />
         </Card>
       )}
 

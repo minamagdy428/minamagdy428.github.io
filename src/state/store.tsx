@@ -26,7 +26,7 @@ import { PERMISSIONS } from '@/lib/types'
 import { emptySeed } from '@/lib/seed-base'
 import { expectedCashOf } from '@/lib/metrics'
 import { clearUnsynced } from '@/lib/unsynced'
-import { AUDIT_LOCAL_CAP, highestKnownNumber, reserveNumberBlock, bootstrapPull, commitPullCursor, capAuditLog, getTombstones, isRowPending, markDeleted, markLocalEdit, mergeLocalOnlyRows, clearAllLocalEdits, pendingEditCount, pendingEditKeys, pendingEditsSummary, purgeSecretFields, quarantineSummary, saveLastSync } from '@/lib/sync'
+import { AUDIT_LOCAL_CAP, compactStorage, highestKnownNumber, reserveNumberBlock, bootstrapPull, commitPullCursor, capAuditLog, getTombstones, isRowPending, markDeleted, markLocalEdit, mergeLocalOnlyRows, clearAllLocalEdits, pendingEditCount, pendingEditKeys, pendingEditsSummary, purgeSecretFields, quarantineSummary, saveLastSync } from '@/lib/sync'
 import { mergeDocs } from '@/lib/merge-docs'
 import { approverChain, totalsOfShift } from '@/lib/reports'
 import { branchScopeIds, can as canAccess, missingBranch } from '@/lib/access'
@@ -1136,6 +1136,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     // 400: تنضيف لمرة واحدة — أي هاش/توكن اتخزن في كاش المزامنة قبل الإصلاح
     purgeSecretFields()
+    // 554: نشيل نسخة السحابة القديمة من التخزين ونقصّ اللقطة — كانت 4.9MB من 5
+    compactStorage()
   }, [])
 
   // 412: الدور والصلاحيات **من السيرفر** عند كل تحميل — تغيير `mkp.session` في

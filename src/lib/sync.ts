@@ -218,24 +218,42 @@ function getSnap(): Record<string, Record<string, string>> {
 function setSnap(s: Record<string, Record<string, string>>) {
   if (typeof window === 'undefined') return
   /**
-   * 554: اللقطة (بصمة كل صف) وصلت 2.13MB لوحدها. لو الكتابة فشلت، بنقصّها
-   * لأهم الصفوف (الأحدث استخدامًا) ونحاول تاني — ومش بنرمي خطأ يوقف الدورة.
+   * 554 (P0): اللقطة (بصمة كل صف) كانت 2.13MB لوحدها. دلوقتي بيتخزن **آخر
+   * 200 صف لكل كيان بس** — الصفوف اللي برّه السقف بتتبعت تاني مرة واحدة بعد
+   * إعادة التحميل (رفع idempotent، مش ضياع بيانات)، والمقابل إن الحجم يفضل صغير.
    */
-  const json = JSON.stringify(s)
-  if (safeSet(SNAP_KEY, json)) return
+  const pruned: Record<string, Record<string, string>> = {}
+  for (const [entity, rows] of Object.entries(s)) {
+    const keys = Object.keys(rows)
+    const keep = keys.length > 200 ? keys.slice(-200) : keys
+    pruned[entity] = {}
+    for (const k of keep) pruned[entity][k] = rows[k]
+  }
+  safeSet(SNAP_KEY, JSON.stringify(pruned))
+}
+
+/**
+ * 554: تنضيف لمرة واحدة عند التحميل — نشيل نسخة السحابة القديمة من التخزين
+ * (كانت 2.96MB) ونقصّ اللقطة. من غير كده الجهاز يفضل على حد الـ5MB.
+ */
+export function compactStorage() {
+  if (typeof window === 'undefined') return
   try {
-    const pruned: Record<string, Record<string, string>> = {}
-    let budget = 0
-    for (const [entity, rows] of Object.entries(s)) {
-      const keys = Object.keys(rows)
-      if (budget > 200_000) break
-      pruned[entity] = {}
-      for (const k of keys.slice(-2000)) {
-        pruned[entity][k] = rows[k]
-        budget += 90
-      }
+    localStorage.removeItem(REMOTE_KEY)
+  } catch {
+    /* ignore */
+  }
+  try {
+    const raw = localStorage.getItem(SNAP_KEY)
+    if (raw && raw.length > 400_000) {
+      const s = JSON.parse(raw) as Record<string, Record<string, string>>
+      setSnap(s)
     }
-    safeSet(SNAP_KEY, JSON.stringify(pruned))
+  } catch {
+    /* ignore */
+  }
+  try {
+    localStorage.removeItem('mkp-audit')
   } catch {
     /* ignore */
   }
@@ -845,25 +863,12 @@ export function invalidateRemoteCache() {
 }
 
 function writeRemote(r: Record<string, Record<string, Record<string, unknown>>>) {
-  remoteCache = r
   /**
-   * 554: المخزن السحابي وصل 2.96MB لوحده. النسخة اللي في الذاكرة هي المرجع
-   * أثناء الجلسة؛ الكتابة على القرص بقت **أفضل جهد** وبتقص لأحدث 3,000 صف
-   * لو المساحة ضاقت — بدل ما توقف المزامنة كلها.
+   * 554 (P0): **نسخة السحابة الكاملة مبتتخزنش على القرص خالص.** كانت 2.96MB
+   * لوحدها من أصل 5MB، وأي جهاز بيوصل للسقف في دقيقتين. الجداول هي المصدر،
+   * والدمج بيحتاج نسخة السحابة أثناء الدورة بس — فبتفضل في الذاكرة.
    */
-  const json = JSON.stringify(r)
-  if (safeSet(REMOTE_KEY, json)) return
-  try {
-    const pruned: Record<string, Record<string, Record<string, unknown>>> = {}
-    for (const [entity, rows] of Object.entries(r)) {
-      const ids = Object.keys(rows)
-      pruned[entity] = {}
-      for (const id of ids.slice(-3000)) pruned[entity][id] = rows[id]
-    }
-    safeSet(REMOTE_KEY, JSON.stringify(pruned))
-  } catch {
-    /* ignore */
-  }
+  remoteCache = r
 }
 
 /** آخر نسخة شوفناها من السيرفر لكل صف — أساس الدمج وقت الرفع */

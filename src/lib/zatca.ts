@@ -32,6 +32,40 @@ export function zatcaQrPayload(input: {
   return toBase64(bytes)
 }
 
+/**
+ * 541: **QR واحد للإيصال — شاشة وطابعة.** الإيصال كان بيبني نص بسيط
+ * (`MK-9015|3595|96.80|2027-01-02`) لما النشاط مش مسجّل ضريبي، والمستند نفسه
+ * عنده سلسلة (ICV/hash). ده مش QR زاتكا. الدالة دي بتبني TLV بالترتيب الرسمي:
+ * 1 اسم البائع · 2 الرقم الضريبي · 3 الوقت ISO · 4 الإجمالي شامل الضريبة
+ * · 5 الضريبة · 6 إجمالي الفاتورة · 7 hash السلسلة · 8 التوقيع · 9 المفتاح العام.
+ * الـtag اللي مالوش قيمة حقيقية **مابيتكتبش** (مفيش قيمة وهمية)، والنتيجة
+ * base64 — وهي نفسها اللي بتروح للشاشة وللطابعة.
+ */
+export function receiptQrPayload(input: {
+  sellerName: string
+  vatNumber?: string
+  at: string
+  totalWithVat: number
+  vatAmount: number
+  hash?: string
+  signature?: string
+  publicKey?: string
+}): string {
+  const iso = new Date(input.at).toISOString()
+  const parts: number[] = [
+    ...tlv(1, input.sellerName || ''),
+    ...tlv(2, input.vatNumber || ''),
+    ...tlv(3, iso),
+    ...tlv(4, (Number(input.totalWithVat) || 0).toFixed(2)),
+    ...tlv(5, (Number(input.vatAmount) || 0).toFixed(2)),
+    ...tlv(6, (Number(input.totalWithVat) || 0).toFixed(2))
+  ]
+  if (input.hash) parts.push(...tlv(7, input.hash))
+  if (input.signature) parts.push(...tlv(8, input.signature))
+  if (input.publicKey) parts.push(...tlv(9, input.publicKey))
+  return toBase64(parts)
+}
+
 /** الفاتورة تستاهل QR نظامي لو النشاط مسجّل ضريبيًا */
 export function usesZatca(business: { taxNumber?: string }): boolean {
   return !!business.taxNumber

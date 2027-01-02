@@ -6,7 +6,7 @@ import { fmtDateTime, money } from '@/lib/utils'
 import { useT } from '@/i18n/useT'
 import { taxModeOf } from '@/lib/cart'
 import { getPrintPrefs } from '@/lib/print'
-import { usesZatca, zatcaQrPayload } from '@/lib/zatca'
+import { receiptQrPayload, usesZatca, zatcaQrPayload } from '@/lib/zatca'
 import { dateKeyIn } from '@/lib/utils'
 import { refundState } from '@/lib/pay'
 import { isDemo } from '@/lib/demo-mode'
@@ -42,15 +42,24 @@ export function Receipt({
       qrDataURL(sale.zatca.qr).then(setQr).catch(() => undefined)
       return
     }
-    const payload = usesZatca(business)
-      ? zatcaQrPayload({
-          sellerName: brand?.name || business.name,
-          vatNumber: business.taxNumber || '',
-          at: sale.at,
-          totalWithVat: sale.total - (sale.tip || 0),
-          vatAmount: sale.tax || 0
-        })
-      : `${business.accountNumber}|${sale.number}|${(sale.total - (sale.tip || 0)).toFixed(2)}|${dateKeyIn(sale.at, business.timezone)}`
+    /**
+     * 541: **QR الإيصال من دالة واحدة.** لو المستند ليه سلسلة (ICV/hash) أو
+     * النشاط مسجّل ضريبيًا → TLV زاتكا (tags 1-7، و8/9 لو موجودين فعلًا).
+     * غير كده بس: النص البسيط (ومش بيتطبع كـQR نظامي).
+     */
+    const totalWithVat = sale.total - (sale.tip || 0)
+    const payload =
+      usesZatca(business) || sale.zatcaChain?.hash || sale.icv
+        ? receiptQrPayload({
+            sellerName: brand?.name || business.name,
+            vatNumber: business.taxNumber || '',
+            at: sale.at,
+            totalWithVat,
+            vatAmount: sale.tax || 0,
+            hash: sale.zatcaChain?.hash,
+            signature: sale.zatca?.signature
+          })
+        : `${business.accountNumber}|${sale.number}|${totalWithVat.toFixed(2)}|${dateKeyIn(sale.at, business.timezone)}`
     qrDataURL(payload).then(setQr).catch(() => undefined)
   }, [business.accountNumber, business.taxNumber, business.name, brand?.name, sale.number, sale.total, sale.tip, sale.at, sale.tax, sale.zatca?.qr])
   return (
@@ -140,12 +149,16 @@ export function Receipt({
       ))}
       {sale.note ? <div style={{ fontSize: 10 }}>{tx('ملاحظة:')} {sale.note}</div> : null}
       <hr />
-      <div className="r-row">
-        <span>{taxModeOf(business) === 'inclusive' && sale.tax > 0 ? tx('قبل الضريبة') : tx('المجموع')}</span>
-        <span>
-          {money(taxModeOf(business) === 'inclusive' && sale.tax > 0 ? Math.round((sale.subtotal - sale.discount - sale.tax) * 100) / 100 : sale.subtotal, cur)}
-        </span>
-      </div>
+      {/* 543: سطر «المجموع» مايتكررش لما مفيش خصم ولا ضريبة — كان بيطلع
+          نفس رقم «الإجمالي» تاني فوقه */}
+      {Number(sale.discount) > 0 || Number(sale.tax) > 0 ? (
+        <div className="r-row">
+          <span>{taxModeOf(business) === 'inclusive' && sale.tax > 0 ? tx('قبل الضريبة') : tx('المجموع')}</span>
+          <span>
+            {money(taxModeOf(business) === 'inclusive' && sale.tax > 0 ? Math.round((sale.subtotal - sale.discount - sale.tax) * 100) / 100 : sale.subtotal, cur)}
+          </span>
+        </div>
+      ) : null}
       {sale.discount > 0 && (
         <div className="r-row">
           <span>{tx('خصم')} {sale.couponCode ? `(${sale.couponCode})` : ''}</span>

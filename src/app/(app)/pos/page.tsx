@@ -16,7 +16,7 @@ import { Icon } from '@/components/icons'
 import { Receipt, printReceipt } from '@/components/Receipt'
 import { printSaleThermal } from '@/lib/thermal-receipt'
 import { qrDataURL } from '@/lib/qr'
-import { usesZatca, zatcaQrPayload } from '@/lib/zatca'
+import { receiptQrPayload, usesZatca, zatcaQrPayload } from '@/lib/zatca'
 import { dateKeyIn } from '@/lib/utils'
 import { money, num, productEmoji, sum, uid } from '@/lib/utils'
 import { priceForChannel } from '@/lib/pricing'
@@ -1975,15 +1975,18 @@ export default function POSPage() {
                 try {
                   // 588: الإيصال الحقيقي على الطابعة الحرارية (ESC/POS) — لو مفيش طابعة متوصلة بنقولها
                   const brand = (data.brands || []).find((b) => b.id === (branch?.brandId || (data.brands || []).find((x) => x.businessId === business.id)?.id))
+                  // 541: نفس دالة الإيصال على الشاشة — مفيش نسختين من الـQR
                   const qrPayload = receipt.zatca?.qr
                     ? receipt.zatca.qr
-                    : usesZatca(business)
-                      ? zatcaQrPayload({
+                    : usesZatca(business) || receipt.zatcaChain?.hash || receipt.icv
+                      ? receiptQrPayload({
                           sellerName: brand?.name || business.name,
                           vatNumber: business.taxNumber || '',
                           at: receipt.at,
                           totalWithVat: receipt.total - (receipt.tip || 0),
-                          vatAmount: receipt.tax || 0
+                          vatAmount: receipt.tax || 0,
+                          hash: receipt.zatcaChain?.hash,
+                          signature: receipt.zatca?.signature
                         })
                       : `${business.accountNumber}|${receipt.number}|${(receipt.total - (receipt.tip || 0)).toFixed(2)}|${dateKeyIn(receipt.at, business.timezone)}`
                   const qr = await qrDataURL(qrPayload).catch(() => undefined)

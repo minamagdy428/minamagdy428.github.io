@@ -1098,7 +1098,7 @@ export async function pushChanges(
    */
   // 537: سقف سجل التدقيق — 50 صف في الدورة، الأحدث الأول. الباقي في الدورات
   // الجاية (الصفوف اللي ما اتبعتتش تفضل في البصمة المحلية فتترشح تاني).
-  const AUDIT_CAP = 50
+  const AUDIT_CAP = 30
   const auditPending = out.filter((r) => r.entity === 'auditLog')
   if (auditPending.length > AUDIT_CAP) {
     auditPending.sort((a, b) => {
@@ -2905,6 +2905,9 @@ export async function syncNow(
   // قيم قديمة (ويرجّع حقل اتمسح) لأن الطوابع على النسختين القديمتين متساوية.
   // التعديل المحلي اللي لسه ما اترفع محمي بـ`mkp-local-edits` + `__mt`، فمش بيتغطى.
   const q = await pullChanges(data, businessId, cloudKey, scope)
+  // 540: العدّاد لازم يقول الحقيقة — السحب الأول بيسحب، ولو رفعنا حاجة بنعمل
+  // سحب تأكيدي تاني، والصفوف اللي بتنزل بتحصل في **التاني**. قبل كده الملاحظة
+  // كانت بتقول `applied=0` والصفوف نازلة فعلًا (خطر تشغيلي: المراقبة تقرا غلط).
   traceMark('pull', `applied=${q.applied || 0}`)
   // 410: سحب ناقص = **ممنوع رفع**. جهاز بنسخة ناقصة ممكن يمسح بيانات السيرفر.
   if (q.incomplete) throw Object.assign(new Error('pull-incomplete'), { status: 0, code: 'pull-incomplete' })
@@ -2918,6 +2921,9 @@ export async function syncNow(
   if (p.pushed > 0) {
     try {
       after = await pullChanges(merged, businessId, cloudKey, scope)
+      // 540: السحب التأكيدي هو اللي بينزّل صفوف الأجهزة التانية بعد الرفع —
+      // بيتسجل بعدّاده لوحده عشان التتبع يوضّح الصفوف نزلت فين
+      traceMark('pull-confirm', `applied=${after.applied || 0} removed=${after.removed || 0}`)
     } catch {
       after = null
     }

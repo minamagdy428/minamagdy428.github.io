@@ -1590,6 +1590,8 @@ export type PullResult = {
   same?: number
   /** 556: صفوف اتجابت وما اتحسبتش — لازم تكون صفر */
   unaccounted?: number
+  /** 557: صفوف النسخة المحلية فيها أحدث — اتحفظت واتعلمت للرفع */
+  keptLocalCount?: number
   tables: Tables | null
   incomplete?: boolean
   cursor?: number
@@ -1978,7 +1980,7 @@ function applyRows(
   businessId = '',
   foreign: { entity: string; id: string; businessId: string }[] = [],
   scope: BranchScope = undefined
-): { applied: number; removed: number; maxSeen: string; maxRev: number; outOfScope: number; skippedOlder: number; unknownEntity: number; errorSkipped: number; same: number; skips: { entity: string; id: string; reason: string }[] } {
+): { applied: number; removed: number; maxSeen: string; maxRev: number; outOfScope: number; skippedOlder: number; unknownEntity: number; errorSkipped: number; same: number; keptLocalCount: number; skips: { entity: string; id: string; reason: string }[] } {
   let applied = 0
   let removed = 0
   let maxSeen = ''
@@ -1990,6 +1992,8 @@ function applyRows(
   let errorSkipped = 0
   /** 556: صفوف محتواها مطابق للموجود عندنا — «اتعالجت» ومش «ضاعت» */
   let same = 0
+  /** 557: صفوف النسخة المحلية فيها أحدث — اتحفظت واتعلمت للرفع */
+  let keptLocalCount = 0
   /** 556: **مفيش صف يتخطى من غير ما يتسجل** — أول 20 سطر بالسبب */
   const skips: { entity: string; id: string; reason: string }[] = []
   const noteSkip = (entity: string, id: string, reason: string) => {
@@ -2166,12 +2170,14 @@ function applyRows(
       logConflict(next, entity, r.row_id, 'local', { summary: 'نسخة الجهاز محفوظة وبتترفع — السحابة فيها نسخة مختلفة' })
       // 553/559: بتتعلم «مستنية رفع» في قايمة — الكتابة على التخزين مرة واحدة
       pullKeepDirty.push({ entity, id: r.row_id })
+      keptLocalCount += 1
       continue
     }
     // 553: نفس القاعدة لباقي الكيانات — لو المحلي أحدث أو السيرفر مفيهوش نسخة،
     // المحلي يفضل ويتعلم للرفع بدل ما يترمي
     if (locallyChanged && idx >= 0 && !serverNewer && !pendingLocal) {
       pullKeepDirty.push({ entity, id: r.row_id })
+      keptLocalCount += 1
       continue
     }
     if (locallyChanged && serverNewer && !pendingLocal) {
@@ -2224,7 +2230,11 @@ function applyRows(
     if (entity === 'shifts' && idx >= 0) {
       const local = list[idx] as { closedAt?: string }
       const incoming = row as { closedAt?: string }
-      if (local.closedAt && !incoming.closedAt) continue
+      if (local.closedAt && !incoming.closedAt) {
+        skippedOlder += 1
+        noteSkip(entity, r.row_id, 'shift-already-closed')
+        continue
+      }
     }
     if (idx >= 0) {
       // identical row: nothing to write, and no re-render on every sync round
@@ -2240,7 +2250,7 @@ function applyRows(
     if (r.updated_at) snap[atBucket] = { ...(snap[atBucket] || {}), [r.row_id]: r.updated_at }
     applied += 1
   }
-  return { applied, removed, maxSeen, maxRev, outOfScope, skippedOlder, unknownEntity, errorSkipped, same, skips }
+  return { applied, removed, maxSeen, maxRev, outOfScope, skippedOlder, unknownEntity, errorSkipped, same, keptLocalCount, skips }
 }
 
 /**
@@ -2284,6 +2294,9 @@ export async function pullChanges(
   /** 556: صفوف كيان مش معروف أو بلا payload — بتتخطى وبتتحسب */
   let unknownTotal = 0
   let errorTotal = 0
+  /** 557: صفوف اتحفظت محليًا (نسختنا أحدث) */
+  let keptLocalTotal = 0
+
   let maxSeen = ''
   /** صفوف فرعها برّه نطاق الجهاز — ماتنزّلتش (واللي عندنا محليًا بيفضل زي ما هو) */
   let outOfScope = 0
@@ -2362,6 +2375,7 @@ export async function pullChanges(
     if (pageMax > maxRev) maxRev = pageMax
     for (const s2 of r.skips) if (pullSkips.length < 20) pullSkips.push(s2)
     same += r.same
+    keptLocalTotal += r.keptLocalCount
     applied += r.applied
     fetched += pageRows.length
     skipped += r.skippedOlder + (r.outOfScope || 0)
@@ -2438,6 +2452,7 @@ export async function pullChanges(
         const ra = applyRows(auditRowsPull, next, snap, me, businessId, foreignRows, scope)
         fetched += auditRowsPull.length
         same += ra.same
+        keptLocalTotal += ra.keptLocalCount
         skipped += ra.skippedOlder
         applied += ra.applied
         removed += ra.removed
@@ -2534,7 +2549,7 @@ export async function pullChanges(
    * اتخطى · اتشال. أي صف مش محسوب معناه إنه ضاع — وساعتها المؤشر **مايتقدّمش**
    * (بنرجّعه لقيمته القديمة) عشان الصف يتجاب تاني الدورة الجاية بدل ما يتخطى للأبد.
    */
-  const accounted = applied + same + skipped + removed + unknownTotal + errorTotal
+  const accounted = applied + same + skipped + removed + unknownTotal + errorTotal + keptLocalTotal
   const unaccounted = Math.max(0, fetched - accounted)
   /**
    * 556: لو جبنا صفوف والمؤشر مااتحركش، ده عطل — بنسجله بصوت عالي مرة كل دورة
@@ -2552,6 +2567,7 @@ export async function pullChanges(
     fetched,
     same,
     skipped,
+    keptLocalCount: keptLocalTotal,
     unaccounted,
     tables: applied || removed || keptLocal.length ? next : null,
     cursor: unaccounted > 0 ? sinceRev : maxRev || sinceRev,
@@ -3170,7 +3186,7 @@ export async function syncNow(
   })()
   traceMark(
     'pull',
-    `applied=${q.applied || 0} same=${q.same || 0} fetched=${q.fetched || 0} skipped=${q.skipped || 0} unaccounted=${q.unaccounted || 0} revIndexed=${revIndexed} cursor=${q.cursor || 0}`
+    `applied=${q.applied || 0} same=${q.same || 0} keptLocal=${q.keptLocalCount || 0} fetched=${q.fetched || 0} skipped=${q.skipped || 0} unaccounted=${q.unaccounted || 0} revIndexed=${revIndexed} cursor=${q.cursor || 0}`
   )
   // 410: سحب ناقص = **ممنوع رفع**. جهاز بنسخة ناقصة ممكن يمسح بيانات السيرفر.
   if (q.incomplete) throw Object.assign(new Error('pull-incomplete'), { status: 0, code: 'pull-incomplete' })

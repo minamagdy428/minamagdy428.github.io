@@ -812,6 +812,22 @@ export function purgeSecretFields() {
   }
 }
 
+/**
+ * 587 (P0 أداء): **كتابة واحدة للمخزن السحابي في آخر السحب، مش لكل صف.**
+ * `rememberRemote` كانت بتعمل `JSON.stringify` للمخزن كله (~6.5MB) +
+ * `localStorage.setItem` **لكل صف** بينزل — سحب 10 صفوف = 10 كتابات 6.5MB،
+ * وده اللي كان بيخلي «لمّ» الصفوف 18–21 ثانية. دلوقتي: التعديل في الذاكرة
+ * أثناء السحب، وكتابة واحدة في الآخر (نفس فكرة `pullKeepDirty`).
+ */
+let remoteBatch = 0
+export function beginRemoteBatch() {
+  remoteBatch += 1
+}
+export function endRemoteBatch() {
+  remoteBatch = Math.max(0, remoteBatch - 1)
+  if (remoteBatch === 0 && remoteCache) writeRemote(remoteCache)
+}
+
 export function rememberRemote(entity: string, rowId: string, payload: Record<string, unknown>) {
   if (!rowId) return
   const r = readRemote()
@@ -819,6 +835,8 @@ export function rememberRemote(entity: string, rowId: string, payload: Record<st
   const h = (payload as { passwordHash?: string }).passwordHash
   if (entity === 'users' && h) cached.passwordHash = h
   r[entity] = { ...(r[entity] || {}), [rowId]: cached }
+  // داخل سحب: التعديل في الذاكرة بس — الكتابة على التخزين مرة واحدة في الآخر
+  if (remoteBatch > 0) return
   writeRemote(r)
 }
 
@@ -1872,16 +1890,23 @@ function applyRows(
   businessId = '',
   foreign: { entity: string; id: string; businessId: string }[] = [],
   scope: BranchScope = undefined
-): { applied: number; removed: number; maxSeen: string; maxRev: number; outOfScope: number } {
+): { applied: number; removed: number; maxSeen: string; maxRev: number; outOfScope: number; skippedOlder: number; unknownEntity: number; errorSkipped: number } {
   let applied = 0
   let removed = 0
   let maxSeen = ''
   let maxRev = 0
   let outOfScope = 0
+  /** 587: تصنيف التخطي — «أقدم» طبيعي، والباقي مشكلة حقيقية */
+  let skippedOlder = 0
+  let unknownEntity = 0
+  let errorSkipped = 0
   for (const r of rows) {
     if (r.updated_at && r.updated_at > maxSeen) maxSeen = r.updated_at
     if (typeof r.rev === 'number' && r.rev > maxRev) maxRev = r.rev
-    if (!(ENTITIES as readonly string[]).includes(r.entity)) continue
+    if (!(ENTITIES as readonly string[]).includes(r.entity)) {
+      unknownEntity += 1
+      continue
+    }
     // 517: مفتاح السحابة شال قبل كده صفوف نشاط تاني — السحب ماينزّلهاش على
     // جهاز النشاط ده، والعدد بيرجع في `foreign` عشان يبان مش يتخبى.
     if (r.entity !== 'businesses' && r.entity !== 'users') {
@@ -1902,7 +1927,10 @@ function applyRows(
     // دلوقتي بنقارن updated_at بآخر نسخة شفناها لهذا الصف.
     const atBucket = '@at:' + r.entity
     const seenAt = (snap[atBucket] || {})[r.row_id] || ''
-    if (r.updated_at && seenAt && r.updated_at <= seenAt) continue
+    if (r.updated_at && seenAt && r.updated_at <= seenAt) {
+      skippedOlder += 1
+      continue
+    }
     const entity = r.entity as Entity
     if (r.payload) rememberRemote(r.entity, r.row_id, r.payload as Record<string, unknown>)
     const list = (next as unknown as Record<string, Record<string, unknown>[]>)[entity]
@@ -2009,6 +2037,7 @@ function applyRows(
     } else if (idx >= 0 && !serverNewer && entity !== 'sales') {
       // 489: فاتورة موجودة في السحابة رقمها من السحابة حتى لو نسختنا المحلية «أحدث»
       // 585: وده **بس** لو فيه نسخة محلية. الصف الجديد من جهاز تاني لازم ينزل.
+      skippedOlder += 1
       continue
     }
     if (revTie && localSig !== signature((r.payload || {}) as Record<string, unknown>)) {
@@ -2073,7 +2102,10 @@ function applyRows(
       if (r.updated_at) snap[atBucket] = { ...(snap[atBucket] || {}), [r.row_id]: r.updated_at }
       continue
     }
-    if (!r.payload) continue
+    if (!r.payload) {
+      errorSkipped += 1
+      continue
+    }
     // 390: الدمج حقل بحقل — الحقل الأحدث بس هو اللي بيتغيّر، مش الصف كله
     // 486 (P0): صف الفاتورة المرفوع **السحابة تكسب فيه بالكامل** — الرقم والحالة
     // المالية والـsynced. الدمج حقلاً بحقل كان بيسيب رقم محلي قديم جنب رقم السحابة،
@@ -2105,7 +2137,7 @@ function applyRows(
     if (r.updated_at) snap[atBucket] = { ...(snap[atBucket] || {}), [r.row_id]: r.updated_at }
     applied += 1
   }
-  return { applied, removed, maxSeen, maxRev, outOfScope }
+  return { applied, removed, maxSeen, maxRev, outOfScope, skippedOlder, unknownEntity, errorSkipped }
 }
 
 /**
@@ -2149,7 +2181,7 @@ export async function pullChanges(
   // 1) incremental pull, paged: a truncated page must never advance the cursor
   // past rows it did not deliver
   // 494: صفحات أصغر = كل طلب أخف، والسحب بيكمّل بالـcursor
-  const PAGE = 300
+  const PAGE = 150
   /**
    * 494: خريطة `entity:id -> __rev` من البيانات المحلية. السحب بقى على مرحلتين:
    * الأول ميتاداتا صغيرة (بدون payload)، وبعدها payload للصفوف اللي `rev` بتاعها
@@ -2167,6 +2199,11 @@ export async function pullChanges(
   let cursor = sinceRev
   let incomplete = false
   let maxRev = 0
+  // 587: كل كتابة على المخزن السحابي أثناء السحب بتتأجل لكتابة واحدة في الآخر
+  // (moneyStale بتتعرّف برّه الـtry عشان تفضل في نطاق الدالة بعد الـfinally)
+  let moneyStale = false
+  beginRemoteBatch()
+  try {
   for (let page = 0; page < 60; page++) {
     if (page === 59) incomplete = true
     const meta = await rest<{ entity: string; row_id: string; rev: number; deleted: boolean }[]>(
@@ -2193,9 +2230,14 @@ export async function pullChanges(
      * دلوقتي: صفحة فيها صفوف وما اتطبّقش ولا واحد منها = وقوف هنا، المؤشر
      * يفضل مكانه، والصفوف تتحاول تاني الدورة الجاية — وبنسجلها للمراجعة.
      */
-    const stalled = pageRows.length > 0 && r.applied === 0 && r.removed === 0
+    /**
+     * 587: **تصنيف التخطي.** الصفوف اللي السيرفر عنده نسخة أحدث منها بتتخطى
+     * بشكل طبيعي (`skippedOlder`) وما تتسجلش في `stalls`. اللي يتسجل ويوقف
+     * المؤشر هو الحالات اللي مالهاش تفسير: كيان مش معروف، أو صف بلا payload.
+     */
+    const stalled = pageRows.length > 0 && r.applied === 0 && r.removed === 0 && (r.unknownEntity > 0 || r.errorSkipped > 0)
     if (stalled) {
-      pullStalls.push({ rev: pageMax, fetched: pageRows.length, page, applied: r.applied })
+      pullStalls.push({ rev: pageMax, fetched: pageRows.length, page, applied: r.applied, older: r.skippedOlder, unknown: r.unknownEntity, errors: r.errorSkipped })
       if (typeof console !== 'undefined') console.warn('[sync] pull stalled — rows fetched but none applied', { page, rev: pageMax, fetched: pageRows.length })
       break
     }
@@ -2216,7 +2258,7 @@ export async function pullChanges(
   // 542: مطابقة الفلوس كل 30 دقيقة وبحد أقصى 3 صفحات × 500 — كانت كل 5 دقايق
   // بصفحات 1000 وبتاكل 13 ثانية من الدورة
   const MONEY_EVERY_MS = 30 * 60 * 1000
-  const moneyStale = !st.lastMoney || Date.now() - new Date(st.lastMoney).getTime() > MONEY_EVERY_MS
+  moneyStale = !st.lastMoney || Date.now() - new Date(st.lastMoney).getTime() > MONEY_EVERY_MS
   if (moneyStale) {
     /**
      * 583: **مطابقة الفلوس على آخر 7 أيام، والأحدث الأول.** كانت بتقرأ تاريخ
@@ -2248,6 +2290,10 @@ export async function pullChanges(
       if (r.maxRev > maxRev) maxRev = r.maxRev
       if (moneyMeta.length < 500) break
     }
+  }
+
+  } finally {
+    endRemoteBatch()
   }
 
   // 485 (P0): **ممنوع السحب يمسح صف محلي مش موجود على السيرفر.** الدمج كان
@@ -2674,7 +2720,7 @@ export type LastSyncError = {
  * 585: صفوف وصلت من السيرفر وما اتطبّقتش — بتتسجل هنا عشان تبان في التتبع
  * وفي `mkp-sync-errors`، ومؤشر السحب **مايتقدّمش** عليها.
  */
-let pullStalls: { rev: number; fetched: number; page: number; applied: number }[] = []
+let pullStalls: { rev: number; fetched: number; page: number; applied: number; older?: number; unknown?: number; errors?: number }[] = []
 let traceRows: { stage: string; ms: number; at: string; note?: string }[] = []
 let traceLast = 0
 /** 544: كل نداء شبكة بيتسجل باسمه ومدته والمرحلة اللي كان فيها */

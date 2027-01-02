@@ -34,7 +34,16 @@ export type CloudSession = {
   user_id: string
   email: string
 }
-export type SyncState = { lastPull: string; lastPush: string; cloudKey: string; lastMoney?: string; /** 510: مؤشر السحب = rev من السيرفر (مش وقت جهاز) */ lastRev?: number }
+export type SyncState = {
+  lastPull: string
+  lastPush: string
+  cloudKey: string
+  lastMoney?: string
+  /** 510: مؤشر السحب = rev من السيرفر (مش وقت جهاز) */
+  lastRev?: number
+  /** 546: مؤشر سحب سجل التدقيق — منفصل عشان حجمه مايبطّأش باقي السحب */
+  lastAuditRev?: number
+}
 export type SyncStatus = 'off' | 'signed-out' | 'idle' | 'syncing' | 'ok' | 'pending' | 'error'
 
 /** Entities mirrored to the cloud (every table whose rows carry businessId, plus businesses). */
@@ -2292,6 +2301,38 @@ export async function pullChanges(
     }
   }
 
+    /**
+     * 546: **سجل التدقيق بينزل على الجهاز.** كان مستثنى من السحب بالقصد
+     * (`entity=neq.auditLog`)، فجهاز جديد كان بياخد 42 صف بدل 9,957. دلوقتي
+     * بيتسحب بمؤشره الخاص `lastAuditRev` وبحد أقصى 500 صف في الدورة — عشان
+     * الحجم مايبطّأش اللمّ، والجهاز يكمّل باقي السجل في الدورات اللي بعده.
+     */
+    try {
+      const auditFrom = Number(getState().lastAuditRev || 0)
+      let auditCursor = auditFrom
+      let auditGot = 0
+      for (let page = 0; page < 2 && auditGot < 500; page++) {
+        // eslint-disable-next-line no-await-in-loop
+        const auditMeta = await rest<{ row_id: string; rev: number; deleted: boolean }[]>(
+          `sync_rows?cloud_key=eq.${key}&entity=eq.auditLog&rev=gt.${auditCursor}&order=rev.asc&limit=250&select=entity,row_id,rev,deleted`,
+          {},
+          8_000
+        )
+        if (!auditMeta.length) break
+        const auditRowsPull = await rest<SyncRow[]>(
+          `sync_rows?cloud_key=eq.${key}&rev=in.(${auditMeta.map((m) => Number(m.rev)).join(',')})&select=entity,row_id,rev,deleted,payload`
+        )
+        const ra = applyRows(auditRowsPull, next, snap, me, businessId, foreignRows, scope)
+        applied += ra.applied
+        removed += ra.removed
+        auditGot += auditRowsPull.length
+        auditCursor = auditMeta.reduce((acc, m) => Math.max(acc, Number(m.rev) || 0), auditCursor)
+        if (auditMeta.length < 250) break
+      }
+      if (auditCursor > auditFrom) setState({ ...getState(), lastAuditRev: auditCursor })
+    } catch {
+      /* سجل التدقيق مش حرج للدورة — بيكمّل الدورة اللي بعده */
+    }
   } finally {
     endRemoteBatch()
   }
@@ -2745,7 +2786,7 @@ export function traceFlush(extra?: Record<string, unknown>) {
       'mkp-sync-trace',
       JSON.stringify({
         at: new Date().toISOString(),
-        stages: traceRows.slice(0, 20),
+        stages: traceRows.slice(-40),
         net: netLog.slice(0, 40),
         ...(pullStalls.length ? { stalls: pullStalls.slice(0, 10) } : {}),
         ...(extra || {})

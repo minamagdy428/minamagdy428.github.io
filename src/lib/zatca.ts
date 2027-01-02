@@ -47,22 +47,34 @@ export function receiptQrPayload(input: {
   at: string
   totalWithVat: number
   vatAmount: number
+  /** hash الفاتورة (XML) — tag 6 */
   hash?: string
+  /** توقيع ECDSA — tag 7 */
   signature?: string
+  /** المفتاح العام — tag 8 */
   publicKey?: string
+  /** توقيع المفتاح العام (الشهادة) — tag 9 */
+  certSignature?: string
 }): string {
   const iso = new Date(input.at).toISOString()
+  /**
+   * 541 (تصحيح): الترتيب الرسمي لزاتكا —
+   * 1 البائع · 2 الرقم الضريبي · 3 الوقت · 4 الإجمالي شامل الضريبة
+   * · 5 إجمالي الضريبة · **6 hash الفاتورة (XML)** · 7 توقيع ECDSA
+   * · 8 المفتاح العام · 9 توقيع المفتاح العام (الشهادة).
+   * قبل التصحيح كان tag 6 بيشيل الإجمالي تاني والهاش بيروح tag 7 — غلط.
+   */
   const parts: number[] = [
     ...tlv(1, input.sellerName || ''),
     ...tlv(2, input.vatNumber || ''),
     ...tlv(3, iso),
     ...tlv(4, (Number(input.totalWithVat) || 0).toFixed(2)),
-    ...tlv(5, (Number(input.vatAmount) || 0).toFixed(2)),
-    ...tlv(6, (Number(input.totalWithVat) || 0).toFixed(2))
+    ...tlv(5, (Number(input.vatAmount) || 0).toFixed(2))
   ]
-  if (input.hash) parts.push(...tlv(7, input.hash))
-  if (input.signature) parts.push(...tlv(8, input.signature))
-  if (input.publicKey) parts.push(...tlv(9, input.publicKey))
+  if (input.hash) parts.push(...tlv(6, input.hash))
+  if (input.signature) parts.push(...tlv(7, input.signature))
+  if (input.publicKey) parts.push(...tlv(8, input.publicKey))
+  if (input.certSignature) parts.push(...tlv(9, input.certSignature))
   return toBase64(parts)
 }
 

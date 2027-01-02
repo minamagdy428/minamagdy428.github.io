@@ -486,7 +486,17 @@ const NEED_LABEL: Record<string, string> = {
                   {/* 501: سبب الفشل لازم يبان هنا — كان بيتكتب في التخزين بس */}
                   {(pushErr || lastPushError) && (
                     <span className="block mt-1 text-coral font-bold leading-tight" dir="auto">
-                      {(pushErr || lastPushError).slice(0, 160)}
+                      {(() => {
+                        /**
+                         * 559: **مفيش رسالة إنجليزي خام في واجهة عربي.** كان
+                         * بيظهر «Failed to fetch» ورسائل المتصفح زي ما هي.
+                         */
+                        const raw = String(pushErr || lastPushError || '')
+                        if (/failed to fetch|networkerror|load failed|fetch/i.test(raw)) return tx('مفيش اتصال بالسيرفر — هيتم المحاولة تاني لوحده')
+                        if (/timeout/i.test(raw)) return tx('السيرفر اتأخر في الرد — هيتم المحاولة تاني')
+                        if (/quota|storage/i.test(raw)) return tx('مساحة التخزين على الجهاز امتلت — نضّف مساحة وهيتم المحاولة تاني')
+                        return raw.slice(0, 160)
+                      })()}
                     </span>
                   )}
                 </div>

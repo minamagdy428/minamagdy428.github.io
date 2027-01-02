@@ -1,5 +1,6 @@
 'use client'
 import { safeConfirm, safePrompt } from '@/lib/confirm'
+import { saleNoLabel } from '@/lib/device-code'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useApp } from '@/state/store'
@@ -698,7 +699,7 @@ export default function POSPage() {
     // كانت ترجع من غير ما تعمل حاجة ولا تقول سبب — «البيعة مش بتكتمل، ومفيش رسالة».
     paying.current = false
     setPayErr('')
-    toast.push(tx('تم البيع') + '— ' + tx('فاتورة') + '#' + (sale.number))
+    toast.push(tx('تم البيع') + '— ' + tx('فاتورة') + '#' + saleNoLabel(sale.number))
   }
 
   /** تقسيم بالتساوي: كل جزء بنصيبه، وآخر جزء بياخد الباقي بالقرش */
@@ -1969,7 +1970,7 @@ export default function POSPage() {
       <Modal
         open={!!receipt}
         onClose={() => setReceipt(null)}
-        title={receipt ? tx('فاتورة') + '#' + (receipt.number) : ''}
+        title={receipt ? tx('فاتورة') + '#' + saleNoLabel(receipt.number) : ''}
         footer={
           <>
             <button className="btn-dark" onClick={() => setReceipt(null)}>

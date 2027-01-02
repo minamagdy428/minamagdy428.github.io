@@ -11,6 +11,7 @@ import { dateKeyIn } from '@/lib/utils'
 import { refundState } from '@/lib/pay'
 import { isDemo } from '@/lib/demo-mode'
 import { weightLabel } from '@/lib/barcode'
+import { saleNoLabel } from '@/lib/device-code'
 
 export function Receipt({
   sale,
@@ -120,7 +121,7 @@ export function Receipt({
       <div className="r-row">
         <span>
           {tx('فاتورة #')}
-          <bdi>{sale.number}</bdi>
+          <bdi>{saleNoLabel(sale.number)}</bdi>
         </span>
         <span>
           <bdi>{fmtDateTime(sale.at)}</bdi>

@@ -26,6 +26,7 @@ import { PERMISSIONS } from '@/lib/types'
 import { emptySeed } from '@/lib/seed-base'
 import { expectedCashOf } from '@/lib/metrics'
 import { clearUnsynced } from '@/lib/unsynced'
+import { SEQ_PER_DEVICE, composeSaleNumber, getDeviceCode } from '@/lib/device-code'
 import { AUDIT_LOCAL_CAP, compactStorage, highestKnownNumber, reserveNumberBlock, bootstrapPull, commitPullCursor, capAuditLog, getTombstones, isRowPending, markDeleted, markLocalEdit, mergeLocalOnlyRows, clearAllLocalEdits, pendingEditCount, pendingEditKeys, pendingEditsSummary, purgeSecretFields, quarantineSummary, saveLastSync } from '@/lib/sync'
 import { mergeDocs } from '@/lib/merge-docs'
 import { approverChain, totalsOfShift } from '@/lib/reports'
@@ -4091,6 +4092,39 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
 
 
   const nextSaleNumber = (branchId?: string) => {
+    const live = dataRef.current
+    const bid = branchId || branch?.id
+    /**
+     * 555: **سلسلة أرقام لكل جهاز.** الرقم = `كود الجهاز × 1,000,000 + تسلسل`.
+     * قبل كده كل جهاز بيزوّد من عنده، فبيعتين على جهازين (حتى بفارق ثواني)
+     * كانوا بياخدوا نفس الرقم — ومستندين ضريبيين بنفس الرقم.
+     * الأرقام القديمة (أقل من 1,000,000) بتفضل زي ما هي، والجديدة بالشكل الجديد.
+     */
+    const code = getDeviceCode()
+    const base = code * SEQ_PER_DEVICE
+    const seriesNums = live.sales
+      .filter((s) => s.businessId === business?.id)
+      .map((s) => Number(s.number) || 0)
+      .filter((n) => n >= base && n < base + SEQ_PER_DEVICE)
+      .map((n) => n - base)
+    const seriesKey = saleCounterKey(bid) + ':dev' + code
+    let seriesCounter = 0
+    try {
+      seriesCounter = Number(localStorage.getItem(seriesKey)) || 0
+    } catch {
+      seriesCounter = 0
+    }
+    const seq = Math.max(seriesNums.length ? Math.max(...seriesNums) : 0, seriesCounter) + 1
+    try {
+      localStorage.setItem(seriesKey, String(seq))
+    } catch {
+      /* تخزين مقفول: بيمشي على max المحلي */
+    }
+    return composeSaleNumber(code, seq)
+  }
+
+  /** 555: السلسلة القديمة — محفوظة للمرجع بس، مفيش استخدام في التوليد */
+  const legacyNextSaleNumber = (branchId?: string) => {
     const live = dataRef.current
     const bid = branchId || branch?.id
     const start = Math.max(1, Number(live.branches.find((b) => b.id === bid)?.invoiceStart) || 1001)

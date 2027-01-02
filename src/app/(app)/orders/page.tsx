@@ -1,5 +1,6 @@
 'use client'
 import { safeConfirm } from '@/lib/confirm'
+import { saleNoLabel } from '@/lib/device-code'
 import { refundedOf, remainingOf } from '@/lib/refunds'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
@@ -744,7 +745,7 @@ export default function OrdersPage() {
       <Modal
         open={!!view}
         onClose={() => setView(null)}
-        title={view ? tx('فاتورة') + '#' + (view.number) : ''}
+        title={view ? tx('فاتورة') + '#' + saleNoLabel(view.number) : ''}
         footer={
           <>
             <button className="btn-dark" onClick={() => setView(null)}>
@@ -755,7 +756,7 @@ export default function OrdersPage() {
               onClick={async () => {
                 if (!view) return
                 const lines = view.lines.map((l) => `${l.name} × ${l.qty} = ${money((l.price + l.mods.reduce((a, m) => a + m.price, 0)) * l.qty, cur)}`).join('\n')
-                const text = `${tx('فاتورة #')}${view.number}\n${lines}\n${tx('الإجمالي')}: ${money(view.total, cur)}`
+                const text = `${tx('فاتورة #')}${saleNoLabel(view.number)}\n${lines}\n${tx('الإجمالي')}: ${money(view.total, cur)}`
                 try {
                   await navigator.clipboard.writeText(text)
                   toast.push(tx('تم نسخ الفاتورة ✓'))
@@ -781,7 +782,7 @@ export default function OrdersPage() {
                   .join('\n')
                 const text = [
                   `${business?.name || ''}`,
-                  `${tx('فاتورة #')}${view.number}`,
+                  `${tx('فاتورة #')}${saleNoLabel(view.number)}`,
                   lines,
                   `${tx('الإجمالي')}: ${money(view.total, cur)}`,
                   `${tx('شكراً لتعاملكم معنا')}`

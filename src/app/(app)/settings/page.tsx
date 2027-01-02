@@ -20,6 +20,7 @@ import { taxModeOf } from '@/lib/cart'
 import { buildUblXml, certificatePublicKey, signInvoice, verifyPrivateKey, zatcaReady, type ZatcaConfig } from '@/lib/zatca'
 import { clearZatcaKeys, getZatcaKeys, keyFingerprint, setZatcaKeys } from '@/lib/zatca-keys'
 import EtaPanel from '@/components/EtaPanel'
+import { PrintTest } from '@/components/PrintTest'
 
 export default function SettingsPage() {
   const { tx } = useT()
@@ -917,6 +918,7 @@ export default function SettingsPage() {
               {tx('الإعداد بيتحفظ على الجهاز ده، وبيتطبق على طباعة الفواتير من الكاشير والطلبات.')}
             </p>
           </div>
+          <PrintTest shopName={business?.name || 'Mina King POS'} vatNumber={business?.taxNumber} />
         </Card>
       )}
 

@@ -1265,7 +1265,7 @@ export async function pushChanges(
            * الدورة `ok:false`.
            */
           const SERVER_OWNED: Record<string, string[]> = {
-            users: ['reportsTo', 'permissions', 'businessIds', 'role'],
+            users: ['reportsTo', 'permissions', 'businessIds', 'role', 'branchGrants'],
             branches: ['terminals', 'active'],
             businesses: ['approval', 'active', 'plan', 'modules']
           }

@@ -26,7 +26,7 @@ import { PERMISSIONS } from '@/lib/types'
 import { emptySeed } from '@/lib/seed-base'
 import { expectedCashOf } from '@/lib/metrics'
 import { clearUnsynced } from '@/lib/unsynced'
-import { SEQ_PER_DEVICE, composeSaleNumber, getDeviceCode } from '@/lib/device-code'
+import { SEQ_PER_DEVICE, composeSaleNumber, getDeviceCode, markIssued, resolveDeviceCode } from '@/lib/device-code'
 import { AUDIT_LOCAL_CAP, compactStorage, highestKnownNumber, reserveNumberBlock, bootstrapPull, commitPullCursor, capAuditLog, getTombstones, isRowPending, markDeleted, markLocalEdit, mergeLocalOnlyRows, clearAllLocalEdits, pendingEditCount, pendingEditKeys, pendingEditsSummary, purgeSecretFields, quarantineSummary, saveLastSync } from '@/lib/sync'
 import { mergeDocs } from '@/lib/merge-docs'
 import { approverChain, totalsOfShift } from '@/lib/reports'
@@ -1313,6 +1313,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // اتعمل بعد بداية الدورة يتحسب غلط ويتمسح
       const res = await syncNow(dataRef.current, business.id, cloudKeyOf(business), (perm) => can(perm as never), branchScopeRef.current)
       syncRetry.current = 0
+      /**
+       * 555: **كود الجهاز بيتظبط لوحده بعد المزامنة.** جهاز جديد بيشوف أرقام
+       * الفواتير اللي وصلته: لو كوده مستخدم من جهاز تاني وهو لسه ما أصدرش،
+       * بياخد أول كود فاضي ويبلغ. لو أصدر، بيفضل على كوده (ممنوع إعادة ترقيم).
+       */
+      try {
+        const numbers = (dataRef.current.sales || []).map((x) => Number(x.number) || 0)
+        const picked = resolveDeviceCode(numbers)
+        if (picked.changed) diag('الجهاز', 'code-assigned', `كود الجهاز = ${picked.code}`)
+        if (picked.warn) diag('الجهاز', 'code-conflict', `كود الجهاز ${picked.code} مستخدم على جهاز تاني`)
+      } catch {
+        /* الكود مش حرج للدورة */
+      }
       // 569: دورة ناجحة بالكامل (مفيش صف مرفوض/معزول/متخطّى) = **مفيش حاجة معلّقة**.
       // العلامات القديمة كانت بتفضل في `mkp-local-edits` فعدّاد «معلّق» يفضل
       // 187 صف ثابت في كل دورة، والبانية تقول «بيتزامن» للأبد.
@@ -2724,6 +2737,8 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
       taxRate: business.taxRate || 0,
       taxMode: taxModeOf(business)
     })
+    // 555: من اللحظة دي الجهاز «أصدر» — كوده مايتغيّرش تلقائيًا بعد كده
+    markIssued()
     const sale: Sale = {
       id: uid('sale'),
       businessId: business.id,
@@ -3994,17 +4009,31 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
     // 476 (P0): العدّاد اللي جوه IndexedDB بيرجع صفر على أي جهاز بياناته اتحفظت
     // في localStorage (الـfallback) — فكل فاتورة كانت تاخد رقم 1. الأساس بقى
     // **أعلى رقم محفوظ فعلاً في النشاط**، والعدّاد أرضية بتزيد بس.
-    const localMax = rows.reduce((m, x) => Math.max(m, Number(x.number) || 0), 0)
+    /**
+     * 561: **التسلسل هنا هو تسلسل الجهاز** (العدّاد محلي على الجهاز)، والرقم
+     * النهائي = `كود الجهاز × 1,000,000 + تسلسل`. قبل كده كان بيرجع التسلسل
+     * الخام (3621) فجهازين كانوا بياخدوا نفس الرقم.
+     */
+    const code = getDeviceCode()
+    const base = code * SEQ_PER_DEVICE
+    const seqMax = rows.reduce((m, x) => {
+      const n = Number(x.number) || 0
+      return n >= base && n < base + SEQ_PER_DEVICE ? Math.max(m, n - base) : m
+    }, 0)
     const claimed = await kvClaimSaleNumber(isDemo() ? DEMO_DATA_KEY : DATA_KEY, counterKey, business?.id || 'biz').catch(() => 0)
-    const floor = Math.max(Number(claimed) || 0, localMax + 1)
+    const floor = Math.max(Number(claimed) || 0, seqMax + 1)
     // 509: العدّاد يتثبت على الرقم المستخدم بالظبط — `kvClaimNumber` بيزوّد
     // واحد فوق المطلوب، فكان بيحرق رقم مع كل بيعة (3524 · 3526 · 3528).
     if (floor > 1) await kvSetNumberFloor(counterKey, floor).catch(() => 0)
-    if (start > 0 && floor <= start) {
-      await kvClaimNumber(counterKey, start).catch(() => 0)
-      return start + 1
+    const seq = start > 0 && floor <= start ? start + 1 : floor
+    const composed = composeSaleNumber(code, seq)
+    try {
+      // 561: أثر للسطر اللي بيثبت إزاي الرقم اتولد — للقراءة من البيانات
+      localStorage.setItem('mkp-last-sale-number', JSON.stringify({ at: new Date().toISOString(), code, seq, composed }))
+    } catch {
+      /* ignore */
     }
-    return floor
+    return composed
   }
 
   // 524: أنشطة قديمة اتعملت قبل ما الـslug يتولد مالهاش slug — فصفحات

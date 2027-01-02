@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Card, SectionTitle, useToast } from '@/components/ui'
 import { useT } from '@/i18n/useT'
 import { getHardwarePrefs, paperWidthPx, setHardwarePrefs, type HardwarePrefs } from '@/lib/hardware'
+import { getDeviceCode, hasIssued, setDeviceCode } from '@/lib/device-code'
 import {
   align,
   bold,
@@ -35,6 +36,9 @@ export function HardwarePanel() {
   const [busy, setBusy] = useState(false)
   /** 539: سطر حالة مكتوب في اللوحة نفسها — مش توست بيختفي */
   const [status, setStatus] = useState<string>('')
+  // 555: كود الجهاز — بيحدد سلسلة أرقام الفواتير (`1-000123`)
+  const [devCode, setDevCode] = useState<number>(() => getDeviceCode())
+  const issued = hasIssued()
   const save = (next: HardwarePrefs) => {
     setPrefs(next)
     setHardwarePrefs(next)
@@ -208,6 +212,23 @@ export function HardwarePanel() {
             <option value={58}>58mm</option>
           </select>
           <div className="text-[10.5px] text-slate-500 mt-1">{tx('بيحدد عرض صورة الإيصال اللي بتتبعت')}</div>
+        </div>
+        <div>
+          <div className="label">{tx('كود الجهاز')}</div>
+          <input
+            className="input"
+            dir="ltr"
+            inputMode="numeric"
+            value={devCode}
+            onChange={(e) => {
+              const n = Math.min(99, Math.max(1, Math.floor(Number(e.target.value.replace(/\D/g, '')) || 1)))
+              setDevCode(n)
+              setDeviceCode(n)
+            }}
+          />
+          <div className="text-[10.5px] text-slate-500 mt-1">
+            {tx('رقم الفاتورة بيبقى')} {devCode}-000123 · {issued ? tx('التغيير بيسري على الفواتير الجديدة بس') : tx('الجهاز لسه ما أصدرش فواتير — التغيير حر')}
+          </div>
         </div>
         <div>
           <div className="label">{tx('خانة عشرية سعر الميزان')}</div>

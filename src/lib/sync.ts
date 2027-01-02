@@ -1989,7 +1989,7 @@ function applyRows(
   businessId = '',
   foreign: { entity: string; id: string; businessId: string }[] = [],
   scope: BranchScope = undefined
-): { applied: number; removed: number; maxSeen: string; maxRev: number; outOfScope: number; skippedOlder: number; unknownEntity: number; errorSkipped: number; same: number; keptLocalCount: number; skips: { entity: string; id: string; reason: string }[] } {
+): { applied: number; removed: number; maxSeen: string; maxRev: number; outOfScope: number; skippedOlder: number; unknownEntity: number; errorSkipped: number; same: number; keptLocalCount: number; refusedDeletesCount: number; skips: { entity: string; id: string; reason: string }[] } {
   let applied = 0
   let removed = 0
   let maxSeen = ''
@@ -2003,6 +2003,8 @@ function applyRows(
   let same = 0
   /** 557: صفوف النسخة المحلية فيها أحدث — اتحفظت واتعلمت للرفع */
   let keptLocalCount = 0
+  /** 558: محاولات مسح مستند صدر — اترفضت (مش ضايعة، محفوظة) */
+  let refusedDeletesCount = 0
   /** 556: **مفيش صف يتخطى من غير ما يتسجل** — أول 20 سطر بالسبب */
   const skips: { entity: string; id: string; reason: string }[] = []
   const noteSkip = (entity: string, id: string, reason: string) => {
@@ -2224,6 +2226,7 @@ function applyRows(
         !!r.payload && (Number((r.payload as { icv?: number }).icv || 0) > 0 || !!(r.payload as { zatcaChain?: { hash?: string } }).zatcaChain?.hash)
       if (issuedLocal || issuedIncoming) {
         refusedDeletes.push({ entity, id: r.row_id })
+        refusedDeletesCount += 1
         noteSkip(entity, r.row_id, 'refused-delete-issued-doc')
         if (typeof console !== 'undefined') console.warn('[sync] refused to delete an issued document', entity, r.row_id)
         continue
@@ -2276,7 +2279,7 @@ function applyRows(
     if (r.updated_at) snap[atBucket] = { ...(snap[atBucket] || {}), [r.row_id]: r.updated_at }
     applied += 1
   }
-  return { applied, removed, maxSeen, maxRev, outOfScope, skippedOlder, unknownEntity, errorSkipped, same, keptLocalCount, skips }
+  return { applied, removed, maxSeen, maxRev, outOfScope, skippedOlder, unknownEntity, errorSkipped, same, keptLocalCount, refusedDeletesCount, skips }
 }
 
 /**
@@ -2322,6 +2325,8 @@ export async function pullChanges(
   let errorTotal = 0
   /** 557: صفوف اتحفظت محليًا (نسختنا أحدث) */
   let keptLocalTotal = 0
+  /** 558: محاولات مسح مستند صدر اترفضت */
+  let refusedDeleteTotal = 0
   /** 557: صفوف نشاط تاني — بتتخطى وبتتحسب */
   let foreignTotal = 0
 
@@ -2404,6 +2409,7 @@ export async function pullChanges(
     for (const s2 of r.skips) if (pullSkips.length < 20) pullSkips.push(s2)
     same += r.same
     keptLocalTotal += r.keptLocalCount
+    refusedDeleteTotal += r.refusedDeletesCount
     foreignTotal += r.skips.filter((x) => x.reason === 'foreign-business').length
     applied += r.applied
     fetched += pageRows.length
@@ -2482,6 +2488,7 @@ export async function pullChanges(
         fetched += auditRowsPull.length
         same += ra.same
         keptLocalTotal += ra.keptLocalCount
+        refusedDeleteTotal += ra.refusedDeletesCount
         skipped += ra.skippedOlder
         applied += ra.applied
         removed += ra.removed
@@ -2578,7 +2585,7 @@ export async function pullChanges(
    * اتخطى · اتشال. أي صف مش محسوب معناه إنه ضاع — وساعتها المؤشر **مايتقدّمش**
    * (بنرجّعه لقيمته القديمة) عشان الصف يتجاب تاني الدورة الجاية بدل ما يتخطى للأبد.
    */
-  const accounted = applied + same + skipped + removed + unknownTotal + errorTotal + keptLocalTotal + foreignTotal
+  const accounted = applied + same + skipped + removed + unknownTotal + errorTotal + keptLocalTotal + foreignTotal + refusedDeleteTotal
   const unaccounted = Math.max(0, fetched - accounted)
   /**
    * 556: لو جبنا صفوف والمؤشر مااتحركش، ده عطل — بنسجله بصوت عالي مرة كل دورة
@@ -2599,7 +2606,13 @@ export async function pullChanges(
     keptLocalCount: keptLocalTotal,
     unaccounted,
     tables: applied || removed || keptLocal.length ? next : null,
-    cursor: unaccounted > 0 ? sinceRev : maxRev || sinceRev,
+    /**
+     * 562 (انحدار): **قاعدة تثبيت المؤشر اتشدّت أكتر من اللازم.** لو المؤشر
+     * اتثبّت في دورة فيها شغل حقيقي، الجهاز بيفضل يعيد نفس الصفحة للأبد ومحدش
+     * بيوصل للصفوف اللي بعدها — وده اللي وقّف اتجاه B→A. القاعدة دلوقتي:
+     * المؤشر يثبت **بس** لو مفيش أي صف اتعالج في الدورة (`applied + same = 0`).
+     */
+    cursor: unaccounted > 0 && applied + same === 0 ? sinceRev : maxRev || sinceRev,
     keptLocal,
     outOfScope
   }

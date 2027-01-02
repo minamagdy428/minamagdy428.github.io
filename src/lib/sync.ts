@@ -2196,13 +2196,22 @@ export async function pullChanges(
   const MONEY_EVERY_MS = 30 * 60 * 1000
   const moneyStale = !st.lastMoney || Date.now() - new Date(st.lastMoney).getTime() > MONEY_EVERY_MS
   if (moneyStale) {
-    // 410: صفحات بدل سقف 5000 — المبيعات كلها، مش أول 5000 صف
-    for (let page = 0; page < 3; page++) {
+    /**
+     * 583: **مطابقة الفلوس على آخر 7 أيام، والأحدث الأول.** كانت بتقرأ تاريخ
+     * الحساب كله بـ`offset` (٣ صفحات × 500) كل 30 دقيقة — كل صفحة `offset`
+     * على جدول كبير = مسح كامل على السيرفر، والدورة كانت بتاكل 10 ثواني لما
+     * الصفوف تيجي. دلوقتي: مرشّح `updated_at` آخر 7 أيام، وترتيب بالـ`rev`
+     * تنازلي، وصفحتين كحد أقصى، والتقدّم بـ`rev=lt.` بدل `offset`.
+     */
+    const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()
+    let moneyRev = 0
+    for (let page = 0; page < 2; page++) {
       // eslint-disable-next-line no-await-in-loop
       const moneyMeta = await rest<{ entity: string; row_id: string; rev: number; deleted: boolean }[]>(
-        `sync_rows?cloud_key=eq.${key}&entity=in.(${MONEY_ENTITIES.join(',')})&order=updated_at.asc&limit=500&offset=${page * 500}&select=entity,row_id,rev,deleted`
+        `sync_rows?cloud_key=eq.${key}&entity=in.(${MONEY_ENTITIES.join(',')})&updated_at=gte.${encodeURIComponent(weekAgo)}${moneyRev ? `&rev=lt.${moneyRev}` : ''}&order=rev.desc&limit=500&select=entity,row_id,rev,deleted`
       )
       if (!moneyMeta.length) break
+      moneyRev = Number(moneyMeta[moneyMeta.length - 1].rev) || 0
       // 494: الفلوس بتتطابق بالميتاداتا الأول — الـpayload بيتنزّل للمتغيّر بس
       const moneyChanged = moneyMeta.filter((m) => revIndex.get(`${m.entity}:${m.row_id}`) !== Number(m.rev))
       const money = moneyChanged.length

@@ -161,7 +161,8 @@ export default function POSPage() {
       const hit = all.find((p) => !!num(c.plu) && num(p.plu) === num(c.plu))
       if (hit) return { ok: true as const, name: hit.name, kg: c.kg, plu: c.plu, price: undefined as number | undefined }
     }
-    return { ok: false as const, name: '', kg: 0, plu: cands[cands.length - 1].plu, price: undefined as number | undefined }
+    // 538: التفسير الأول هو PLU الخمس أرقام — التفسيرات التانية (6 أرقام) احتياطي
+    return { ok: false as const, name: '', kg: 0, plu: cands[0].plu, price: undefined as number | undefined }
   }, [q, data.products, business])
 
   /** أول متغير مطابق للبحث — عشان الكاشير يفتح على المتغير مباشرة */
@@ -1399,7 +1400,7 @@ export default function POSPage() {
             ) : null}
             <div className="rounded-xl bg-gold-400/10 border border-gold-400/25 px-3 py-2 text-[13px] font-bold text-gold-200 flex items-center justify-between">
               <span>{tx('الإجمالي')}</span>
-              <span>{Number(weightKg) > 0 ? money(Math.round(Number(weightKg) * weightFor.price * 100) / 100, cur) : '—'}</span>
+              <span>{Number(weightKg) > 0 ? money(Math.round(Number(weightKg) * priceAt(weightFor, branch?.id) * 100) / 100, cur) : '—'}</span>
             </div>
           </div>
         ) : null}

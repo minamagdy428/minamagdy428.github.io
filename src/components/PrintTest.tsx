@@ -12,7 +12,7 @@ import { Icon } from '@/components/icons'
  * 2) ESC/POS مباشر (اختياري): Web Serial / Web USB — طباعة خام وفتح الدرج
  *    بالأمر `ESC p 0 25 250`. لو المتصفح مش بيدعمها بنقول الحقيقة، مش «تم».
  */
-export function PrintTest({ shopName, vatNumber }: { shopName: string; vatNumber?: string }) {
+export function PrintTest({ shopName, vatNumber, paper = '80' }: { shopName: string; vatNumber?: string; paper?: '58' | '80' | 'a4' }) {
   const { tx } = useT()
   const toast = useToast()
   const [qr, setQr] = useState('')
@@ -30,9 +30,9 @@ export function PrintTest({ shopName, vatNumber }: { shopName: string; vatNumber
   const receiptHtml = () => `<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8">
 <title>${shopName}</title>
 <style>
-  @page { size: 80mm auto; margin: 3mm; }
+  @page { size: ${paper === 'a4' ? 'A4' : paper === '58' ? '58mm auto' : '80mm auto'}; margin: ${paper === 'a4' ? '12mm' : '3mm'}; }
   * { box-sizing: border-box; }
-  body { width: 74mm; margin: 0 auto; font-family: "Segoe UI", Tahoma, Arial, sans-serif; font-size: 12px; color: #000; }
+  body { width: ${paper === 'a4' ? 'auto' : paper === '58' ? '52mm' : '74mm'}; margin: 0 auto; font-family: "Segoe UI", Tahoma, Arial, sans-serif; font-size: 12px; color: #000; }
   h1 { font-size: 15px; margin: 0 0 2px; text-align: center; }
   .c { text-align: center; }
   .muted { color: #444; font-size: 10.5px; }
@@ -82,7 +82,7 @@ ${qr ? `<img src="${qr}" alt="QR">` : ''}
   const openDrawer = async () => {
     const nav = navigator as unknown as { serial?: { requestPort: () => Promise<unknown> }; usb?: { requestDevice: (o: unknown) => Promise<unknown> } }
     if (!nav.serial && !nav.usb) {
-      setNote(tx('المتصفح ده مش بيدعم الوصول المباشر للطابعة/الدرج. الدرج بيفتح مع الطباعة لو متوصل بالطابعة، أو استخدم Chrome/Edge على ويندوز.'))
+      setNote(tx('المتصفح ده مش بيدعم فتح الدرج — استخدم كروم أو إيدج على ويندوز، أو الدرج بيفتح مع الطباعة لو متوصل بالطابعة.'))
       return
     }
     setNote(tx('اختار منفذ الطابعة في نافذة المتصفح…'))
@@ -100,7 +100,8 @@ ${qr ? `<img src="${qr}" alt="QR">` : ''}
       await port.close?.()
       setNote(tx('اتبعت أمر فتح الدرج ✓'))
     } catch (e) {
-      setNote(tx('مش قادر أفتح الدرج') + ': ' + String((e as Error)?.message || e).slice(0, 120))
+      // 570: رسالة عربية قصيرة بدل خطأ إنجليزي تقني
+      setNote(tx('مفيش طابعة/درج متوصل — وصّل الجهاز وجرّب تاني'))
     }
   }
 
@@ -152,10 +153,10 @@ ${qr ? `<img src="${qr}" alt="QR">` : ''}
       </div>
       {note ? <div className="text-[11.5px] text-slate-300 mt-2">{note}</div> : null}
       <div className="mt-3">
-        <div className="text-[11px] text-slate-500 mb-1">{tx('معاينة 80مم (نفس اللي هيطلع على الورق)')}</div>
+        <div className="text-[11px] text-slate-500 mb-1">{tx('معاينة')} {paper === 'a4' ? 'A4' : paper + 'mm'} {tx('(نفس اللي هيطلع على الورق)')}</div>
         <div
           style={{
-            width: '80mm',
+            width: paper === 'a4' ? '100%' : paper === '58' ? '58mm' : '80mm',
             maxWidth: '100%',
             background: '#fff',
             color: '#000',

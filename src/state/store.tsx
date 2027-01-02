@@ -1308,6 +1308,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // اتعمل بعد بداية الدورة يتحسب غلط ويتمسح
       const res = await syncNow(dataRef.current, business.id, cloudKeyOf(business), (perm) => can(perm as never), branchScopeRef.current)
       syncRetry.current = 0
+      // 569: دورة ناجحة بالكامل (مفيش صف مرفوض/معزول/متخطّى) = **مفيش حاجة معلّقة**.
+      // العلامات القديمة كانت بتفضل في `mkp-local-edits` فعدّاد «معلّق» يفضل
+      // 187 صف ثابت في كل دورة، والبانية تقول «بيتزامن» للأبد.
+      if (!(res.quarantined?.length || res.blocked?.length || res.refused?.length)) {
+        clearAllLocalEdits()
+      }
       // 529: الدفعة لو كان فيها مفاتيح مكررة لازم تبان في التشخيص — دي كانت
       // بترفض الدفعة كلها (21000) والرفع يفضل صفر
       if (res.deduped) diag('مزامنة', 'deduped', `${res.deduped} مفتاح مكرر اتشال قبل الإرسال`)
@@ -4653,10 +4659,35 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
         if (!docs.length) return
         // الأقدم الأول؛ ولو نفس اللحظة: الفاتورة قبل إشعارها
         docs.sort((a, b) => (a.at === b.at ? (a.kind === b.kind ? 0 : a.kind === 'invoice' ? -1 : 1) : a.at.localeCompare(b.at)))
+        /**
+         * 567: **المستند اللي ليه ICV مقفول للأبد.** في ZATCA رقم المستند وهاشه
+         * ما يتغيّروش بعد الإصدار — إعادة ترقيم فاتورة اتطبع إيصالها = تضارب في
+         * الإقرار الضريبي. الترتيب بيصلّح المستندات **اللي بلا ICV** بس،
+         * والجديد بياخد `max(ICV)+1`.
+         */
+        const frozen = new Set<string>()
+        for (const x of list) {
+          if (x.zatcaChain && Number(x.icv) > 0) frozen.add(`i:${x.id}`)
+          ;(x.creditNotes || []).forEach((c, i) => {
+            if (Number(c.icv) > 0) frozen.add(`c:${x.id}:${i}`)
+          })
+        }
         let prev = GENESIS_PIH
-        let icv = 0
+        let icv = docs.reduce((m, d) => {
+          const sale = list.find((x) => x.id === d.saleId)!
+          const docIcv = d.kind === 'invoice' ? Number(sale.icv) || 0 : Number((sale.creditNotes || [])[d.cnIndex || 0]?.icv) || 0
+          return Math.max(m, docIcv)
+        }, 0)
         const saleUpdates = new Map<string, { icv: number; chain?: Record<string, unknown>; notes?: Record<string, unknown>[] }>()
         for (const d of docs) {
+          const isFrozen = frozen.has(d.kind === 'invoice' ? `i:${d.saleId}` : `c:${d.saleId}:${d.cnIndex || 0}`)
+          if (isFrozen) {
+            // مقفول: هاشه ورقمه زي ما هما، وبنكمل السلسلة من هاشه
+            const sale = list.find((x) => x.id === d.saleId)!
+            const h = d.kind === 'invoice' ? sale.zatcaChain?.hash || '' : (sale.creditNotes || [])[d.cnIndex || 0]?.hash || ''
+            if (h) prev = h
+            continue
+          }
           icv += 1
           // eslint-disable-next-line no-await-in-loop
           const hash = await chainHash(`${d.uuid}|${prev}|${d.amount.toFixed(2)}`, prev)

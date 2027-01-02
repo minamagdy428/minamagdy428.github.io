@@ -1013,8 +1013,12 @@ export async function pushChanges(
         blocked.push({ entity, id, reason: 'scope' })
         continue
       }
+      // 568: **ممنوع تسريب حقل داخلي** (`__sat`/`__mt`/`__rev`/أي `__*`) للـpayload —
+      // كان بيترفض على السيرفر ويوقف الصف. الفلتر على المفتاح مش على القيمة بس.
       const cleanedRow = Object.fromEntries(
-        Object.entries(syncableRow(entity, row as Record<string, unknown>)).filter(([, v]) => v !== undefined)
+        Object.entries(syncableRow(entity, row as Record<string, unknown>)).filter(
+          ([k, v]) => v !== undefined && !k.startsWith('__')
+        )
       )
       const raw = sanitizeForPush(cleanedRow)
       // 390: ادمج حقل بحقل مع آخر نسخة من السيرفر قبل الرفع
@@ -2345,15 +2349,16 @@ export async function reserveNumberBlock(
     const status = (e as { status?: number }).status
     // 409 = البلوك محجوز لجهاز تاني (قيد UNIQUE على sync_rows)
     if (status === 409 || /duplicate key|23505/i.test(String((e as Error)?.message || ''))) {
-      // 541: حجز بلوك محجوز = **مقصود**، بيتسجل بـentity واضح عشان مايتلخبطش مع رفع الصفوف
-      saveLastSyncError({
-        at: new Date().toISOString(),
-        endpoint: '/sync_rows',
-        status: 409,
-        code: '23505',
-        message: 'numblock already reserved (مقصود — بنكمّل على البلوك اللي بعده)',
-        entity: 'numblock'
-      })
+      // 568: حجز بلوك محجوز **سلوك طبيعي** — مش خطأ، ومش بيظهر في الواجهة.
+      // بيتسجل في التشخيص بس (مش في `mkp-last-sync-error`).
+      try {
+        const raw = localStorage.getItem('mkp-diag-numblock')
+        const list = raw ? (JSON.parse(raw) as unknown[]) : []
+        list.unshift({ at: new Date().toISOString(), note: 'block already reserved' })
+        localStorage.setItem('mkp-diag-numblock', JSON.stringify(list.slice(0, 20)))
+      } catch {
+        /* ignore */
+      }
       return { ok: false, conflict: true }
     }
     return { ok: false }

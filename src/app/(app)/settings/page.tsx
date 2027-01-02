@@ -918,7 +918,11 @@ export default function SettingsPage() {
               {tx('الإعداد بيتحفظ على الجهاز ده، وبيتطبق على طباعة الفواتير من الكاشير والطلبات.')}
             </p>
           </div>
-          <PrintTest shopName={business?.name || 'Mina King POS'} vatNumber={business?.taxNumber} />
+          <PrintTest
+            shopName={business?.name || 'Mina King POS'}
+            vatNumber={business?.taxNumber}
+            paper={(pp.paper === '58' ? '58' : pp.paper === 'a4' ? 'a4' : '80') as '58' | '80' | 'a4'}
+          />
         </Card>
       )}
 
@@ -1466,7 +1470,7 @@ export default function SettingsPage() {
                   action={
                     <Badge tone={chainDocs.length === 0 ? 'gold' : chainBroken.length ? 'coral' : 'mint'}>
                       {chainDocs.length === 0
-                        ? tx('مفيش مستندات بعد')
+                        ? tx('مفيش مستندات بالسلسلة — الفواتير الصادرة قبل التفعيل مش متسلسلة')
                         : chainBroken.length
                           ? tx('السلسلة مكسورة') + ' (' + chainBroken.length + ')'
                           : tx('السلسلة سليمة') + ' (' + chainDocs.length + ')'}

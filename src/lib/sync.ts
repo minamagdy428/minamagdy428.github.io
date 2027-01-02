@@ -2763,6 +2763,28 @@ export function dedupeSaleNumbers(t: Tables): { tables: Tables; changed: number 
      * اللي لسه ما اترفعتش بس.
      */
     const fromServer = Number((s as { __rev?: number }).__rev || 0) > 0
+    /**
+     * 552: **المستند المُصدر مايتغيّرش رقمه أبدًا.** أي فاتورة عليها ICV أو هاش
+     * سلسلة هي مستند ضريبي اتصدر — لو حصل تعارض رقم، بنسجّله للمراجعة ومش
+     * بنعيد ترقيمه. إعادة الترقيم بقت للصفوف المحلية اللي لسه ما اترفعتش
+     * **و** لسه ما اتصدرتش.
+     */
+    const issued = Number((s as { icv?: number }).icv || 0) > 0 || !!(s as { zatcaChain?: { hash?: string } }).zatcaChain?.hash
+    if (n > 0 && set.has(n) && issued) {
+      const at0 = new Date().toISOString()
+      const d = (t as { diagnostics?: Record<string, unknown>[] }).diagnostics
+      if (Array.isArray(d)) {
+        d.unshift({
+          id: 'dg' + at0.replace(/[^0-9]/g, '') + Math.random().toString(36).slice(2, 5),
+          at: at0,
+          kind: 'تعارض رقم فاتورة صادرة',
+          target: '#' + n,
+          detail: 'فاتورة ' + s.id + ' — الرقم ما اتغيّرش، محتاج مراجعة'
+        })
+      }
+      set.add(n)
+      continue
+    }
     if (n > 0 && set.has(n) && !fromServer) {
       const next = (maxOf.get(b) || 0) + 1
       maxOf.set(b, next)

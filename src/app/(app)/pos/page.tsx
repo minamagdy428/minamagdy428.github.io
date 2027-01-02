@@ -258,7 +258,8 @@ export default function POSPage() {
       if (l.manual) return l
       const p = data.products.find((x) => x.id === l.productId)
       if (!p) return l
-      const base = l.variantId ? p.variants?.find((v) => v.id === l.variantId)?.price ?? p.price : p.price
+      // 536: سعر الفرع أساس كل تسعير في الكاشير — مش السعر العام
+      const base = l.variantId ? p.variants?.find((v) => v.id === l.variantId)?.price ?? priceAt(p, branch?.id) : priceAt(p, branch?.id)
       const mods = l.mods.map((m) => {
         const g = (rows('modifierGroups') as unknown as ModifierGroup[]).find((x) => x.id === m.groupId)
         const o = g?.options.find((x) => x.id === m.optionId)
@@ -293,7 +294,7 @@ export default function POSPage() {
         lines.map((l) => {
           if (l.id !== same.id) return l
           const qty = l.qty + 1
-          const price = l.manual ? l.price : priceOf({ id: p.id, price: variant?.price ?? p.price }, qty)
+          const price = l.manual ? l.price : priceOf({ id: p.id, price: variant?.price ?? priceAt(p, branch?.id) }, qty)
           return { ...l, qty, price }
         })
       )
@@ -306,7 +307,7 @@ export default function POSPage() {
           variantId: variant?.id,
           variantName: variant?.name,
           name: variant ? `${p.name} — ${variant.name}` : p.name,
-          price: priceOf({ id: p.id, price: variant?.price ?? p.price }, 1),
+          price: priceOf({ id: p.id, price: variant?.price ?? priceAt(p, branch?.id) }, 1),
           cost: variant?.cost ?? p.cost,
           qty: 1,
           mods,
@@ -318,12 +319,15 @@ export default function POSPage() {
 
   /** صنف بالوزن: الكمية = الوزن بالكيلو، والسعر سعر الكيلو */
   const addWeightLine = (p: Product, kg: number) => {
+    // 536: **سعر الفرع مش السعر العام.** باركود الميزان كان بيقرا `p.price`،
+    // وصنف سعره للفرع بس (والعام 0) كان بيتضاف بسعر 0.00 — يعني بيتباع ببلاش.
+    const kgPrice = priceAt(p, branch?.id)
     const same = lines.find((l) => l.productId === p.id && !l.mods.length && l.soldByWeight)
     if (same) {
       setLines(
         lines.map((l) =>
           l.id === same.id
-            ? { ...l, qty: Math.round((l.qty + kg) * 1000) / 1000, price: priceOf({ id: p.id, price: p.price }, l.qty + kg) }
+            ? { ...l, qty: Math.round((l.qty + kg) * 1000) / 1000, price: priceOf({ id: p.id, price: kgPrice }, l.qty + kg) }
             : l
         )
       )
@@ -334,7 +338,7 @@ export default function POSPage() {
           id: uid('ln'),
           productId: p.id,
           name: p.name,
-          price: priceOf({ id: p.id, price: p.price }, kg),
+          price: priceOf({ id: p.id, price: kgPrice }, kg),
           cost: p.cost,
           qty: Math.round(kg * 1000) / 1000,
           mods: [],
@@ -374,7 +378,7 @@ export default function POSPage() {
           if (l.id !== id) return l
           const qty = Math.max(0, l.qty + delta)
           const prod = products.find((p) => p.id === l.productId)
-          const price = l.manual || !prod ? l.price : priceOf(prod, qty)
+          const price = l.manual || !prod ? l.price : priceOf({ id: prod.id, price: priceAt(prod, branch?.id) }, qty)
           return { ...l, qty, price }
         })
         .filter((l) => l.qty > 0)
@@ -813,6 +817,10 @@ export default function POSPage() {
           if (byPlu && kg > 0) {
             e.preventDefault()
             addWeightLine(byPlu, kg)
+            // 537: الكاشير لازم يشوف إيه اللي اتقرأ — الباركود، السعر، الوزن، وسعر الكيلو
+            toast.push(
+              `${tx('باركود سعر')}: ${money(pricedHit.price, cur)} → ${weightLabel(kg)} (${tx('سعر الكيلو')} ${money(priceAt(byPlu, branch?.id), cur)})`
+            )
             return
           }
         }

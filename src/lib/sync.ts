@@ -1974,7 +1974,7 @@ function applyRows(
   businessId = '',
   foreign: { entity: string; id: string; businessId: string }[] = [],
   scope: BranchScope = undefined
-): { applied: number; removed: number; maxSeen: string; maxRev: number; outOfScope: number; skippedOlder: number; unknownEntity: number; errorSkipped: number } {
+): { applied: number; removed: number; maxSeen: string; maxRev: number; outOfScope: number; skippedOlder: number; unknownEntity: number; errorSkipped: number; skips: { entity: string; id: string; reason: string }[] } {
   let applied = 0
   let removed = 0
   let maxSeen = ''
@@ -1984,11 +1984,17 @@ function applyRows(
   let skippedOlder = 0
   let unknownEntity = 0
   let errorSkipped = 0
+  /** 556: **مفيش صف يتخطى من غير ما يتسجل** — أول 20 سطر بالسبب */
+  const skips: { entity: string; id: string; reason: string }[] = []
+  const noteSkip = (entity: string, id: string, reason: string) => {
+    if (skips.length < 20) skips.push({ entity, id, reason })
+  }
   for (const r of rows) {
     if (r.updated_at && r.updated_at > maxSeen) maxSeen = r.updated_at
     if (typeof r.rev === 'number' && r.rev > maxRev) maxRev = r.rev
     if (!(ENTITIES as readonly string[]).includes(r.entity)) {
       unknownEntity += 1
+      noteSkip(r.entity, r.row_id, 'unknown-entity')
       continue
     }
     // 517: مفتاح السحابة شال قبل كده صفوف نشاط تاني — السحب ماينزّلهاش على
@@ -1997,6 +2003,7 @@ function applyRows(
       const rowBiz = String((r.payload as { businessId?: string } | null)?.businessId || '')
       if (rowBiz && businessId && rowBiz !== businessId) {
         foreign.push({ entity: r.entity, id: r.row_id, businessId: rowBiz })
+        noteSkip(r.entity, r.row_id, 'foreign-business')
         continue
       }
     }
@@ -2004,6 +2011,8 @@ function applyRows(
     // إعدادات/تصنيف) مشترك وبيعمل مع كل الفروع، فبينزل عادي.
     if (scope && scope !== 'all' && !keepRow(scope, r.payload as { branchId?: string } | null)) {
       outOfScope += 1
+      // 556: ده أخطر سبب تخطي — صف بفرع برّه نطاق الجهاز بيختفي بلا أثر
+      noteSkip(r.entity, r.row_id, 'out-of-scope')
       continue
     }
     // 372: النسخة هي الحكم مش الفاعل. قبل كده أي صف كتبه نفس الجهاز كان بيتخطى
@@ -2013,6 +2022,7 @@ function applyRows(
     const seenAt = (snap[atBucket] || {})[r.row_id] || ''
     if (r.updated_at && seenAt && r.updated_at <= seenAt) {
       skippedOlder += 1
+      noteSkip(r.entity, r.row_id, 'older-than-seen')
       continue
     }
     const entity = r.entity as Entity
@@ -2122,6 +2132,7 @@ function applyRows(
       // 489: فاتورة موجودة في السحابة رقمها من السحابة حتى لو نسختنا المحلية «أحدث»
       // 585: وده **بس** لو فيه نسخة محلية. الصف الجديد من جهاز تاني لازم ينزل.
       skippedOlder += 1
+      noteSkip(r.entity, r.row_id, 'server-not-newer')
       continue
     }
     if (revTie && localSig !== signature((r.payload || {}) as Record<string, unknown>)) {
@@ -2188,6 +2199,7 @@ function applyRows(
     }
     if (!r.payload) {
       errorSkipped += 1
+      noteSkip(r.entity, r.row_id, 'no-payload')
       continue
     }
     // 390: الدمج حقل بحقل — الحقل الأحدث بس هو اللي بيتغيّر، مش الصف كله
@@ -2221,7 +2233,7 @@ function applyRows(
     if (r.updated_at) snap[atBucket] = { ...(snap[atBucket] || {}), [r.row_id]: r.updated_at }
     applied += 1
   }
-  return { applied, removed, maxSeen, maxRev, outOfScope, skippedOlder, unknownEntity, errorSkipped }
+  return { applied, removed, maxSeen, maxRev, outOfScope, skippedOlder, unknownEntity, errorSkipped, skips }
 }
 
 /**
@@ -2330,6 +2342,7 @@ export async function pullChanges(
       break
     }
     if (pageMax > maxRev) maxRev = pageMax
+    for (const s2 of r.skips) if (pullSkips.length < 20) pullSkips.push(s2)
     applied += r.applied
     fetched += pageRows.length
     skipped += r.skippedOlder + (r.outOfScope || 0)
@@ -2899,6 +2912,8 @@ export type LastSyncError = {
  * وفي `mkp-sync-errors`، ومؤشر السحب **مايتقدّمش** عليها.
  */
 let pullStalls: { rev: number; fetched: number; page: number; applied: number; older?: number; unknown?: number; errors?: number }[] = []
+/** 556: أسباب تخطي الصفوف في الدورة — بتظهر في التتبع */
+let pullSkips: { entity: string; id: string; reason: string }[] = []
 let traceRows: { stage: string; ms: number; at: string; note?: string }[] = []
 let traceLast = 0
 /** 544: كل نداء شبكة بيتسجل باسمه ومدته والمرحلة اللي كان فيها */
@@ -2906,6 +2921,7 @@ let netLog: { method: string; path: string; ms: number; stage: string; status?: 
 let currentStage = 'idle'
 export function traceStart() {
   pullStalls = []
+  pullSkips = []
   traceRows = []
   netLog = []
   currentStage = 'start'
@@ -2926,6 +2942,7 @@ export function traceFlush(extra?: Record<string, unknown>) {
         stages: traceRows.slice(-40),
         net: netLog.slice(0, 40),
         ...(pullStalls.length ? { stalls: pullStalls.slice(0, 10) } : {}),
+        ...(pullSkips.length ? { skips: pullSkips.slice(0, 20) } : {}),
         ...(extra || {})
       })
     )

@@ -2676,7 +2676,16 @@ export function dedupeSaleNumbers(t: Tables): { tables: Tables; changed: number 
     const set = used.get(b) || new Set<number>()
     used.set(b, set)
     let n = Number(s.number) || 0
-    if (n > 0 && set.has(n)) {
+    /**
+     * 552 (P0 — مستند ضريبي): **فاتورة جاية من السيرفر مالهاش إعادة ترقيم.**
+     * كانت الفاتورة الواحدة تطلع #3577 على جهاز البيع و#3599 على الجهاز الجديد
+     * بنفس الهاش ونفس ICV — مستند ضريبي برقمين. القاعدة: الرقم بيتولد مرة
+     * واحدة وقت البيع؛ أي صف عليه `__rev` (يعني جاي من السيرفر) بيحتفظ برقمه،
+     * والتعارض بيتحل بالهاش/ICV مش بإعادة ترقيم. الترقيم يبقى للصفوف المحلية
+     * اللي لسه ما اترفعتش بس.
+     */
+    const fromServer = Number((s as { __rev?: number }).__rev || 0) > 0
+    if (n > 0 && set.has(n) && !fromServer) {
       const next = (maxOf.get(b) || 0) + 1
       maxOf.set(b, next)
       rows.push({ id: 'renum', from: n, to: next, saleId: s.id, businessId: b })

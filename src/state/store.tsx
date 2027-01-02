@@ -1716,19 +1716,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     // اللي بتفضل فاضية على جهاز فقد جلسته — فالجهاز كان يرفع مرة ومايسحبش تاني.
     // الشرط بقى **وجود جلسة السحابة نفسها**، ومعاه تشخيص مرئي لكل دورة.
     if (!business) return
+    /**
+     * 553: **جهاز جديد لازم يزامن لوحده من غير ما حد يلمس حاجة.** كان فيه
+     * شرطين بيوقفوا أول دورة: `navigator.onLine` (بيرجع false في أول تحميل على
+     * بعض الأجهزة) والانتظار 45 ثانية لحد أول محاولة. دلوقتي: محاولة فورية،
+     * وإعادة كل **60 ثانية**، وحدث `online` بيشغّل دورة على طول، ومحاولة سريعة
+     * كل 5 ثواني طول ما الجهاز لسه فاضي (أول تحميل) لحد أول سحب ناجح.
+     */
+    let fastTimer: ReturnType<typeof setInterval> | null = null
     const tick = () => {
-      if (typeof navigator !== 'undefined' && !navigator.onLine) return
       if (!getCloudSession()) return
       void runSync(true)
     }
-    const t = setInterval(tick, 45000)
+    const t = setInterval(tick, 60_000)
     const onVis = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') tick()
     }
+    if (typeof window !== 'undefined') window.addEventListener('online', tick)
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVis)
+    // أول تحميل: الجهاز فاضي → نحاول بسرعة لحد ما البيانات تيجي
+    const isEmpty = !(dataRef.current?.sales || []).length && !(dataRef.current?.products || []).length
+    if (isEmpty) {
+      fastTimer = setInterval(() => {
+        if (!(dataRef.current?.sales || []).length && !(dataRef.current?.products || []).length) tick()
+        else if (fastTimer) {
+          clearInterval(fastTimer)
+          fastTimer = null
+        }
+      }, 5_000)
+    }
     tick()
     return () => {
       clearInterval(t)
+      if (fastTimer) clearInterval(fastTimer)
+      if (typeof window !== 'undefined') window.removeEventListener('online', tick)
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVis)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -3696,8 +3717,20 @@ function defaultReceiptFooter(locale: string | undefined, name: string): string 
         const rows = [row, ...(live.auditLog || [])].slice(0, 2000)
         persist({ ...live, auditLog: rows })
       }
-    } catch {
-      /* offline: النسخة المحلية تحت */
+    } catch (e) {
+      /**
+       * 551: **ممنوع سطر تدقيق يضيع في السكوت.** لو الكتابة فشلت (مساحة/خطأ)
+       * بنسجل الفشل نفسه في `mkp-audit-failures` — قبل كده كان `catch` فاضي
+       * والسجل يقف من غير أي أثر.
+       */
+      try {
+        const raw = localStorage.getItem('mkp-audit-failures')
+        const list = raw ? (JSON.parse(raw) as { at: string; action: string; target: string; error: string }[]) : []
+        list.unshift({ at, action, target, error: String((e as Error)?.message || e).slice(0, 200) })
+        localStorage.setItem('mkp-audit-failures', JSON.stringify(list.slice(0, 20)))
+      } catch {
+        /* حتى التسجيل فشل — مفيش حاجة تانية نعملها */
+      }
     }
     try {
       const raw = localStorage.getItem('mkp-audit')

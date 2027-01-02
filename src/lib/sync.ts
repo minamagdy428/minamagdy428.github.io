@@ -168,9 +168,41 @@ export function getState(): SyncState {
   return { lastPull: '', lastPush: '', cloudKey: '' }
 }
 
+/**
+ * 554 (P0): **الكتابة على التخزين ممنوع توقف المزامنة.** الجهاز وصل 4,978KB من
+ * 5,000 فـ`setItem` رماها `QuotaExceededError`، والدورة كلها فشلت (`ok:false`,
+ * `pushed:0`) — يعني الجهاز وقف يستقبل ويبعت خالص.
+ * `safeSet` بتحاول، ولو المساحة خلصت بتفضّي أكبر مفتاح (لقطة السحابة) وتعيد
+ * المحاولة، وترجّع false بدل ما ترمي — والذاكرة تفضل فيها النسخة الصح.
+ */
+export function safeSet(key: string, value: string): boolean {
+  if (typeof window === 'undefined') return false
+  try {
+    localStorage.setItem(key, value)
+    return true
+  } catch {
+    // المساحة خلصت: نشيل أكبر مفتاح مش حرج (لقطة السحابة) ونجرّب تاني
+    try {
+      if (key !== REMOTE_KEY) localStorage.removeItem(REMOTE_KEY)
+      localStorage.setItem(key, value)
+      return true
+    } catch {
+      try {
+        // محاولة أخيرة: نصفّر اللقطة (بترجع تتكوّن من السحب الجاي)
+        localStorage.removeItem(SNAP_KEY)
+        localStorage.setItem(key, value)
+        return true
+      } catch {
+        if (typeof console !== 'undefined') console.warn('sync: storage full, write skipped', key)
+        return false
+      }
+    }
+  }
+}
+
 function setState(s: SyncState) {
   if (typeof window === 'undefined') return
-  localStorage.setItem(STATE_KEY, JSON.stringify(s))
+  safeSet(STATE_KEY, JSON.stringify(s))
 }
 
 function getSnap(): Record<string, Record<string, string>> {
@@ -185,7 +217,28 @@ function getSnap(): Record<string, Record<string, string>> {
 
 function setSnap(s: Record<string, Record<string, string>>) {
   if (typeof window === 'undefined') return
-  localStorage.setItem(SNAP_KEY, JSON.stringify(s))
+  /**
+   * 554: اللقطة (بصمة كل صف) وصلت 2.13MB لوحدها. لو الكتابة فشلت، بنقصّها
+   * لأهم الصفوف (الأحدث استخدامًا) ونحاول تاني — ومش بنرمي خطأ يوقف الدورة.
+   */
+  const json = JSON.stringify(s)
+  if (safeSet(SNAP_KEY, json)) return
+  try {
+    const pruned: Record<string, Record<string, string>> = {}
+    let budget = 0
+    for (const [entity, rows] of Object.entries(s)) {
+      const keys = Object.keys(rows)
+      if (budget > 200_000) break
+      pruned[entity] = {}
+      for (const k of keys.slice(-2000)) {
+        pruned[entity][k] = rows[k]
+        budget += 90
+      }
+    }
+    safeSet(SNAP_KEY, JSON.stringify(pruned))
+  } catch {
+    /* ignore */
+  }
 }
 
 export function deviceId(): string {
@@ -793,8 +846,21 @@ export function invalidateRemoteCache() {
 
 function writeRemote(r: Record<string, Record<string, Record<string, unknown>>>) {
   remoteCache = r
+  /**
+   * 554: المخزن السحابي وصل 2.96MB لوحده. النسخة اللي في الذاكرة هي المرجع
+   * أثناء الجلسة؛ الكتابة على القرص بقت **أفضل جهد** وبتقص لأحدث 3,000 صف
+   * لو المساحة ضاقت — بدل ما توقف المزامنة كلها.
+   */
+  const json = JSON.stringify(r)
+  if (safeSet(REMOTE_KEY, json)) return
   try {
-    localStorage.setItem(REMOTE_KEY, JSON.stringify(r))
+    const pruned: Record<string, Record<string, Record<string, unknown>>> = {}
+    for (const [entity, rows] of Object.entries(r)) {
+      const ids = Object.keys(rows)
+      pruned[entity] = {}
+      for (const id of ids.slice(-3000)) pruned[entity][id] = rows[id]
+    }
+    safeSet(REMOTE_KEY, JSON.stringify(pruned))
   } catch {
     /* ignore */
   }
@@ -2353,8 +2419,20 @@ export async function pullChanges(
         if (auditMeta.length < 250) break
       }
       if (auditCursor > auditFrom) setState({ ...getState(), lastAuditRev: auditCursor })
-    } catch {
-      /* سجل التدقيق مش حرج للدورة — بيكمّل الدورة اللي بعده */
+    } catch (e) {
+      /**
+       * 548: **فشل سحب السجل بيتسجل مش بيتخبى.** كان `catch` فاضي، فأي رفض
+       * من السيرفر (استعلام ثقيل/مهلة) كان بيخلي السجل واقف من غير أي أثر.
+       */
+      if (typeof console !== 'undefined') console.warn('[sync] audit pull failed', String((e as Error)?.message || e))
+      try {
+        const raw = localStorage.getItem('mkp-sync-errors')
+        const list = raw ? (JSON.parse(raw) as Record<string, unknown>[]) : []
+        list.unshift({ at: new Date().toISOString(), endpoint: 'pull:auditLog', status: Number((e as { status?: number })?.status) || 0, message: String((e as Error)?.message || e).slice(0, 300) })
+        localStorage.setItem('mkp-sync-errors', JSON.stringify(list.slice(0, 10)))
+      } catch {
+        /* ignore */
+      }
     }
   } finally {
     endRemoteBatch()
@@ -2982,7 +3060,19 @@ export async function syncNow(
   // سحب تأكيدي تاني، والصفوف اللي بتنزل بتحصل في **التاني**. قبل كده الملاحظة
   // كانت بتقول `applied=0` والصفوف نازلة فعلًا (خطر تشغيلي: المراقبة تقرا غلط).
   // 540: تلات أرقام مع بعض — applied (نزل واتطبّق) · fetched (السيرفر رجّعه) · skipped (اتخطى)
-  traceMark('pull', `applied=${q.applied || 0} fetched=${q.fetched || 0} skipped=${q.skipped || 0}`)
+  /**
+   * 548 تشخيص: لو `revIndexed` قريب من الصفر، معناها إن `__rev` مش بيتحفظ في
+   * المخزن — فكل دورة بتعيد تطبيق نفس الصفوف (`applied` عالي والعدد ثابت).
+   */
+  const revIndexed = (() => {
+    let n = 0
+    for (const list of Object.values((data || {}) as unknown as Record<string, unknown[]>)) {
+      if (!Array.isArray(list)) continue
+      for (const row of list as { __rev?: number }[]) if (Number(row?.__rev || 0) > 0) n += 1
+    }
+    return n
+  })()
+  traceMark('pull', `applied=${q.applied || 0} fetched=${q.fetched || 0} skipped=${q.skipped || 0} revIndexed=${revIndexed}`)
   // 410: سحب ناقص = **ممنوع رفع**. جهاز بنسخة ناقصة ممكن يمسح بيانات السيرفر.
   if (q.incomplete) throw Object.assign(new Error('pull-incomplete'), { status: 0, code: 'pull-incomplete' })
   // 496: الترقيم **قبل** الرفع — الدمج ثم إعادة الترقيم ثم الرفع ثم سحب تأكيدي

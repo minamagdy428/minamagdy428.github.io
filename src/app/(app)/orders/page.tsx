@@ -432,8 +432,10 @@ export default function OrdersPage() {
                           aria-label={tx('إعادة طباعة')}
                           title={tx('إعادة طباعة')}
                           onClick={async () => {
+                            // إعادة الطباعة بتفتح المعاينة الأول — الطباعة بتبدأ
+                            // من زرار «طباعة» جوه المعاينة، مش نوافذ طباعة تتفتح
+                            // لوحدها وتجمّد الصفحة
                             setView(s)
-                            setTimeout(() => window.print(), 450)
                           }}
                         >
                           <Icon name="printer" size={15} />

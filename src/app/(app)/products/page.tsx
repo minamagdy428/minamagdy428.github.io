@@ -15,12 +15,15 @@ import { money, productEmoji, uid } from '@/lib/utils'
 import type { Category, Combo, ModifierGroup, PriceList, Product } from '@/lib/types'
 import { useT } from '@/i18n/useT'
 import { internalBarcode, looksLikeScaleBarcode } from '@/lib/barcode'
+import { hasBranchPrice, priceAt } from '@/lib/branch-price'
 
 const COLORS = ['#f59e0b', '#ef4444', '#10b981', '#3b82f6', '#8b5cf6', '#ec4899', '#14b8a6', '#f97316']
 
 export default function ProductsPage() {
   const { tx } = useT()
-  const { data, business, branches, rows, insert, update, remove, can, persistMany, bulkUpdate } = useApp()
+  const { data, business, branches, branch, rows, insert, update, remove, can, persistMany, bulkUpdate } = useApp()
+  // 534: القايمة بتعرض سعر الفرع الحالي — الصنف اللي سعره متحدد للفرع كان بيظهر «سعر صفر»
+  const priceOfP = (p: Product) => priceAt(p, branch?.id)
   const toast = useToast()
   const confirm = useConfirm()
   const cur = business?.currency || 'EGP'
@@ -73,8 +76,8 @@ export default function ProductsPage() {
       products
         .filter((p) => !q || p.name.includes(q) || p.sku.toLowerCase().includes(q.toLowerCase()))
         .filter((p) => catFilter === 'all' || p.categoryId === catFilter)
-        .filter((p) => !zeroOnly || !p.price),
-    [products, q, catFilter, zeroOnly]
+        .filter((p) => !zeroOnly || !priceAt(p, branch?.id)),
+    [products, q, catFilter, zeroOnly, branch?.id]
   )
 
   const blank = (): Product => ({
@@ -225,7 +228,7 @@ export default function ProductsPage() {
               <input className="input ps-9" placeholder={tx('بحث بالاسم أو الكود')} value={q} onChange={(e) => setQ(e.target.value)} />
             </div>
             <button className={`chip ${zeroOnly ? 'chip-on' : ''}`} onClick={() => { setZeroOnly((v) => !v); setLimit(20) }}>
-              {tx('بدون سعر')} ({products.filter((p) => !p.price).length})
+              {tx('بدون سعر')} ({products.filter((p) => !priceAt(p, branch?.id)).length})
             </button>
             <select className="input w-auto" value={catFilter} onChange={(e) => { setCatFilter(e.target.value); setLimit(20) }}>
               <option value="all">{tx('كل التصنيفات')}</option>
@@ -328,7 +331,8 @@ export default function ProductsPage() {
                           <span className="me-1.5">{productEmoji(p.name)}</span>
                           <span className="inline-block w-2 h-2 rounded-full me-2" style={{ background: p.color }} />
                           {p.name}
-                          {!p.price ? <span className="ms-1.5 text-[10.5px] px-1.5 py-0.5 rounded bg-gold-400/20 text-gold-200">{tx('سعر صفر')}</span> : null}
+                          {!priceOfP(p) ? <span className="ms-1.5 text-[10.5px] px-1.5 py-0.5 rounded bg-gold-400/20 text-gold-200">{tx('سعر صفر')}</span> : null}
+                          {hasBranchPrice(p, branch?.id) ? <span className="ms-1.5 text-[10.5px] px-1.5 py-0.5 rounded bg-white/10 text-slate-300">{tx('سعر فرع')}</span> : null}
                           {p.durationMin ? <span className="text-[11px] text-slate-500"> · {p.durationMin} {tx('د')}</span> : null}
                           {(() => {
                             const lines = recipes.filter((r) => r.productId === p.id)
@@ -348,7 +352,7 @@ export default function ProductsPage() {
                         </td>
                         <td className="td text-slate-400">{tx(p.kind === 'service' ? 'خدمة' : 'منتج')}</td>
                         <td className="td text-slate-400">{categories.find((c) => c.id === p.categoryId)?.name || '—'}</td>
-                        <td className="td font-bold text-gold-200">{money(p.price, cur)}</td>
+                        <td className="td font-bold text-gold-200">{money(priceOfP(p), cur)}</td>
                         <td className="td">
                           {(() => {
                             const info = productCost(p, recipes, stockItems)
@@ -366,8 +370,9 @@ export default function ProductsPage() {
                           {(() => {
                             const info = productCost(p, recipes, stockItems)
                             if (!info.cost) return <span className="text-slate-500">—</span>
-                            const margin = p.price - info.cost
-                            const pctMargin = p.price ? Math.round((margin / p.price) * 100) : 0
+                            const shown = priceOfP(p)
+                            const margin = shown - info.cost
+                            const pctMargin = shown ? Math.round((margin / shown) * 100) : 0
                             return (
                               <div>
                                 <div className={`font-bold ${margin < 0 ? 'text-coral' : pctMargin < 15 ? 'text-gold-200' : 'text-mint'}`}>
